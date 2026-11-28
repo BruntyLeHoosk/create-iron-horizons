@@ -1,0 +1,152 @@
+package cz.brunty.railgen.plan;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+class NetworkPlanTest {
+
+	private static final int CELLS = 3;
+
+	@Test
+	void routesJoinHubPortsAndKeepTheirDistance() {
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		List<Layout> all = new ArrayList<>();
+		List<Object> owners = new ArrayList<>();
+		int routes = 0;
+		int hubs = 0;
+		for (int cx = 0; cx < CELLS; cx++)
+			for (int cz = 0; cz < CELLS; cz++) {
+				Hub hub = plan.hub(cx, cz);
+				if (hub == null)
+					continue;
+				hubs++;
+				HubPlan hubPlan = plan.hubPlan(cx, cz);
+				for (Layout l : hubPlan.paths()) {
+					all.add(l);
+					owners.add(hub);
+				}
+				for (Dir dir : new Dir[] { Dir.E, Dir.S }) {
+					Route route = plan.route(cx, cz, dir);
+					if (route == null)
+						continue;
+					routes++;
+					Hub other = dir == Dir.E ? plan.hub(cx + 1, cz) : plan.hub(cx, cz + 1);
+					assertNotNull(other);
+					Layout l = route.layout();
+					Layout.Block first = l.blocks().getFirst();
+					Layout.Block last = l.blocks().getLast();
+					Cursor startPort = hub.port(dir);
+					Cursor endPort = other.port(dir.opposite());
+					assertEquals(startPort.x(), first.x());
+					assertEquals(startPort.z(), first.z());
+					assertEquals(hub.y(), first.y());
+					assertEquals(endPort.x(), last.x());
+					assertEquals(endPort.z(), last.z());
+					assertEquals(other.y(), last.y());
+					assertEquals(dir, first.dir());
+					assertEquals(dir, last.dir());
+					for (Layout.Block b : l.blocks())
+						for (int ox = -1; ox <= 1; ox++)
+							for (int oz = -1; oz <= 1; oz++) {
+								Hub h = plan.hub(NetworkPlan.cellOf(b.x()) + ox, NetworkPlan.cellOf(b.z()) + oz);
+								if (h == null || b == first || b == last)
+									continue;
+								assertTrue(!h.inFootprint(b.x() + 0.5, b.z() + 0.5, 0), "route enters hub " + h.name());
+							}
+					all.add(l);
+					owners.add(l);
+				}
+			}
+		assertTrue(hubs >= 7, "expected most cells to get a hub, got " + hubs);
+		assertTrue(routes >= 6, "expected most routes to be found, got " + routes);
+
+		// tracks of one hub are laid out together, parallel platform tracks closer than this on purpose
+		for (int i = 0; i < all.size(); i++)
+			for (int j = i + 1; j < all.size(); j++)
+				if (owners.get(i) != owners.get(j))
+					assertApart(all.get(i), all.get(j));
+	}
+
+	@Test
+	void everyHubKindBuildsValidTrack() {
+		for (Hub.Kind kind : Hub.Kind.values()) {
+			Hub hub = new Hub(0, 0, 500, 80, 520, "Test", kind);
+			HubPlan plan = HubPlan.of(hub, true, true);
+			for (Layout l : plan.paths())
+				for (Layout.Block b : l.blocks())
+					assertTrue(hub.inFootprint(b.x() + 0.5, b.z() + 0.5, 0), kind + " track leaves the footprint: " + b);
+			for (HubPlan.StationSpot spot : plan.stations()) {
+				int tz = spot.z() + spot.targetDz();
+				boolean onTrack = plan.paths().stream().flatMap(l -> l.blocks().stream())
+					.anyMatch(b -> b.x() == spot.x() && b.z() == tz);
+				assertTrue(onTrack, kind + " station " + spot.name() + " does not target a track block");
+			}
+		}
+	}
+
+	@Test
+	void planIsDeterministic() {
+		NetworkPlan a = new NetworkPlan(99L, new SyntheticTerrain(18));
+		NetworkPlan b = new NetworkPlan(99L, new SyntheticTerrain(18));
+		Route ra = a.route(0, 0, Dir.E);
+		Route rb = b.route(0, 0, Dir.E);
+		assertNotNull(ra);
+		assertEquals(ra.layout().blocks(), rb.layout().blocks());
+		assertEquals(ra.layout().links(), rb.layout().links());
+		assertEquals(ra.huts(), rb.huts());
+	}
+
+	@Test
+	void profileStaysWithinGradeOnSteepTerrain() {
+		NetworkPlan plan = new NetworkPlan(7L, new SyntheticTerrain(40));
+		int checked = 0;
+		for (int cx = 0; cx < 2; cx++)
+			for (int cz = 0; cz < 2; cz++)
+				for (Dir dir : new Dir[] { Dir.E, Dir.S }) {
+					Route route = plan.route(cx, cz, dir);
+					if (route == null)
+						continue;
+					checked++;
+					// Layout's constructor validates every link; check the height never jumps between neighbours
+					List<Layout.Block> blocks = route.layout().blocks();
+					for (int i = 1; i < blocks.size(); i++)
+						if (route.layout().links().get(i - 1) != Layout.Link.RAMP)
+							assertEquals(blocks.get(i - 1).y(), blocks.get(i).y());
+				}
+		assertTrue(checked > 0, "no route on steep terrain");
+	}
+
+	/**
+	 * Paths of different routes must stay apart, except where a hub branch meets the main line it leaves from and
+	 * where a route meets the hub track at a port.
+	 */
+	private static void assertApart(Layout a, Layout b) {
+		if (a.maxX() + 8 < b.minX() || b.maxX() + 8 < a.minX() || a.maxZ() + 8 < b.minZ() || b.maxZ() + 8 < a.minZ())
+			return;
+		List<Layout.Block> ab = a.blocks();
+		List<Layout.Block> bb = b.blocks();
+		for (Layout.Block p : ab)
+			for (Layout.Block q : bb) {
+				double d = Math.hypot(p.x() - q.x(), p.z() - q.z());
+				if (d >= 7)
+					continue;
+				boolean nearJoint = nearEnd(ab, p) || nearEnd(bb, q);
+				if (!nearJoint)
+					fail("paths come within " + d + " blocks at " + p + " and " + q);
+			}
+	}
+
+	private static boolean nearEnd(List<Layout.Block> blocks, Layout.Block p) {
+		Layout.Block first = blocks.getFirst();
+		Layout.Block last = blocks.getLast();
+		return Math.hypot(p.x() - first.x(), p.z() - first.z()) < 24 || Math.hypot(p.x() - last.x(), p.z() - last.z())
+			< 24;
+	}
+}

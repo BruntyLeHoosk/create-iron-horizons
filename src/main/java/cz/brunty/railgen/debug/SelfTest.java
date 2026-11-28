@@ -1,0 +1,654 @@
+package cz.brunty.railgen.debug;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.simibubi.create.Create;
+import com.simibubi.create.content.redstone.displayLink.DisplayLinkBlockEntity;
+import com.simibubi.create.content.trains.display.FlapDisplayBlockEntity;
+import com.simibubi.create.content.trains.graph.EdgePointType;
+import com.simibubi.create.content.trains.graph.TrackGraph;
+import com.simibubi.create.content.trains.graph.TrackNode;
+import com.simibubi.create.content.trains.station.GlobalStation;
+import com.simibubi.create.content.trains.station.StationBlockEntity;
+import com.simibubi.create.content.trains.track.BezierConnection;
+import com.simibubi.create.content.trains.track.TrackBlock;
+import com.simibubi.create.content.trains.track.TrackBlockEntity;
+
+import cz.brunty.railgen.plan.Dir;
+import cz.brunty.railgen.plan.Hub;
+import cz.brunty.railgen.plan.HubPlan;
+import cz.brunty.railgen.plan.Layout;
+import cz.brunty.railgen.plan.NetworkPlan;
+import cz.brunty.railgen.plan.Route;
+import cz.brunty.railgen.runtime.RailRuntime;
+import cz.brunty.railgen.world.PathModel;
+import cz.brunty.railgen.world.Plans;
+import cz.brunty.railgen.world.Structures;
+import net.minecraft.Util;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+
+/**
+ * Generates a hub near spawn with its routes, waits until Create's graph is built, then checks every planned track
+ * block, the block entity curves, that both stations of each route sit on one connected graph and carry their
+ * names, and writes top-down maps and height profiles of the routes as images.
+ */
+final class SelfTest {
+
+	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
+	private static final int LOAD_TIMEOUT_TICKS = 20 * 60 * 15;
+	/** Idle ticks before checking; display links refresh their boards every 100 ticks. */
+	private static final int SETTLE_TICKS = 160;
+	private static final int MAX_LISTED_PROBLEMS = 20;
+	/** How far from spawn, in cells, the test looks for a station of every kind. */
+	private static final int EXTRA_HUB_RINGS = 8;
+
+	private static final TicketType<ChunkPos> ISOLATED = TicketType.create("create_railgen_selftest",
+		Comparator.comparingLong(ChunkPos::toLong));
+
+	private static final TicketType<ChunkPos> ACTIVE = TicketType.create("create_railgen_selftest_active",
+		Comparator.comparingLong(ChunkPos::toLong));
+
+	private static SelfTest active;
+
+	/** Hubs joined by the tested routes, and further hubs nearby so that every kind of station gets built. */
+	private record Setup(List<HubPlan> hubs, List<Route> routes, List<Hub[]> routeEnds, Set<Long> chunks, Hub hub,
+		List<HubPlan> extraHubs) {}
+
+	private final ServerLevel level;
+	private final CommandSourceStack source;
+	private final CompletableFuture<Setup> planning;
+	private Setup setup;
+	private final boolean repair;
+	private List<List<Long>> passes;
+	private int pass;
+	private boolean unloading;
+	private int passTicks;
+	private boolean loading = true;
+	private int ticks;
+	private int settled;
+	/** The chunk this test forces so the level keeps ticking block entities without players, if it forced one. */
+	private ChunkPos keptAwake;
+
+	private SelfTest(ServerLevel level, CommandSourceStack source, CompletableFuture<Setup> planning,
+		boolean repair) {
+		this.level = level;
+		this.source = source;
+		this.planning = planning;
+		this.repair = repair;
+	}
+
+	/**
+	 * In repair mode the chunks are first generated in two checkerboard passes, each chunk loaded on its own and
+	 * unloaded again, so no two neighbours are ever loaded together. Every border is then broken until the final
+	 * pass loads everything at once, which must repair them all.
+	 */
+	static void start(ServerLevel level, CommandSourceStack source, boolean repair) {
+		if (active != null) {
+			say(source, "A self test is already running.");
+			return;
+		}
+		NetworkPlan plan = Plans.get(level);
+		BlockPos spawn = level.getSharedSpawnPos();
+		say(source, "Self test: planning the network near spawn");
+		active = new SelfTest(level, source, CompletableFuture.supplyAsync(() -> plan(plan, spawn),
+			Util.backgroundExecutor()), repair);
+	}
+
+	/** Runs off the server thread: planning a route samples the terrain generator a lot. */
+	private static Setup plan(NetworkPlan plan, BlockPos spawn) {
+		int scx = NetworkPlan.cellOf(spawn.getX());
+		int scz = NetworkPlan.cellOf(spawn.getZ());
+		for (int r = 0; r <= 1; r++)
+			for (int dx = -r; dx <= r; dx++)
+				for (int dz = -r; dz <= r; dz++) {
+					if (Math.max(Math.abs(dx), Math.abs(dz)) != r)
+						continue;
+					int cx = scx + dx;
+					int cz = scz + dz;
+					Hub hub = plan.hub(cx, cz);
+					if (hub == null)
+						continue;
+					List<HubPlan> hubs = new ArrayList<>();
+					List<Route> routes = new ArrayList<>();
+					List<Hub[]> ends = new ArrayList<>();
+					hubs.add(plan.hubPlan(cx, cz));
+					for (Dir dir : new Dir[] { Dir.E, Dir.S }) {
+						Route route = plan.route(cx, cz, dir);
+						if (route == null)
+							continue;
+						int ox = dir == Dir.E ? cx + 1 : cx;
+						int oz = dir == Dir.S ? cz + 1 : cz;
+						routes.add(route);
+						hubs.add(plan.hubPlan(ox, oz));
+						ends.add(new Hub[] { hub, plan.hub(ox, oz) });
+					}
+					if (routes.isEmpty())
+						continue;
+					Set<Long> chunks = new LinkedHashSet<>();
+					for (HubPlan h : hubs)
+						for (Layout l : h.paths())
+							addChunks(chunks, l);
+					for (Route route : routes) {
+						addChunks(chunks, route.layout());
+						for (Route.Hut hut : route.huts())
+							chunks.add(ChunkPos.asLong(hut.x() >> 4, hut.z() >> 4));
+					}
+					List<HubPlan> extra = new ArrayList<>();
+					Set<Hub.Kind> kinds = new java.util.HashSet<>();
+					hubs.forEach(h -> kinds.add(h.hub().kind()));
+					// rings outwards until every kind is found: terminals are rare
+					for (int ring = 0; ring <= EXTRA_HUB_RINGS && kinds.size() < Hub.Kind.values().length; ring++)
+						for (int ex = -ring; ex <= ring; ex++)
+							for (int ez = -ring; ez <= ring; ez++) {
+								if (Math.max(Math.abs(ex), Math.abs(ez)) != ring)
+									continue;
+								Hub other = plan.hub(scx + ex, scz + ez);
+								if (other == null || kinds.contains(other.kind()))
+									continue;
+								kinds.add(other.kind());
+								HubPlan otherPlan = plan.hubPlan(scx + ex, scz + ez);
+								extra.add(otherPlan);
+								for (Layout l : otherPlan.paths())
+									addChunks(chunks, l);
+								for (int fx = other.x() - other.halfX(); fx <= other.x() + other.halfX(); fx += 16)
+									for (int fz = other.z() - other.halfZ(); fz <= other.z() + other.halfZ(); fz += 16)
+										chunks.add(ChunkPos.asLong(fx >> 4, fz >> 4));
+							}
+					for (HubPlan h : hubs)
+						for (int fx = h.hub().x() - h.hub().halfX(); fx <= h.hub().x() + h.hub().halfX(); fx += 16)
+							for (int fz = h.hub().z() - h.hub().halfZ(); fz <= h.hub().z() + h.hub().halfZ(); fz += 16)
+								chunks.add(ChunkPos.asLong(fx >> 4, fz >> 4));
+					return new Setup(hubs, routes, ends, chunks, hub, extra);
+				}
+		return null;
+	}
+
+	private static void addChunks(Set<Long> chunks, Layout layout) {
+		for (Layout.Block b : layout.blocks())
+			for (int dx = -1; dx <= 1; dx++)
+				for (int dz = -1; dz <= 1; dz++)
+					chunks.add(ChunkPos.asLong((b.x() >> 4) + dx, (b.z() >> 4) + dz));
+	}
+
+	static void tickActive() {
+		if (active != null)
+			active.tick();
+	}
+
+	private void tick() {
+		if (setup == null) {
+			if (!planning.isDone())
+				return;
+			try {
+				setup = planning.join();
+			} catch (RuntimeException e) {
+				LOGGER.error("Self test planning crashed", e);
+				say(source, "RAILGEN SELFTEST FAIL: planning crashed");
+				active = null;
+				finish(level, false);
+				return;
+			}
+			if (setup == null) {
+				say(source, "RAILGEN SELFTEST FAIL: no hub with a route near spawn");
+				active = null;
+				finish(level, false);
+				return;
+			}
+			Hub hub = setup.hub();
+			say(source, "Self test" + (repair ? " (repair)" : "") + ": generating " + setup.chunks().size()
+				+ " chunks around " + hub.name() + " at " + hub.x() + " " + hub.y() + " " + hub.z() + " with "
+				+ setup.routes().size() + " routes");
+			keepAwake();
+			if (repair) {
+				passes = List.of(new ArrayList<>(), new ArrayList<>());
+				for (long c : setup.chunks())
+					passes.get((ChunkPos.getX(c) + ChunkPos.getZ(c)) & 1).add(c);
+				setIsolated(passes.get(0), true);
+			} else
+				forceAll();
+			return;
+		}
+		if (passes != null && pass < passes.size()) {
+			isolatedPass();
+			return;
+		}
+		ticks++;
+		if (loading) {
+			int missing = 0;
+			for (long c : setup.chunks())
+				if (level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c)) == null)
+					missing++;
+			if (ticks % 200 == 0)
+				say(source, "Self test: " + (setup.chunks().size() - missing) + "/" + setup.chunks().size()
+					+ " chunks loaded");
+			if (missing == 0)
+				loading = false;
+			else if (ticks > LOAD_TIMEOUT_TICKS) {
+				say(source, "RAILGEN SELFTEST FAIL: " + missing + " chunks never loaded");
+				stop(false);
+			}
+			return;
+		}
+		settled = RailRuntime.idle(level) ? settled + 1 : 0;
+		if (settled < SETTLE_TICKS)
+			return;
+		boolean passed;
+		try {
+			passed = check();
+		} catch (RuntimeException e) {
+			LOGGER.error("Self test crashed", e);
+			passed = false;
+		}
+		stop(passed);
+	}
+
+	/**
+	 * Keeps every tested chunk loaded and ticking even without players nearby; unlike forcing chunks, this does not
+	 * load them synchronously.
+	 */
+	private void forceAll() {
+		for (long c : setup.chunks()) {
+			ChunkPos pos = new ChunkPos(c);
+			level.getChunkSource().addRegionTicket(ACTIVE, pos, 2, pos, true);
+		}
+	}
+
+	private void isolatedPass() {
+		List<Long> chunks = passes.get(pass);
+		passTicks++;
+		if (!unloading) {
+			boolean ready = chunks.stream().allMatch(c -> level.getChunkSource().getChunkNow(ChunkPos.getX(c),
+				ChunkPos.getZ(c)) != null);
+			settled = ready && RailRuntime.idle(level) ? settled + 1 : 0;
+			if (settled < 40 && passTicks < LOAD_TIMEOUT_TICKS)
+				return;
+			if (settled < 40)
+				say(source, "Self test (repair): pass " + pass + " did not finish loading");
+			setIsolated(chunks, false);
+			unloading = true;
+			passTicks = 0;
+			settled = 0;
+			return;
+		}
+		long stillLoaded = chunks.stream().filter(c -> level.getChunkSource().getChunkNow(ChunkPos.getX(c),
+			ChunkPos.getZ(c)) != null).count();
+		if (stillLoaded > 0 && passTicks < 2400)
+			return;
+		say(source, "Self test (repair): pass " + pass + " done, " + stillLoaded + " chunks stayed loaded");
+		unloading = false;
+		passTicks = 0;
+		pass++;
+		if (pass < passes.size())
+			setIsolated(passes.get(pass), true);
+		else
+			forceAll();
+	}
+
+	private void setIsolated(List<Long> chunks, boolean add) {
+		for (long c : chunks) {
+			ChunkPos pos = new ChunkPos(c);
+			if (add)
+				level.getChunkSource().addRegionTicket(ISOLATED, pos, 0, pos);
+			else
+				level.getChunkSource().removeRegionTicket(ISOLATED, pos, 0, pos);
+		}
+	}
+
+	/**
+	 * Without players a level stops ticking block entities 300 ticks after the last one left unless a chunk is
+	 * forced, and stations only join the graph from their block entity's tick. Forcing the spawn chunk, which is
+	 * loaded anyway, keeps the level awake.
+	 */
+	private void keepAwake() {
+		ChunkPos spawn = new ChunkPos(level.getSharedSpawnPos());
+		if (level.getForcedChunks().contains(spawn.toLong()))
+			return;
+		level.setChunkForced(spawn.x, spawn.z, true);
+		keptAwake = spawn;
+	}
+
+	/**
+	 * A server stopping mid-test must not leave the spawn chunk forced in the saved world, nor the test running into
+	 * the next world of the same game.
+	 */
+	public static void onServerStopping(ServerStoppingEvent event) {
+		SelfTest test = active;
+		active = null;
+		if (test != null && test.keptAwake != null)
+			test.level.setChunkForced(test.keptAwake.x, test.keptAwake.z, false);
+	}
+
+	private void stop(boolean passed) {
+		for (long c : setup.chunks()) {
+			ChunkPos pos = new ChunkPos(c);
+			level.getChunkSource().removeRegionTicket(ACTIVE, pos, 2, pos, true);
+		}
+		if (keptAwake != null)
+			level.setChunkForced(keptAwake.x, keptAwake.z, false);
+		active = null;
+		finish(level, passed);
+	}
+
+	private static void finish(ServerLevel level, boolean passed) {
+		if (System.getProperty("railgen.selftest.exit") != null) {
+			LOGGER.info("Self test finished ({}), stopping the server", passed ? "pass" : "fail");
+			level.getServer().halt(false);
+		}
+	}
+
+	private boolean check() {
+		List<String> problems = new ArrayList<>();
+		List<HubPlan> hubs = setup.hubs();
+		List<Route> routes = setup.routes();
+		List<HubPlan> allHubs = new ArrayList<>(hubs);
+		allHubs.addAll(setup.extraHubs());
+		for (HubPlan hub : allHubs)
+			for (Layout layout : hub.paths())
+				checkBlocks(layout, "hub " + hub.hub().name(), problems);
+		Path dir = level.getServer().getServerDirectory().resolve("railgen-selftest");
+		try {
+			Files.createDirectories(dir);
+		} catch (Exception e) {
+			problems.add("cannot create " + dir + ": " + e);
+		}
+		for (int i = 0; i < routes.size(); i++) {
+			Route route = routes.get(i);
+			Hub[] ends = setup.routeEnds().get(i);
+			String name = ends[0].name() + " -> " + ends[1].name();
+			checkBlocks(route.layout(), name, problems);
+			describe(route, name);
+			try {
+				MapImages.write(level, route, ends, dir.resolve("route-" + i));
+				MapImages.writeSections(level, route, dir.resolve("route-" + i));
+			} catch (Exception e) {
+				problems.add("cannot write images for " + name + ": " + e);
+			}
+		}
+		checkStations(hubs, problems);
+		for (HubPlan extra : setup.extraHubs())
+			checkStations(List.of(extra), problems);
+		checkBoards(allHubs, problems);
+		for (HubPlan hub : allHubs) {
+			try {
+				String file = "hub-" + hub.hub().kind().name().toLowerCase() + "-" + hub.hub().cellX() + "_"
+					+ hub.hub().cellZ();
+				MapImages.writeHub(level, hub.hub(), dir.resolve(file + ".png"));
+				MapImages.writeHub3d(level, hub.hub(), dir.resolve(file + "-3d.png"));
+			} catch (Exception e) {
+				problems.add("cannot write the image of hub " + hub.hub().name() + ": " + e);
+			}
+		}
+
+		int graphs = Create.RAILWAYS.trackNetworks.size();
+		int nodes = Create.RAILWAYS.trackNetworks.values().stream().mapToInt(g -> g.getNodes().size()).sum();
+		say(source, "Self test: " + graphs + " track graphs with " + nodes + " nodes; images in " + dir);
+		if (problems.isEmpty()) {
+			say(source, "RAILGEN SELFTEST PASS");
+			return true;
+		}
+		say(source, "RAILGEN SELFTEST FAIL: " + problems.size() + " problems");
+		for (String p : problems.subList(0, Math.min(problems.size(), MAX_LISTED_PROBLEMS)))
+			say(source, " - " + p);
+		reportDeadEnds();
+		return false;
+	}
+
+	private void checkBlocks(Layout layout, String name, List<String> problems) {
+		PathModel model = PathModel.of(layout);
+		for (PathModel.TrackBlock expected : model.blocks()) {
+			BlockState state = level.getBlockState(expected.pos());
+			if (!(state.getBlock() instanceof TrackBlock)) {
+				problems.add(name + ": no track at " + expected.pos().toShortString() + " but " + state);
+				continue;
+			}
+			if (state.getValue(TrackBlock.SHAPE) != expected.shape())
+				problems.add(name + ": track at " + expected.pos().toShortString() + " is " + state.getValue(
+					TrackBlock.SHAPE) + " instead of " + expected.shape());
+			Set<BlockPos> wanted = new HashSet<>();
+			for (BezierConnection c : expected.connections())
+				wanted.add(c.getKey());
+			if (wanted.isEmpty())
+				continue;
+			if (!(level.getBlockEntity(expected.pos()) instanceof TrackBlockEntity be)) {
+				problems.add(name + ": curve start at " + expected.pos().toShortString() + " has no block entity");
+				continue;
+			}
+			if (!be.getConnections().keySet().containsAll(wanted))
+				problems.add(name + ": curves at " + expected.pos().toShortString() + " lead to " + be.getConnections()
+					.keySet() + " instead of " + wanted);
+		}
+	}
+
+	/** Every station of every generated hub is on the graph, named, and reachable from all the others. */
+	private void checkStations(List<HubPlan> hubs, List<String> problems) {
+		List<GlobalStation> found = new ArrayList<>();
+		for (HubPlan hub : hubs)
+			for (HubPlan.StationSpot spot : hub.stations()) {
+				BlockPos pos = Structures.pos(spot);
+				if (!(level.getBlockEntity(pos) instanceof StationBlockEntity be)) {
+					problems.add(spot.name() + ": no station block at " + pos.toShortString());
+					continue;
+				}
+				GlobalStation station = be.getStation();
+				if (station == null) {
+					BlockPos target = pos.offset(0, 0, spot.targetDz());
+					var location = com.simibubi.create.content.trains.graph.TrackGraphHelper.getGraphLocationAt(level,
+						target, net.minecraft.core.Direction.AxisDirection.POSITIVE, new net.minecraft.world.phys.Vec3(1, 0, 0));
+					int near = 0;
+					for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values())
+						for (var node : graph.getNodes())
+							if (node.getLocation().distanceTo(net.minecraft.world.phys.Vec3.atCenterOf(target)) < 20)
+								near++;
+					problems.add(spot.name() + ": station at " + pos.toShortString() + " is not on the track graph; target "
+						+ level.getBlockState(target) + ", graph location " + location + ", nodes within 20: " + near);
+					continue;
+				}
+				if (!spot.name().equals(station.name))
+					problems.add(spot.name() + ": station is called " + station.name);
+				found.add(station);
+			}
+		if (found.isEmpty())
+			return;
+		GlobalStation first = found.getFirst();
+		TrackGraph graph = graphOf(first);
+		Set<TrackNode> reachable = reachable(graph, graph.locateNode(first.edgeLocation.getFirst()));
+		for (GlobalStation station : found) {
+			if (graphOf(station) != graph) {
+				problems.add(station.name + " is on a different track graph than " + first.name);
+				continue;
+			}
+			TrackNode node = graph.locateNode(station.edgeLocation.getFirst());
+			if (node == null || !reachable.contains(node))
+				problems.add("no path along the track from " + first.name + " to " + station.name);
+		}
+	}
+
+	/**
+	 * Every staffed station has its departure boards and clocks: each display link sits on a station and points at a
+	 * running, titled board, and the station summary has reached that board.
+	 */
+	private void checkBoards(List<HubPlan> hubs, List<String> problems) {
+		for (HubPlan plan : hubs) {
+			Hub hub = plan.hub();
+			int expectedLinks = switch (hub.kind()) {
+			case HALT, FREIGHT -> 1;
+			case GRAND, MEGA -> plan.stations().size() + 1;
+			case ABANDONED -> 0;
+			};
+			int expectedClocks = switch (hub.kind()) {
+			case HALT, FREIGHT -> 1;
+			case GRAND -> 2;
+			case MEGA -> 3;
+			case ABANDONED -> 0;
+			};
+			List<DisplayLinkBlockEntity> links = new ArrayList<>();
+			for (int cx = (hub.x() - hub.halfX()) >> 4; cx <= (hub.x() + hub.halfX()) >> 4; cx++)
+				for (int cz = (hub.z() - hub.halfZ()) >> 4; cz <= (hub.z() + hub.halfZ()) >> 4; cz++) {
+					LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+					if (chunk == null) {
+						problems.add(hub.name() + ": chunk " + cx + ", " + cz + " is not loaded");
+						continue;
+					}
+					for (BlockEntity be : chunk.getBlockEntities().values())
+						if (be instanceof DisplayLinkBlockEntity link)
+							links.add(link);
+				}
+			if (links.size() != expectedLinks)
+				problems.add(hub.name() + ": " + links.size() + " display links instead of " + expectedLinks);
+			for (DisplayLinkBlockEntity link : links)
+				checkBoard(hub, link, problems);
+
+			AABB area = new AABB(hub.x() - hub.halfX(), hub.y() - 4, hub.z() - hub.halfZ(), hub.x() + hub.halfX() + 1,
+				hub.y() + 40, hub.z() + hub.halfZ() + 1);
+			List<ItemFrame> clocks = level.getEntitiesOfClass(ItemFrame.class, area, f -> f.getItem().is(Items.CLOCK));
+			if (clocks.size() != expectedClocks)
+				problems.add(hub.name() + " at " + hub.x() + " " + hub.y() + " " + hub.z() + ": " + clocks.size()
+					+ " clocks instead of " + expectedClocks + ", at " + clocks.stream().map(f -> f.getPos()
+						.toShortString() + " " + f.getDirection()).toList());
+		}
+	}
+
+	private void checkBoard(Hub hub, DisplayLinkBlockEntity link, List<String> problems) {
+		String where = hub.name() + ": display link at " + link.getBlockPos().toShortString();
+		if (!(level.getBlockEntity(link.getSourcePosition()) instanceof StationBlockEntity))
+			problems.add(where + " is not on a station");
+		if (link.activeSource == null)
+			problems.add(where + " has no source");
+		if (!(level.getBlockEntity(link.getTargetPosition()) instanceof FlapDisplayBlockEntity target)) {
+			problems.add(where + " does not point at a display board but " + level.getBlockState(link
+				.getTargetPosition()));
+			return;
+		}
+		FlapDisplayBlockEntity board = target.getController();
+		if (board == null) {
+			problems.add(where + ": its board has no controller");
+			return;
+		}
+		if (!board.isSpeedRequirementFulfilled())
+			problems.add(where + ": its board does not run");
+		Component title = board.getLines().getFirst().getSections().getFirst().getText();
+		if (title == null || title.getString().isBlank())
+			problems.add(where + ": its board has no title");
+		boolean allTracks = link.getSourceConfig().getString("Filter").endsWith("*");
+		if (board.getLines().size() < 2 || !board.getLines().get(1).isLayout("StationSummary50" + allTracks + "3"))
+			problems.add(where + ": the station summary never reached its board");
+	}
+
+	/** Graph nodes with a single connection inside the tested area: where the track graph is broken. */
+	private void reportDeadEnds() {
+		int listed = 0;
+		for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values())
+			for (var location : graph.getNodes()) {
+				TrackNode node = graph.locateNode(location);
+				Map<TrackNode, ?> next = graph.getConnectionsFrom(node);
+				int degree = next == null ? 0 : next.size();
+				if (degree > 1)
+					continue;
+				BlockPos at = BlockPos.containing(location.getLocation());
+				if (!setup.chunks().contains(ChunkPos.asLong(at.getX() >> 4, at.getZ() >> 4)))
+					continue;
+				if (listed++ < 40)
+					say(source, "   dead end (" + degree + ") at " + location.getLocation() + " chunk " + new ChunkPos(at)
+						+ " local " + (at.getX() & 15) + "," + (at.getZ() & 15));
+				if (listed <= 4)
+					describeTrackAround(at);
+			}
+		say(source, "   " + listed + " dead ends in the tested area");
+	}
+
+	/** Track blocks within four blocks of a dead end, with the curves their block entities hold. */
+	private void describeTrackAround(BlockPos at) {
+		for (BlockPos p : BlockPos.betweenClosed(at.offset(-4, -2, -4), at.offset(4, 2, 4))) {
+			BlockState state = level.getBlockState(p);
+			if (!(state.getBlock() instanceof TrackBlock))
+				continue;
+			String curves = "";
+			if (level.getBlockEntity(p) instanceof TrackBlockEntity be)
+				curves = " curves to " + be.getConnections().keySet();
+			say(source, "      " + p.toShortString() + " " + state.getValue(TrackBlock.SHAPE) + " be="
+				+ state.getValue(TrackBlock.HAS_BE) + curves);
+		}
+	}
+
+	private static Set<TrackNode> reachable(TrackGraph graph, TrackNode from) {
+		Set<TrackNode> seen = new HashSet<>();
+		if (from == null)
+			return seen;
+		ArrayDeque<TrackNode> open = new ArrayDeque<>();
+		open.add(from);
+		seen.add(from);
+		while (!open.isEmpty()) {
+			Map<TrackNode, ?> next = graph.getConnectionsFrom(open.poll());
+			if (next == null)
+				continue;
+			for (TrackNode n : next.keySet())
+				if (seen.add(n))
+					open.add(n);
+		}
+		return seen;
+	}
+
+	private static TrackGraph graphOf(GlobalStation station) {
+		for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values())
+			if (graph.getPoint(EdgePointType.STATION, station.id) != null)
+				return graph;
+		return null;
+	}
+
+	private void describe(Route route, String name) {
+		List<Layout.Block> blocks = route.layout().blocks();
+		int turns = 0;
+		int ramps = 0;
+		for (Layout.Link link : route.layout().links()) {
+			if (link == Layout.Link.TURN)
+				turns++;
+			if (link == Layout.Link.RAMP)
+				ramps++;
+		}
+		int bridge = 0;
+		int tunnel = 0;
+		for (Layout.Block b : blocks) {
+			BlockState below = level.getBlockState(new BlockPos(b.x(), b.y() - 2, b.z()));
+			BlockState roof = level.getBlockState(new BlockPos(b.x(), b.y() + 6, b.z()));
+			if (below.isAir() || !below.getFluidState().isEmpty() || below.is(Blocks.STONE_BRICKS))
+				bridge++;
+			if (roof.is(Blocks.STONE_BRICKS))
+				tunnel++;
+		}
+		say(source, "Self test: " + name + ": " + blocks.size() + " track blocks, " + turns + " curves, " + ramps
+			+ " ramps, " + route.huts().size() + " huts, " + bridge + " on bridges, " + tunnel + " in tunnels, height "
+			+ route.layout().minY() + ".." + route.layout().maxY());
+	}
+
+	private static void say(CommandSourceStack source, String message) {
+		LOGGER.info(message);
+		if (source != null)
+			source.sendSystemMessage(Component.literal(message));
+	}
+}

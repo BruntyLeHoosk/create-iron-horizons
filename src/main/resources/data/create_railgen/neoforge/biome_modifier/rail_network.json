@@ -1,0 +1,8 @@
+{
+  "type": "neoforge:add_features",
+  "biomes": {
+    "type": "neoforge:any"
+  },
+  "features": "create_railgen:rail_network",
+  "step": "top_layer_modification"
+}

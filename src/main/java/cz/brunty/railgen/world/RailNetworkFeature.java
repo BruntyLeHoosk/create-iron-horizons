@@ -1,0 +1,120 @@
+package cz.brunty.railgen.world;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.mojang.serialization.Codec;
+
+import cz.brunty.railgen.CreateRailgen;
+import cz.brunty.railgen.plan.HubPlan;
+import cz.brunty.railgen.plan.Layout;
+import cz.brunty.railgen.plan.NetworkPlan;
+import cz.brunty.railgen.plan.Route;
+import cz.brunty.railgen.runtime.RailChunkData;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.QuartPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.WorldGenLevel;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
+import net.minecraft.world.level.levelgen.feature.Feature;
+import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
+import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
+
+/**
+ * Runs once per generated overworld chunk, after vegetation, and builds whatever part of the planned network lies
+ * inside that chunk.
+ */
+public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> {
+
+	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
+
+	public RailNetworkFeature(Codec<NoneFeatureConfiguration> codec) {
+		super(codec);
+	}
+
+	@Override
+	public boolean place(FeaturePlaceContext<NoneFeatureConfiguration> context) {
+		WorldGenLevel level = context.level();
+		ServerLevel server = level.getLevel();
+		NetworkPlan plan = Plans.get(server);
+		if (plan == null)
+			return false;
+		ChunkPos chunk = new ChunkPos(context.origin());
+		try {
+			return build(level, server, plan, chunk);
+		} catch (RuntimeException e) {
+			LOGGER.error("Failed to build the railway network in chunk {}", chunk, e);
+			return false;
+		}
+	}
+
+	private static boolean build(WorldGenLevel level, ServerLevel server, NetworkPlan plan, ChunkPos chunk) {
+		NetworkPlan.Nearby nearby = plan.nearby(chunk.getMinBlockX(), chunk.getMinBlockZ(), chunk.getMaxBlockX(),
+			chunk.getMaxBlockZ());
+		if (nearby.isEmpty())
+			return false;
+
+		List<PathModel> paths = new ArrayList<>();
+		for (HubPlan hub : nearby.hubs())
+			for (Layout layout : hub.paths())
+				paths.add(PathModel.of(layout));
+		for (Route route : nearby.routes())
+			paths.add(PathModel.of(route.layout()));
+
+		ChunkWriter out = new ChunkWriter(level, chunk);
+		TrackBuilder.Graph graph = new TrackBuilder(out, paths).build();
+
+		List<RailChunkData.Station> stations = new ArrayList<>();
+		for (HubPlan hubPlan : nearby.hubs())
+			for (HubPlan.StationSpot spot : hubPlan.stations())
+				if (out.contains(spot.x(), spot.z()))
+					stations.add(new RailChunkData.Station(Structures.pos(spot).asLong(), spot.name()));
+		if (out.placedTrack() || !stations.isEmpty()) {
+			List<Long> starts = graph.starts().stream().map(BlockPos::asLong).distinct().toList();
+			level.getChunk(chunk.x, chunk.z).setData(CreateRailgen.RAIL_CHUNK, new RailChunkData(starts, false,
+				graph.gauge(), stations));
+		}
+
+		// buildings are decoration; a failure there must not cost the track its connection to Create's graph
+		try {
+			// the generator's own biome source, so every chunk of a hub picks the same style
+			BiomeSource biomeSource = server.getChunkSource().getGenerator().getBiomeSource();
+			Climate.Sampler sampler = server.getChunkSource().randomState().sampler();
+			Structures structures = new Structures(out, server.getSeed(), (x, y, z) -> biomeSource.getNoiseBiome(
+				QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), sampler));
+			for (HubPlan hubPlan : nearby.hubs())
+				structures.hub(hubPlan);
+			int midX = chunk.getMiddleBlockX();
+			int midZ = chunk.getMiddleBlockZ();
+			for (Route route : nearby.routes()) {
+				for (Route.Hut hut : route.huts())
+					// the rain barrel stands a block in front of the hut
+					if (near(hut.x(), hut.z(), hut.x(), hut.z(), Route.Hut.HALF + 1, midX, midZ))
+						structures.hut(hut);
+				for (Route.Ruin ruin : route.ruins())
+					if (near(ruin.x(), ruin.z(), ruin.x(), ruin.z(), ruin.halfAlong() + 1, midX, midZ))
+						structures.ruin(ruin);
+				for (Route.Spur spur : route.spurs()) {
+					int endX = spur.x() + spur.dir().dx * (spur.length() - 1);
+					int endZ = spur.z() + spur.dir().dz * (spur.length() - 1);
+					if (near(spur.x(), spur.z(), endX, endZ, 3, midX, midZ))
+						structures.spur(spur);
+				}
+			}
+		} catch (RuntimeException e) {
+			LOGGER.error("Failed to build the railway buildings in chunk {}", chunk, e);
+		}
+		return true;
+	}
+
+	/** Whether the box spanned by two corners, grown by {@code margin}, reaches the chunk around (midX, midZ). */
+	private static boolean near(int x0, int z0, int x1, int z1, int margin, int midX, int midZ) {
+		return Math.min(x0, x1) - margin <= midX + 8 && Math.max(x0, x1) + margin >= midX - 8
+			&& Math.min(z0, z1) - margin <= midZ + 8 && Math.max(z0, z1) + margin >= midZ - 8;
+	}
+}
