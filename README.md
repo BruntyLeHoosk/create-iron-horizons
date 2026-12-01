@@ -47,6 +47,9 @@ now on.
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
 ./gradlew runClient
+./gradlew build         # also copies the jar into the CurseForge instance "Create Railgen Test", if it exists
+./gradlew build -PtestInstance=<instance folder>   # another instance
 ```
 
-`run/selftest/world` has to be deleted before `runSelftest` to test a fresh world.
+`run/selftest/world` has to be deleted before `runSelftest` to test a fresh world. Close the game before building, or the
+jar in the test instance stays locked and cannot be replaced.

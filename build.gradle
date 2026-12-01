@@ -99,3 +99,25 @@ neoForge.ideSyncTask generateModMetadata
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
+
+// After every build the jar also goes into a local CurseForge instance, to try changes in game. Another instance can be
+// chosen with -PtestInstance=<instance folder>; where the folder does not exist, nothing is copied.
+var testInstanceMods = providers.gradleProperty('testInstance')
+    .orElse("${System.getProperty('user.home')}/curseforge/minecraft/Instances/Create Railgen Test")
+    .map { new File(it, 'mods') }
+var deployTestInstance = tasks.register('deployTestInstance', Copy) {
+    group = 'railgen'
+    description = 'Copies the mod jar into the CurseForge test instance, replacing the jar of an earlier build.'
+    var mods = testInstanceMods.get()
+    var oldJars = "${mod_id}-*.jar"
+    onlyIf('the test instance exists') { mods.isDirectory() }
+    from tasks.named('jar')
+    into mods
+    // a jar left from an earlier version would load the mod twice
+    doFirst {
+        delete fileTree(mods) { include oldJars }
+    }
+}
+tasks.named('build') {
+    finalizedBy deployTestInstance
+}
