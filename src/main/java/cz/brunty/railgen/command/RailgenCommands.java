@@ -33,6 +33,7 @@ import cz.brunty.railgen.query.NetworkQueries;
 import cz.brunty.railgen.runtime.GraphedChunks;
 import cz.brunty.railgen.runtime.PlanAhead;
 import cz.brunty.railgen.runtime.RailRuntime;
+import cz.brunty.railgen.trains.TrainService;
 import cz.brunty.railgen.world.Plans;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -87,6 +88,7 @@ public final class RailgenCommands {
 			.then(Commands.literal("tp").requires(s -> s.hasPermission(2))
 				.then(Commands.argument("station", StringArgumentType.greedyString()).suggests(STATIONS)
 					.executes(ctx -> teleport(ctx, StringArgumentType.getString(ctx, "station")))))
+			.then(Commands.literal("trains").executes(RailgenCommands::trains))
 			.then(Commands.literal("stats").requires(s -> s.hasPermission(2)).executes(RailgenCommands::stats))
 			.then(Commands.literal("selftest").requires(s -> s.hasPermission(2))
 				.executes(ctx -> selftest(ctx, false))
@@ -97,7 +99,7 @@ public final class RailgenCommands {
 
 	private static final String[][] HELP = { { "map [station]", "map" }, { "nearest", "nearest" },
 		{ "stations [radius]", "stations" }, { "info", "info" }, { "locate <station>", "locate" },
-		{ "route \"<from>\" \"<to>\"", "route" }, { "tp <station>", "tp" }, { "stats", "stats" },
+		{ "route \"<from>\" \"<to>\"", "route" }, { "tp <station>", "tp" }, { "trains", "trains" }, { "stats", "stats" },
 		{ "selftest [repair]", "selftest" } };
 
 	private static int help(CommandContext<CommandSourceStack> ctx) {
@@ -410,6 +412,18 @@ public final class RailgenCommands {
 			String.format(Locale.ROOT, "%,d", s.terrainColumns())));
 		source.sendSuccess(() -> text, false);
 		return 1;
+	}
+
+	private static int trains(CommandContext<CommandSourceStack> ctx) {
+		CommandSourceStack source = ctx.getSource();
+		List<Component> lines = TrainService.status(source.getServer().overworld());
+		MutableComponent text = Chat.title("railgen.chat.trains.title");
+		if (lines.isEmpty())
+			text.append(Component.literal("\n  ")).append(Chat.muted("railgen.chat.trains.none"));
+		for (Component line : lines)
+			text.append(Component.literal("\n  ")).append(line);
+		source.sendSuccess(() -> text, false);
+		return lines.size();
 	}
 
 	private static int selftest(CommandContext<CommandSourceStack> ctx, boolean repair) {

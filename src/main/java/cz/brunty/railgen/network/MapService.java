@@ -18,6 +18,7 @@ import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.plan.Route;
 import cz.brunty.railgen.plan.RouteSummary;
 import cz.brunty.railgen.runtime.PlanAhead;
+import cz.brunty.railgen.trains.TrainSnapshots;
 import cz.brunty.railgen.world.Plans;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -45,7 +46,11 @@ public final class MapService {
 	private static final class Sent {
 		final Set<Long> cells = new HashSet<>();
 		final Set<Long> routes = new HashSet<>();
+		long trainsSentAt = -MIN_TRAINS_INTERVAL_TICKS;
 	}
+
+	/** The map asks for the trains a few times a second; answering more often only costs the server. */
+	private static final int MIN_TRAINS_INTERVAL_TICKS = 4;
 
 	private MapService() {}
 
@@ -81,6 +86,17 @@ public final class MapService {
 					send(player, new MapRoute(key[0], key[1], key[2] == 1, summary(route)));
 				}));
 		}
+	}
+
+	static void onTrainsRequest(MapTrainsRequest request, IPayloadContext context) {
+		if (!(context.player() instanceof ServerPlayer player) || player.getServer() == null)
+			return;
+		Sent sent = sessions.computeIfAbsent(player.getUUID(), id -> new Sent());
+		long now = player.getServer().getTickCount();
+		if (now - sent.trainsSentAt < MIN_TRAINS_INTERVAL_TICKS)
+			return;
+		sent.trainsSentAt = now;
+		send(player, TrainSnapshots.of(player.getServer().overworld()));
 	}
 
 	private static RouteSummary summary(Route route) {

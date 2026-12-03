@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 import org.lwjgl.glfw.GLFW;
 
@@ -12,6 +13,7 @@ import cz.brunty.railgen.network.MapRequest;
 import cz.brunty.railgen.network.MapRoute;
 import cz.brunty.railgen.network.MapService;
 import cz.brunty.railgen.network.MapStations.Station;
+import cz.brunty.railgen.network.MapTrains;
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.NetworkPlan;
@@ -35,7 +37,8 @@ import net.minecraft.world.level.Level;
 /**
  * The railway map: the planned network around the player, to pan and zoom, with every station's details, the lines
  * between them and journeys planned across the network. Everything shown comes from the server's plan, so it shows
- * track that is not generated yet as well.
+ * track that is not generated yet as well. Under it lies a sketch of the land the player has seen, and on it run the
+ * trains, which can be followed.
  */
 public final class RailwayMapScreen extends Screen {
 
@@ -75,6 +78,9 @@ public final class RailwayMapScreen extends Screen {
 	private Station selected;
 	private Station hovered;
 	private MapRoute hoveredRoute;
+	private MapTrains.Train hoveredTrain;
+	/** The train the map moves with, or null. */
+	private UUID followed;
 	private Station journeyFrom;
 	private ClientMapData.Journey journey;
 	private boolean legend;
@@ -135,15 +141,19 @@ public final class RailwayMapScreen extends Screen {
 		Button meButton = Button.builder(Component.translatable("railgen.map.me"), b -> centreOnPlayer())
 			.bounds(right - 2 * buttonW - 4, 4, buttonW, 18).tooltip(Tooltip.create(Component.translatable("railgen.map.me.tooltip")))
 			.build();
-		int searchW = Mth.clamp(width - 2 * buttonW - 230, 90, 170);
+		Button terrainButton = Button.builder(Component.translatable("railgen.map.terrain"), b -> toggleTerrain())
+			.bounds(right - 3 * buttonW - 8, 4, buttonW, 18)
+			.tooltip(Tooltip.create(Component.translatable("railgen.map.terrain.tooltip"))).build();
+		int searchW = Mth.clamp(width - 3 * buttonW - 240, 80, 170);
 		String query = search == null ? "" : search.getValue();
-		search = new EditBox(font, right - 2 * buttonW - 10 - searchW, 5, searchW, 16,
+		search = new EditBox(font, right - 3 * buttonW - 14 - searchW, 5, searchW, 16,
 			Component.translatable("railgen.map.search"));
 		search.setMaxLength(48);
 		search.setHint(Component.translatable("railgen.map.search_hint").withColor(FAINT & 0xFFFFFF));
 		search.setValue(query);
 		search.setResponder(q -> updateMatches());
 		addRenderableWidget(search);
+		addRenderableWidget(terrainButton);
 		addRenderableWidget(meButton);
 		addRenderableWidget(legendButton);
 		panelWidgets.clear();
@@ -244,6 +254,7 @@ public final class RailwayMapScreen extends Screen {
 	@Override
 	public void tick() {
 		requestData();
+		ClientTrainData.request();
 		if (seenVersion != ClientMapData.version()) {
 			seenVersion = ClientMapData.version();
 			if (pendingSelect != null)
@@ -298,6 +309,28 @@ public final class RailwayMapScreen extends Screen {
 			flash(Component.translatable("railgen.map.no_journey", from.name(), to.name()));
 	}
 
+	private void toggleTerrain() {
+		TerrainMap.shown = !TerrainMap.shown;
+		flash(Component.translatable(TerrainMap.shown ? "railgen.map.terrain.on" : "railgen.map.terrain.off"));
+	}
+
+	/** Keeps the followed train in the middle of the map; lets go of it once it is gone. */
+	private void follow() {
+		if (followed == null)
+			return;
+		MapTrains.Train train = ClientTrainData.find(followed);
+		if (train == null) {
+			followed = null;
+			flash(Component.translatable("railgen.map.train.gone"));
+			return;
+		}
+		float[] p = ClientTrainData.points(train, Util.getMillis());
+		if (p.length >= 2) {
+			viewX = p[0];
+			viewZ = p[1];
+		}
+	}
+
 	private void flash(Component text) {
 		message = text;
 		messageUntil = Util.getMillis() + 3500;
@@ -311,6 +344,7 @@ public final class RailwayMapScreen extends Screen {
 			mouseX = (int) devMouse[0];
 			mouseY = (int) devMouse[1];
 		}
+		follow();
 		updateHover(mouseX, mouseY);
 		super.render(g, mouseX, mouseY, partialTick);
 		drawMatches(g, mouseX, mouseY);
@@ -321,10 +355,15 @@ public final class RailwayMapScreen extends Screen {
 	public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
 		g.fill(0, 0, width, height, BG);
 		g.enableScissor(0, BAR, mapRight(), mapBottom());
+		if (TerrainMap.shown) {
+			g.flush();
+			TerrainMap.draw(g, viewX, viewZ, scale, centreX(), centreY(), 0, BAR, mapRight(), mapBottom());
+		}
 		drawGrid(g);
 		drawFootprints(g);
 		drawRoutes(g);
 		drawStations(g);
+		drawTrains(g);
 		drawPlayer(g);
 		g.flush();
 		drawLabels(g);
@@ -345,15 +384,18 @@ public final class RailwayMapScreen extends Screen {
 		double z0 = wz(BAR);
 		double z1 = wz(mapBottom());
 		int step = scale * 256 >= 28 ? 256 : NetworkPlan.CELL;
+		// over the land the grid only shows through
+		int minor = TerrainMap.shown ? 0x14FFFFFF : GRID;
+		int major = TerrainMap.shown ? 0x2AFFFFFF : GRID_CELL;
 		for (long k = Math.floorDiv((long) Math.floor(x0), step); k * step <= x1; k++) {
 			float px = sx(k * step);
 			boolean cell = Math.floorMod(k * step, NetworkPlan.CELL) == 0;
-			MapDraw.rect(g, px, BAR, px + 1, mapBottom(), cell ? GRID_CELL : GRID);
+			MapDraw.rect(g, px, BAR, px + 1, mapBottom(), cell ? major : minor);
 		}
 		for (long k = Math.floorDiv((long) Math.floor(z0), step); k * step <= z1; k++) {
 			float py = sy(k * step);
 			boolean cell = Math.floorMod(k * step, NetworkPlan.CELL) == 0;
-			MapDraw.rect(g, 0, py, mapRight(), py + 1, cell ? GRID_CELL : GRID);
+			MapDraw.rect(g, 0, py, mapRight(), py + 1, cell ? major : minor);
 		}
 	}
 
@@ -526,6 +568,76 @@ public final class RailwayMapScreen extends Screen {
 		}
 	}
 
+	private float trainWidth() {
+		return (float) Mth.clamp(2.2 + scale * 4, 3, 8);
+	}
+
+	/**
+	 * Each carriage a thick stroke in its train's colour over a dark casing, the front a dot that stays visible when
+	 * the map is zoomed far out. A train moving backwards has its front at the other end.
+	 */
+	private void drawTrains(GuiGraphics g) {
+		long now = Util.getMillis();
+		float w = trainWidth();
+		for (MapTrains.Train t : ClientTrainData.trains()) {
+			float[] p = ClientTrainData.points(t, now);
+			if (p.length < 4 || !nearMap(p))
+				continue;
+			boolean picked = t == hoveredTrain || t.id().equals(followed);
+			int color = 0xFF000000 | t.color();
+			for (int i = 0; i + 3 < p.length; i += 4) {
+				float[] c = carriage(p, i);
+				MapDraw.line(g, c[0], c[1], c[2], c[3], w + (picked ? 4.4f : 2.4f), picked ? WHITE : CASING);
+			}
+			for (int i = 0; i + 3 < p.length; i += 4) {
+				float[] c = carriage(p, i);
+				MapDraw.line(g, c[0], c[1], c[2], c[3], w, t.derailed() ? MUTED : color);
+			}
+			float[] head = head(t, p);
+			float r = Math.max(2.6f, w * 0.6f);
+			MapDraw.square(g, head[0], head[1], r + 1.3f, CASING);
+			MapDraw.square(g, head[0], head[1], r, WHITE);
+			MapDraw.square(g, head[0], head[1], r * 0.5f, color);
+		}
+	}
+
+	/** A carriage on screen from its wheels, stretched to its ends: the wheels sit a block or two inside them. */
+	private float[] carriage(float[] p, int i) {
+		double dx = p[i + 2] - p[i];
+		double dz = p[i + 3] - p[i + 1];
+		double len = Math.max(1e-3, Math.hypot(dx, dz));
+		double ext = 1.5 / len;
+		return new float[] { sx(p[i] - dx * ext), sy(p[i + 1] - dz * ext), sx(p[i + 2] + dx * ext),
+			sy(p[i + 3] + dz * ext) };
+	}
+
+	/** Where the train's front is on screen: the end it is moving towards. */
+	private float[] head(MapTrains.Train t, float[] p) {
+		if (t.speed() < 0)
+			return new float[] { sx(p[p.length - 2]), sy(p[p.length - 1]) };
+		return new float[] { sx(p[0]), sy(p[1]) };
+	}
+
+	private boolean nearMap(float[] p) {
+		for (int i = 0; i + 1 < p.length; i += 2) {
+			float x = sx(p[i]);
+			float y = sy(p[i + 1]);
+			if (x > -40 && x < mapRight() + 40 && y > BAR - 40 && y < mapBottom() + 40)
+				return true;
+		}
+		return false;
+	}
+
+	private static MutableComponent trainState(MapTrains.Train t) {
+		if (t.derailed())
+			return Component.translatable("railgen.map.train.derailed");
+		if (!t.at().isEmpty())
+			return Component.translatable("railgen.map.train.at", t.at());
+		if (!t.to().isEmpty())
+			return Component.translatable("railgen.map.train.to", t.to());
+		return Component.translatable("railgen.map.train.idle");
+	}
+
 	/** A station's mark: squares for halts and yards, diamonds for the big stations, hollow for abandoned ones. */
 	static void drawIcon(GuiGraphics g, Hub.Kind kind, float x, float y, float r) {
 		int color = kindColor(kind);
@@ -670,7 +782,8 @@ public final class RailwayMapScreen extends Screen {
 		for (MapRoute r : ClientMapData.routes())
 			if (r.summary() != null)
 				lines++;
-		Component counts = Component.translatable("railgen.map.counts", ClientMapData.stations().size(), lines);
+		Component counts = Component.translatable("railgen.map.counts", ClientMapData.stations().size(), lines,
+			ClientTrainData.trains().size());
 		int x = 24 + font.width(heading) + 8;
 		if (x + font.width(counts) < search.getX() - 8)
 			g.drawString(font, counts, x, 9, MUTED, false);
@@ -681,19 +794,26 @@ public final class RailwayMapScreen extends Screen {
 		g.fill(0, y0, width, height, BAR_BG);
 		g.fill(0, y0, width, y0 + 1, LINE);
 		int ty = y0 + 4;
+		Component left;
+		int leftColor;
 		if (inMap(mouseX, mouseY)) {
 			int x = (int) Math.floor(wx(mouseX));
 			int z = (int) Math.floor(wz(mouseY));
-			g.drawString(font, Component.translatable("railgen.map.cursor", x, z, NetworkPlan.cellOf(x), NetworkPlan.cellOf(z)),
-				6, ty, MUTED, false);
-		} else
-			g.drawString(font, Component.translatable("railgen.map.hint"), 6, ty, FAINT, false);
+			left = Component.translatable("railgen.map.cursor", x, z, NetworkPlan.cellOf(x), NetworkPlan.cellOf(z));
+			leftColor = MUTED;
+		} else {
+			left = Component.translatable("railgen.map.hint");
+			leftColor = FAINT;
+		}
 		Component middle = null;
 		int middleColor = TEXT;
 		if (message != null && Util.getMillis() < messageUntil)
 			middle = message;
 		else if (journeyFrom != null) {
 			middle = Component.translatable("railgen.map.pick_destination_from", journeyFrom.name());
+			middleColor = ACCENT;
+		} else if (followed != null && ClientTrainData.find(followed) != null) {
+			middle = Component.translatable("railgen.map.following", ClientTrainData.find(followed).name());
 			middleColor = ACCENT;
 		} else if (minecraft.player != null && minecraft.player.level().dimension() != Level.OVERWORLD) {
 			middle = Component.translatable("railgen.map.not_overworld");
@@ -702,6 +822,10 @@ public final class RailwayMapScreen extends Screen {
 			middle = Component.translatable("railgen.map.too_far");
 			middleColor = MUTED;
 		}
+		int middleLeft = middle == null ? Integer.MAX_VALUE : mapRight() / 2 - font.width(middle) / 2;
+		// the message matters more than where the cursor is; the two never overlap
+		if (6 + font.width(left) + 8 <= middleLeft)
+			g.drawString(font, left, 6, ty, leftColor, false);
 		if (middle != null)
 			g.drawCenteredString(font, middle, mapRight() / 2, ty, middleColor);
 		int pending = ClientMapData.pendingRoutes().size();
@@ -828,7 +952,7 @@ public final class RailwayMapScreen extends Screen {
 	}
 
 	private void drawLegend(GuiGraphics g) {
-		int rows = Hub.Kind.values().length + 6;
+		int rows = Hub.Kind.values().length + 8;
 		int w = 150;
 		int h = rows * ROW + 12;
 		int x0 = 8;
@@ -849,6 +973,18 @@ public final class RailwayMapScreen extends Screen {
 		legendLine(g, x0, y += ROW, TUNNEL, true, "railgen.map.legend.tunnel");
 		legendLine(g, x0, y += ROW, PENDING, true, "railgen.map.legend.planning");
 		legendLine(g, x0, y += ROW, ACCENT, false, "railgen.map.legend.journey");
+		y += ROW;
+		MapDraw.line(g, x0 + 5, y + 4, x0 + 19, y + 4, 5.4f, CASING);
+		MapDraw.line(g, x0 + 5, y + 4, x0 + 19, y + 4, 3, 0xFF5B8CFF);
+		MapDraw.square(g, x0 + 5, y + 4, 3.9f, CASING);
+		MapDraw.square(g, x0 + 5, y + 4, 2.6f, WHITE);
+		g.flush();
+		g.drawString(font, Component.translatable("railgen.map.legend.train"), x0 + 24, y, TEXT, false);
+		y += ROW;
+		MapDraw.rect(g, x0 + 5, y + 1, x0 + 19, y + 8, 0xFF34492E);
+		MapDraw.rect(g, x0 + 12, y + 1, x0 + 19, y + 5, 0xFF26405E);
+		g.flush();
+		g.drawString(font, Component.translatable("railgen.map.legend.terrain"), x0 + 24, y, TEXT, false);
 		y += ROW;
 		drawArrow(g, x0 + 12, y + 4, 0, -1, 6, WHITE);
 		g.flush();
@@ -909,7 +1045,15 @@ public final class RailwayMapScreen extends Screen {
 		if (pressed && dragged)
 			return;
 		List<Component> lines = new ArrayList<>();
-		if (hovered != null) {
+		if (hoveredTrain != null) {
+			MapTrains.Train t = hoveredTrain;
+			lines.add(t.name().copy().withStyle(ChatFormatting.BOLD).withColor(t.color()));
+			lines.add(trainState(t).withColor(TEXT & 0xFFFFFF));
+			lines.add(Component.translatable("railgen.map.train.speed", Math.round(Math.abs(t.speed()) * 3.6f),
+				t.points().length / 4).withColor(MUTED & 0xFFFFFF));
+			lines.add(Component.translatable(t.id().equals(followed) ? "railgen.map.train.click_unfollow"
+				: "railgen.map.train.click_follow").withColor(FAINT & 0xFFFFFF));
+		} else if (hovered != null) {
 			Station s = hovered;
 			lines.add(Component.literal(s.name()).withStyle(ChatFormatting.BOLD).withColor(kindColor(s.kind()) & 0xFFFFFF));
 			lines.add(Chat.kind(s.kind()).withColor(MUTED & 0xFFFFFF));
@@ -943,7 +1087,32 @@ public final class RailwayMapScreen extends Screen {
 	private void updateHover(int mouseX, int mouseY) {
 		hovered = null;
 		hoveredRoute = null;
+		hoveredTrain = null;
 		if (!inMap(mouseX, mouseY) || pressed && dragged || overMatches(mouseX, mouseY))
+			return;
+		// trains first: they stop at the stations and would be hidden under them
+		double nearest = trainWidth() / 2 + 3;
+		long now = Util.getMillis();
+		for (MapTrains.Train t : ClientTrainData.trains()) {
+			float[] p = ClientTrainData.points(t, now);
+			for (int i = 0; i + 3 < p.length; i += 4) {
+				float[] c = carriage(p, i);
+				double d = segmentDistance(mouseX, mouseY, c[0], c[1], c[2], c[3]);
+				if (d < nearest) {
+					nearest = d;
+					hoveredTrain = t;
+				}
+			}
+			if (p.length >= 4) {
+				float[] head = head(t, p);
+				double d = Math.hypot(head[0] - mouseX, head[1] - mouseY) - 2;
+				if (d < nearest) {
+					nearest = d;
+					hoveredTrain = t;
+				}
+			}
+		}
+		if (hoveredTrain != null)
 			return;
 		double best = Double.MAX_VALUE;
 		for (Station s : ClientMapData.stations()) {
@@ -1031,6 +1200,7 @@ public final class RailwayMapScreen extends Screen {
 			if (!dragged && Math.hypot(mouseX - pressX, mouseY - pressY) < 3)
 				return true;
 			dragged = true;
+			followed = null;
 			viewX -= dragX / scale;
 			viewZ -= dragY / scale;
 			return true;
@@ -1069,6 +1239,13 @@ public final class RailwayMapScreen extends Screen {
 
 	private void clickMap(double mouseX, double mouseY) {
 		updateHover((int) mouseX, (int) mouseY);
+		if (hoveredTrain != null) {
+			boolean stop = hoveredTrain.id().equals(followed);
+			followed = stop ? null : hoveredTrain.id();
+			if (!stop && scale < 0.5)
+				scale = 0.5;
+			return;
+		}
 		Station s = hovered;
 		if (s == null) {
 			if (journeyFrom == null)
@@ -1109,6 +1286,7 @@ public final class RailwayMapScreen extends Screen {
 	}
 
 	private void centreOnPlayer() {
+		followed = null;
 		Player p = minecraft.player;
 		if (p == null)
 			return;
@@ -1126,6 +1304,31 @@ public final class RailwayMapScreen extends Screen {
 	void devJourney(Station from, Station to) {
 		planJourney(from, to);
 		select(to, false);
+	}
+
+	/** Follows a train of the mod, or any train; false if there is none yet. */
+	boolean devFollowTrain() {
+		MapTrains.Train pick = null;
+		for (MapTrains.Train t : ClientTrainData.trains())
+			if (pick == null || t.ours() && !pick.ours())
+				pick = t;
+		if (pick == null)
+			return false;
+		followed = pick.id();
+		if (scale < 0.5)
+			scale = 0.5;
+		return true;
+	}
+
+	/** Hovers the followed train's front carriage, to see its tooltip. */
+	void devHoverFollowed() {
+		MapTrains.Train t = followed == null ? null : ClientTrainData.find(followed);
+		if (t == null) {
+			devMouse = null;
+			return;
+		}
+		float[] c = carriage(ClientTrainData.points(t, Util.getMillis()), 0);
+		devMouse = new double[] { (c[0] + c[2]) / 2, (c[1] + c[3]) / 2 };
 	}
 
 	void devLegend(boolean show) {
@@ -1184,6 +1387,9 @@ public final class RailwayMapScreen extends Screen {
 			return super.keyPressed(key, scanCode, modifiers);
 		}
 		double step = 48 / scale;
+		if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_A || key == GLFW.GLFW_KEY_RIGHT || key == GLFW.GLFW_KEY_D
+			|| key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_W || key == GLFW.GLFW_KEY_DOWN || key == GLFW.GLFW_KEY_S)
+			followed = null;
 		switch (key) {
 		case GLFW.GLFW_KEY_SPACE, GLFW.GLFW_KEY_HOME -> centreOnPlayer();
 		case GLFW.GLFW_KEY_EQUAL, GLFW.GLFW_KEY_KP_ADD -> zoom(1.25, centreX(), centreY());
@@ -1193,6 +1399,7 @@ public final class RailwayMapScreen extends Screen {
 		case GLFW.GLFW_KEY_UP, GLFW.GLFW_KEY_W -> viewZ -= step;
 		case GLFW.GLFW_KEY_DOWN, GLFW.GLFW_KEY_S -> viewZ += step;
 		case GLFW.GLFW_KEY_L -> legend = !legend;
+		case GLFW.GLFW_KEY_T -> toggleTerrain();
 		case GLFW.GLFW_KEY_F, GLFW.GLFW_KEY_SLASH -> {
 			setFocused(search);
 			search.setFocused(true);

@@ -127,7 +127,8 @@ public final class Structures {
 		}
 		}
 		for (HubPlan.StationSpot spot : plan.stations())
-			station(spot);
+			for (HubPlan.StationSpot way : spot.bothWays())
+				station(way);
 	}
 
 	private void station(HubPlan.StationSpot spot) {
@@ -137,7 +138,7 @@ public final class Structures {
 		CompoundTag tag = new CompoundTag();
 		tag.putString("id", BlockEntityType.getKey(AllBlockEntityTypes.TRACK_STATION.get()).toString());
 		tag.put("TargetTrack", NbtUtils.writeBlockPos(new BlockPos(0, 0, spot.targetDz())));
-		tag.putBoolean("TargetDirection", true);
+		tag.putBoolean("TargetDirection", !spot.reversed());
 		// Create reads this when it first puts the station on the graph, so the station is born with its name
 		CompoundTag migrate = new CompoundTag();
 		migrate.putString("Name", spot.name());

@@ -71,9 +71,10 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 
 		List<RailChunkData.Station> stations = new ArrayList<>();
 		for (HubPlan hubPlan : nearby.hubs())
-			for (HubPlan.StationSpot spot : hubPlan.stations())
-				if (out.contains(spot.x(), spot.z()))
-					stations.add(new RailChunkData.Station(Structures.pos(spot).asLong(), spot.name()));
+			for (HubPlan.StationSpot station : hubPlan.stations())
+				for (HubPlan.StationSpot spot : station.bothWays())
+					if (out.contains(spot.x(), spot.z()))
+						stations.add(new RailChunkData.Station(Structures.pos(spot).asLong(), spot.name()));
 		if (out.placedTrack() || !stations.isEmpty()) {
 			List<Long> starts = graph.starts().stream().map(BlockPos::asLong).distinct().toList();
 			level.getChunk(chunk.x, chunk.z).setData(CreateRailgen.RAIL_CHUNK, new RailChunkData(starts, false,

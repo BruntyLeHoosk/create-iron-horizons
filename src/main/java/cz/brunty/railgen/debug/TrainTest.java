@@ -1,0 +1,187 @@
+package cz.brunty.railgen.debug;
+
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import javax.imageio.ImageIO;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.entity.Train;
+
+import cz.brunty.railgen.RailgenConfig;
+import cz.brunty.railgen.trains.TrainAssembler;
+import cz.brunty.railgen.trains.TrainDesign;
+import cz.brunty.railgen.trains.TrainRecords;
+import cz.brunty.railgen.trains.TrainService;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/**
+ * A development check of the trains, for a server started with {@code -Drailgen.traintest}: it draws the train
+ * designs into {@code railgen-traintest/}, then waits until the trains of the config run and each has gone round its
+ * whole schedule back to where it was built, and stops the server with PASS or FAIL in the log.
+ */
+public final class TrainTest {
+
+	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
+	private static final int TIMEOUT_TICKS = 20 * 60 * 30;
+	private static final int REPORT_TICKS = 20 * 30;
+	private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+
+	private static TrainTest active;
+
+	private final ServerLevel level;
+	/** The stations each train has called at, in order; the first is the one it was built at. */
+	private final Map<UUID, List<String>> calls = new HashMap<>();
+	/** The trains that have been round their line once; they need not be back at the start at the same time. */
+	private final Set<UUID> roundTrips = new HashSet<>();
+	private ChunkPos keptAwake;
+	private int ticks;
+
+	private TrainTest(ServerLevel level) {
+		this.level = level;
+	}
+
+	public static void onServerStarted(ServerStartedEvent event) {
+		if (System.getProperty("railgen.traintest") == null)
+			return;
+		active = new TrainTest(event.getServer().overworld());
+		active.start();
+	}
+
+	public static void onServerTick(ServerTickEvent.Post event) {
+		if (active != null)
+			active.tick();
+	}
+
+	public static void onServerStopping(ServerStoppingEvent event) {
+		TrainTest test = active;
+		active = null;
+		if (test != null)
+			test.release();
+	}
+
+	private void start() {
+		// without players the level stops ticking block entities, and stations join the graph from their tick
+		ChunkPos spawn = new ChunkPos(level.getSharedSpawnPos());
+		if (!level.getForcedChunks().contains(spawn.toLong())) {
+			level.setChunkForced(spawn.x, spawn.z, true);
+			keptAwake = spawn;
+		}
+		try {
+			Path dir = level.getServer().getServerDirectory().resolve("railgen-traintest");
+			Files.createDirectories(dir);
+			draw(TrainDesign.regional(1), dir.resolve("regional.png"));
+			draw(TrainDesign.colossus(TrainDesign.MAX_COACHES), dir.resolve("colossus.png"));
+		} catch (Exception e) {
+			LOGGER.error("Train test: could not draw the trains", e);
+		}
+	}
+
+	/** Builds the design high above the spawn, draws it and takes it away again. */
+	private void draw(TrainDesign design, Path file) throws Exception {
+		BlockPos base = new BlockPos(level.getSharedSpawnPos().getX(), level.getMaxBuildHeight() - 10,
+			level.getSharedSpawnPos().getZ());
+		List<BlockPos> placed = new ArrayList<>();
+		try {
+			for (TrainDesign.Part p : design.parts()) {
+				BlockPos pos = TrainAssembler.at(base, Direction.EAST, p.a(), p.h(), p.s());
+				level.setBlock(pos, p.state(), FLAGS);
+				placed.add(pos);
+			}
+			BufferedImage img = Isometric.render(level, base.getX(), base.getY() + 1, base.getZ() - 1,
+				base.getX() + design.length(), base.getY() + TrainDesign.HEIGHT, base.getZ() + 1, pos -> true);
+			ImageIO.write(img, "png", file.toFile());
+			LOGGER.info("Train test: drew {} blocks of {} long into {}", placed.size(), design.length(), file);
+		} finally {
+			for (BlockPos pos : placed)
+				level.setBlock(pos, Blocks.AIR.defaultBlockState(), FLAGS);
+		}
+	}
+
+	private void tick() {
+		ticks++;
+		if (ticks % 20 != 0 || !RailgenConfig.SPEC.isLoaded())
+			return;
+		List<TrainRecords.Entry> entries = TrainRecords.of(level).entries();
+		for (TrainRecords.Entry e : entries) {
+			Train train = Create.RAILWAYS.trains.get(e.train());
+			if (train == null || train.getCurrentStation() == null)
+				continue;
+			List<String> list = calls.computeIfAbsent(e.train(), id -> new ArrayList<>());
+			String at = train.getCurrentStation().name;
+			if (list.isEmpty() || !list.getLast().equals(at))
+				list.add(at);
+			if (roundTrip(e))
+				roundTrips.add(e.train());
+		}
+		if (ticks % REPORT_TICKS == 0) {
+			for (Component line : TrainService.status(level))
+				LOGGER.info("Train test: {}", line.getString());
+			for (TrainRecords.Entry e : entries)
+				diagnose(e);
+		}
+		int expected = !RailgenConfig.TRAINS.get() ? 0
+			: RailgenConfig.REGIONAL_TRAINS.get() + (RailgenConfig.COLOSSUS.get() ? 1 : 0);
+		boolean done = entries.size() == expected && entries.stream().allMatch(e -> roundTrips.contains(e.train()));
+		if (done || ticks > TIMEOUT_TICKS) {
+			for (Component line : TrainService.status(level))
+				LOGGER.info("Train test: {}", line.getString());
+			for (TrainRecords.Entry e : entries)
+				LOGGER.info("Train test: {} called at {}", TrainService.name(e.number()).getString(),
+					calls.getOrDefault(e.train(), List.of()));
+			LOGGER.info(done ? "RAILGEN TRAINTEST PASS after {} s" : "RAILGEN TRAINTEST FAIL: timed out after {} s",
+				ticks / 20);
+			active = null;
+			release();
+			if (System.getProperty("railgen.selftest.exit") != null)
+				level.getServer().halt(false);
+		}
+	}
+
+	/** The train has called at every stop of its schedule and come back to the station it was built at. */
+	private boolean roundTrip(TrainRecords.Entry e) {
+		List<String> list = calls.getOrDefault(e.train(), List.of());
+		int legs = 2 * (e.stops().size() - 1);
+		return list.size() > legs && Set.copyOf(list).containsAll(e.stops())
+			&& list.getLast().equals(list.getFirst());
+	}
+
+	private static void diagnose(TrainRecords.Entry e) {
+		Train t = Create.RAILWAYS.trains.get(e.train());
+		if (t == null)
+			return;
+		LOGGER.info("Train test: {} speed={} derailed={} graph={} schedule={} paused={} state={} entry={} dest={} "
+			+ "drivers={}/{} entities={} status nav={} track={} conductor={}", TrainService.name(e.number()).getString(),
+			t.speed, t.derailed, t.graph != null, t.runtime.getSchedule() != null, t.runtime.paused, t.runtime.state,
+			t.runtime.currentEntry, t.navigation.destination == null ? null : t.navigation.destination.name,
+			t.hasForwardConductor(), t.hasBackwardConductor(),
+			t.carriages.stream().filter(c -> c.anyAvailableEntity() != null).count(), t.status.navigation,
+			t.status.track, t.status.conductor);
+	}
+
+	private void release() {
+		if (keptAwake != null)
+			level.setChunkForced(keptAwake.x, keptAwake.z, false);
+		keptAwake = null;
+	}
+}

@@ -9,7 +9,10 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.gui.ConfigurationScreen;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
@@ -23,16 +26,22 @@ public final class RailgenClient {
 	public static final KeyMapping OPEN_MAP = new KeyMapping("key.create_railgen.map", InputConstants.Type.KEYSYM,
 		GLFW.GLFW_KEY_N, "key.categories.create_railgen");
 
-	public RailgenClient(IEventBus modBus) {
+	public RailgenClient(IEventBus modBus, ModContainer container) {
+		container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
 		modBus.addListener(RegisterKeyMappingsEvent.class, event -> event.register(OPEN_MAP));
 		NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> tick());
-		NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingOut.class, event -> ClientMapData.clear());
+		NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingOut.class, event -> {
+			ClientMapData.clear();
+			ClientTrainData.clear();
+			TerrainMap.unload();
+		});
 	}
 
 	private static void tick() {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (DevShots.enabled())
 			DevShots.tick(minecraft);
+		TerrainMap.tick(minecraft);
 		while (OPEN_MAP.consumeClick())
 			if (minecraft.screen == null && minecraft.player != null)
 				minecraft.setScreen(RailwayMapScreen.atPlayer());

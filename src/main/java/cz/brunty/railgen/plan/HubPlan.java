@@ -16,8 +16,30 @@ public record HubPlan(Hub hub, Layout main, Layout northBranch, Layout southBran
 	static final int LOOP_STRAIGHT = 28;
 	static final int MEGA_TURNOUT = 64;
 
-	/** A Create station block at (x, y, z) targeting the track block {@code targetDz} blocks north or south. */
-	public record StationSpot(int x, int y, int z, int targetDz, String name) {}
+	/**
+	 * A Create station block at (x, y, z) targeting the track block {@code targetDz} blocks north or south. A Create
+	 * station only stops trains bound one way: this one westbound trains, which stand east of it. Its {@link #reverse()
+	 * reverse}, of the same name, stops the eastbound ones; the network has no loops to turn a train round, so a train
+	 * running back along its line needs both.
+	 */
+	public record StationSpot(int x, int y, int z, int targetDz, String name, boolean reversed) {
+
+		/** How far west of its station the reverse one stands, so the trains standing at the two do not overlap. */
+		public static final int REVERSE_OFFSET = 2;
+
+		public StationSpot(int x, int y, int z, int targetDz, String name) {
+			this(x, y, z, targetDz, name, false);
+		}
+
+		public StationSpot reverse() {
+			return new StationSpot(x - REVERSE_OFFSET, y, z, targetDz, name, true);
+		}
+
+		/** This station and its reverse. */
+		public List<StationSpot> bothWays() {
+			return List.of(this, reverse());
+		}
+	}
 
 	/** The same plan with the planned terrain attached to every track layout. */
 	HubPlan withGround(TerrainCache terrain) {

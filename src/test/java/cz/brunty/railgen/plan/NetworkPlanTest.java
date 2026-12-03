@@ -82,12 +82,17 @@ class NetworkPlanTest {
 			for (Layout l : plan.paths())
 				for (Layout.Block b : l.blocks())
 					assertTrue(hub.inFootprint(b.x() + 0.5, b.z() + 0.5, 0), kind + " track leaves the footprint: " + b);
-			for (HubPlan.StationSpot spot : plan.stations()) {
-				int tz = spot.z() + spot.targetDz();
-				boolean onTrack = plan.paths().stream().flatMap(l -> l.blocks().stream())
-					.anyMatch(b -> b.x() == spot.x() && b.z() == tz);
-				assertTrue(onTrack, kind + " station " + spot.name() + " does not target a track block");
-			}
+			for (HubPlan.StationSpot station : plan.stations())
+				for (HubPlan.StationSpot spot : station.bothWays()) {
+					int tz = spot.z() + spot.targetDz();
+					// every block from the reverse station's target to its station's is track, so both stop trains on
+					// the same straight
+					long track = plan.paths().stream().flatMap(l -> l.blocks().stream())
+						.filter(b -> b.z() == tz && b.x() >= spot.x() && b.x() <= station.x())
+						.mapToInt(Layout.Block::x).distinct().count();
+					assertEquals(station.x() - spot.x() + 1, track, kind + " station " + spot.name()
+						+ (spot.reversed() ? " (reverse)" : "") + " does not target the straight track past it");
+				}
 		}
 	}
 

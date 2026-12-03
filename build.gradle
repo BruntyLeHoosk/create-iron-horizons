@@ -50,6 +50,15 @@ neoForge {
             systemProperty 'railgen.selftest.exit', 'true'
             systemProperty 'railgen.debugGuard', 'true'
         }
+        // ./gradlew runTraintest: a server that runs the trains of the config until each has gone round its line,
+        // with drawings of the trains in run/traintest/railgen-traintest
+        traintest {
+            server()
+            programArgument '--nogui'
+            gameDirectory = project.file('run/traintest')
+            systemProperty 'railgen.traintest', 'true'
+            systemProperty 'railgen.selftest.exit', 'true'
+        }
         gameTestServer {
             type = 'gameTestServer'
             systemProperty 'neoforge.enabledGameTestNamespaces', mod_id

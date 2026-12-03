@@ -2,6 +2,7 @@ package cz.brunty.railgen.client;
 
 import cz.brunty.railgen.network.MapRoute;
 import cz.brunty.railgen.network.MapStations;
+import cz.brunty.railgen.network.MapTrains;
 import cz.brunty.railgen.network.OpenMap;
 import net.minecraft.client.Minecraft;
 
@@ -16,6 +17,10 @@ public final class ClientHooks {
 
 	public static void route(MapRoute payload) {
 		ClientMapData.accept(payload);
+	}
+
+	public static void trains(MapTrains payload) {
+		ClientTrainData.accept(payload);
 	}
 
 	public static void open(OpenMap payload) {

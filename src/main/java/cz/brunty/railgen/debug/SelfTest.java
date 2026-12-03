@@ -460,11 +460,11 @@ public final class SelfTest {
 		}
 	}
 
-	/** Every station of every generated hub is on the graph, named, and reachable from all the others. */
+	/** Every station of every generated hub, both ways, is on the graph, named, and reachable from all the others. */
 	private void checkStations(List<HubPlan> hubs, List<String> problems) {
 		List<GlobalStation> found = new ArrayList<>();
 		for (HubPlan hub : hubs)
-			for (HubPlan.StationSpot spot : hub.stations()) {
+			for (HubPlan.StationSpot spot : hub.stations().stream().flatMap(s -> s.bothWays().stream()).toList()) {
 				BlockPos pos = Structures.pos(spot);
 				if (!(level.getBlockEntity(pos) instanceof StationBlockEntity be)) {
 					problems.add(spot.name() + ": no station block at " + pos.toShortString());

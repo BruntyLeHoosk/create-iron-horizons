@@ -4,11 +4,13 @@ import java.util.function.Supplier;
 
 import cz.brunty.railgen.command.RailgenCommands;
 import cz.brunty.railgen.debug.SelfTest;
+import cz.brunty.railgen.debug.TrainTest;
 import cz.brunty.railgen.network.MapService;
 import cz.brunty.railgen.network.RailgenNetwork;
 import cz.brunty.railgen.runtime.PlanAhead;
 import cz.brunty.railgen.runtime.RailChunkData;
 import cz.brunty.railgen.runtime.RailRuntime;
+import cz.brunty.railgen.trains.TrainService;
 import cz.brunty.railgen.world.Plans;
 import cz.brunty.railgen.world.RailNetworkFeature;
 import net.minecraft.core.registries.Registries;
@@ -16,7 +18,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.attachment.AttachmentType;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -41,7 +45,8 @@ public class CreateRailgen {
 	public static final Supplier<AttachmentType<RailChunkData>> RAIL_CHUNK = ATTACHMENTS.register(RAIL_CHUNK_ID.getPath(),
 		() -> AttachmentType.builder(() -> RailChunkData.EMPTY).serialize(RailChunkData.CODEC).build());
 
-	public CreateRailgen(IEventBus modBus) {
+	public CreateRailgen(IEventBus modBus, ModContainer container) {
+		container.registerConfig(ModConfig.Type.COMMON, RailgenConfig.SPEC);
 		FEATURES.register(modBus);
 		ATTACHMENTS.register(modBus);
 		NeoForge.EVENT_BUS.addListener(RailRuntime::onLevelLoad);
@@ -70,9 +75,14 @@ public class CreateRailgen {
 		NeoForge.EVENT_BUS.addListener(SelfTest::onServerTick);
 		NeoForge.EVENT_BUS.addListener(SelfTest::onServerStarted);
 		NeoForge.EVENT_BUS.addListener(SelfTest::onServerStopping);
+		NeoForge.EVENT_BUS.addListener(TrainTest::onServerTick);
+		NeoForge.EVENT_BUS.addListener(TrainTest::onServerStarted);
+		NeoForge.EVENT_BUS.addListener(TrainTest::onServerStopping);
 		modBus.addListener(RailgenNetwork::register);
 		NeoForge.EVENT_BUS.addListener(MapService::onLoggedOut);
 		NeoForge.EVENT_BUS.addListener(MapService::onServerStopped);
+		NeoForge.EVENT_BUS.addListener(TrainService::onLevelTick);
+		NeoForge.EVENT_BUS.addListener(TrainService::onServerStopped);
 	}
 
 	public static ResourceLocation id(String path) {

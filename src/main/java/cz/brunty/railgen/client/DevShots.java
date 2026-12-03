@@ -14,8 +14,8 @@ import net.minecraft.client.Screenshot;
 
 /**
  * A development check of the map and the commands, for a client started with {@code -PdevShots}: once in a world it
- * runs the commands, opens the map, walks through selecting a station, a journey, the legend, zooming and searching,
- * saves a screenshot of each step into {@code screenshots/} and quits. Chat output lands in the log.
+ * runs the commands, opens the map, walks through selecting a station, a journey, the legend, zooming, searching and
+ * following a train, saves a screenshot of each step into {@code screenshots/} and quits. Chat output lands in the log.
  */
 final class DevShots {
 
@@ -123,9 +123,22 @@ final class DevShots {
 		case 17 -> shot(mc, "06c-tooltip-route");
 		case 18 -> {
 			map(mc).devHover(null);
+			// the trains need their lines generated first; on a world without them this shows the map only
+			if (!map(mc).devFollowTrain())
+				LOGGER.info("DevShots: no train to follow");
+			later(40);
+		}
+		case 19 -> shot(mc, "06d-train");
+		case 20 -> {
+			map(mc).devHoverFollowed();
+			later(5);
+		}
+		case 21 -> shot(mc, "06e-train-tooltip");
+		case 22 -> {
+			map(mc).devHover(null);
 			later(1);
 		}
-		case 19 -> {
+		case 23 -> {
 			mc.setScreen(null);
 			command(mc, "railgen locate " + first.name());
 			if (far != null)
@@ -133,25 +146,25 @@ final class DevShots {
 			command(mc, "railgen map " + (far != null ? far.name() : first.name()));
 			later(100);
 		}
-		case 20 -> shot(mc, "07-map-command");
-		case 21 -> {
+		case 24 -> shot(mc, "07-map-command");
+		case 25 -> {
 			mc.setScreen(null);
 			mc.options.chatVisibility().set(net.minecraft.world.entity.player.ChatVisiblity.FULL);
 			later(10);
 		}
-		case 22 -> {
+		case 26 -> {
 			mc.gui.getChat().clearMessages(false);
 			command(mc, "railgen stations 1");
 			command(mc, "railgen info");
 			later(60);
 		}
-		case 23 -> {
+		case 27 -> {
 			// the chat shows only recent lines for a while; open it to see them all
 			mc.setScreen(new net.minecraft.client.gui.screens.ChatScreen(""));
 			later(10);
 		}
-		case 24 -> shot(mc, "08-chat");
-		case 25 -> {
+		case 28 -> shot(mc, "08-chat");
+		case 29 -> {
 			LOGGER.info("DevShots: done");
 			mc.stop();
 		}
