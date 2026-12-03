@@ -5,7 +5,9 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -104,6 +106,18 @@ public final class PlanAhead {
 				}
 			});
 		}
+	}
+
+	/** The planning threads, for other planning that should run on all cores too: maps, journeys, look-ups. */
+	public static synchronized Executor executor() {
+		return pool();
+	}
+
+	/** Planning tasks running now and waiting to run, for a status report. */
+	public static synchronized int[] load() {
+		if (!(pool instanceof ThreadPoolExecutor executor))
+			return new int[] { 0, 0, 0 };
+		return new int[] { executor.getActiveCount(), executor.getQueue().size(), executor.getMaximumPoolSize() };
 	}
 
 	/** One planning thread per core, below normal priority so the server thread keeps its share. */

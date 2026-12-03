@@ -27,6 +27,15 @@ neoForge {
         }
         client {
             client()
+            // ./gradlew runClient -PquickPlay=<world> opens that single player world straight away
+            if (project.hasProperty('quickPlay'))
+                programArguments.addAll('--quickPlaySingleplayer', project.property('quickPlay').toString())
+            // ./gradlew runClient -PquickPlay=<world> -PdevShots walks through the railway map and the commands,
+            // saving screenshots into run/screenshots, then quits
+            if (project.hasProperty('devShots')) {
+                systemProperty 'railgen.devShots', 'true'
+                programArguments.addAll('--width', '1280', '--height', '720')
+            }
         }
         server {
             server()

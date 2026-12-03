@@ -67,4 +67,10 @@ public final class GraphedChunks extends SavedData {
 	boolean complete() {
 		return complete;
 	}
+
+	/** The number of chunks listed and whether the list is complete, for a status report. */
+	public static String describe(ServerLevel level) {
+		GraphedChunks record = of(level);
+		return record.chunks.size() + (record.complete ? "" : "+");
+	}
 }

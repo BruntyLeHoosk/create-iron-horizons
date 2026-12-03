@@ -17,6 +17,7 @@ import com.simibubi.create.content.trains.track.TrackPropagator;
 
 import cz.brunty.railgen.CreateRailgen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
@@ -56,6 +57,15 @@ public final class RailRuntime {
 	private static final ArrayDeque<Long> queue = new ArrayDeque<>();
 	private static final Set<Long> queued = new HashSet<>();
 	private static final List<PendingName> naming = new ArrayList<>();
+	/** Chunks that must put track back beside a neighbour that is not loaded yet; they are tried again now and then. */
+	private static final Set<Long> waiting = new HashSet<>();
+	private static final int WAITING_RETRY_TICKS = 40;
+	/**
+	 * Block changes that reach the clients but no neighbour: notifying a neighbour in a chunk that is not loaded yet
+	 * makes the server generate that chunk on the spot, on its own thread, which takes seconds while the world is being
+	 * generated.
+	 */
+	private static final int LOCAL_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
 	private record PendingName(long chunk, BlockPos pos, String name, int[] attempts) {}
 
@@ -80,6 +90,12 @@ public final class RailRuntime {
 	public static void onLevelTick(LevelTickEvent.Post event) {
 		if (!(event.getLevel() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD)
 			return;
+		if (!waiting.isEmpty() && level.getGameTime() % WAITING_RETRY_TICKS == 0) {
+			for (long key : waiting)
+				if (queued.add(key))
+					queue.add(key);
+			waiting.clear();
+		}
 		long deadline = System.nanoTime() + TICK_BUDGET_NANOS;
 		for (int done = 0; done < CHUNKS_PER_TICK && !queue.isEmpty() && System.nanoTime() < deadline; done++) {
 			long key = queue.poll();
@@ -97,9 +113,18 @@ public final class RailRuntime {
 		queue.clear();
 		queued.clear();
 		naming.clear();
+		waiting.clear();
 	}
 
-	/** No chunk is waiting to be connected and no station in a ticking chunk is waiting for its name. */
+	/** Chunks queued to join the graph, chunks waiting for a neighbour, and stations waiting for their names. */
+	public static int[] load() {
+		return new int[] { queue.size(), waiting.size(), naming.size() };
+	}
+
+	/**
+	 * No chunk is queued to be connected and no station in a ticking chunk is waiting for its name. Chunks waiting
+	 * for a neighbour do not count: that neighbour may never be loaded.
+	 */
 	public static boolean idle(ServerLevel level) {
 		return queue.isEmpty() && (!ticksBlockEntities(level) || naming.stream().noneMatch(p -> level
 			.shouldTickBlocksAt(p.chunk)));
@@ -127,7 +152,10 @@ public final class RailRuntime {
 		// a chunk that says it is on the graph but is not recorded was saved after the graph, before a crash: join again
 		if (!graphed.contains(pos.toLong())) {
 			long started = System.nanoTime();
-			restoreTrack(level, chunk, data);
+			if (!restoreTrack(level, chunk, data)) {
+				waiting.add(pos.toLong());
+				return;
+			}
 			sweepGauge(level, chunk, data);
 			PropagationGuard.run(level, () -> {
 				for (long start : data.starts())
@@ -150,28 +178,46 @@ public final class RailRuntime {
 	 * can land on it. A chunk is loaded only once all its neighbours have finished their features, so whatever they
 	 * built over the track is final by then: track blocks they replaced are put back, and anything left standing on
 	 * the track is cleared. Nothing of the network's own stands within the clearance right above a track block.
+	 *
+	 * <p>Placing track makes Create look at the blocks beside it for girders, so a track block is put back only once
+	 * the chunks beside it are loaded; until then nothing is changed and false is returned.
 	 */
-	private static void restoreTrack(ServerLevel level, LevelChunk chunk, RailChunkData data) {
+	private static boolean restoreTrack(ServerLevel level, LevelChunk chunk, RailChunkData data) {
+		List<CompoundTag> missing = new ArrayList<>();
+		for (CompoundTag record : data.track()) {
+			BlockPos pos = BlockPos.of(record.getLong("pos"));
+			if (!chunk.getBlockState(pos).equals(stateOf(record)))
+				missing.add(record);
+		}
+		for (CompoundTag record : missing) {
+			BlockPos pos = BlockPos.of(record.getLong("pos"));
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				BlockPos beside = pos.relative(side);
+				if (level.getChunkSource().getChunkNow(beside.getX() >> 4, beside.getZ() >> 4) == null)
+					return false;
+			}
+		}
 		int restored = 0;
+		for (CompoundTag record : missing) {
+			BlockPos pos = BlockPos.of(record.getLong("pos"));
+			BlockState want = stateOf(record);
+			level.setBlock(pos, want, LOCAL_UPDATE);
+			// placing track schedules Create's own graph update, which would walk into unloaded chunks unguarded
+			level.getBlockTicks().clearArea(new BoundingBox(pos));
+			if (record.contains("be") && level.getBlockEntity(pos) instanceof BlockEntity be) {
+				be.loadWithComponents(record.getCompound("be"), level.registryAccess());
+				be.setChanged();
+				level.sendBlockUpdated(pos, want, want, Block.UPDATE_CLIENTS);
+			}
+			restored++;
+		}
 		BlockPos.MutableBlockPos above = new BlockPos.MutableBlockPos();
 		for (CompoundTag record : data.track()) {
 			BlockPos pos = BlockPos.of(record.getLong("pos"));
-			BlockState want = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), record.getCompound("state"));
-			if (!chunk.getBlockState(pos).equals(want)) {
-				level.setBlock(pos, want, Block.UPDATE_ALL);
-				// placing track schedules Create's own graph update, which would walk into unloaded chunks unguarded
-				level.getBlockTicks().clearArea(new BoundingBox(pos));
-				if (record.contains("be") && level.getBlockEntity(pos) instanceof BlockEntity be) {
-					be.loadWithComponents(record.getCompound("be"), level.registryAccess());
-					be.setChanged();
-					level.sendBlockUpdated(pos, want, want, Block.UPDATE_CLIENTS);
-				}
-				restored++;
-			}
 			for (int dy = 1; dy <= TRACK_CLEARANCE; dy++) {
 				BlockState state = chunk.getBlockState(above.setWithOffset(pos, 0, dy, 0));
 				if (!state.isAir() && state.getFluidState().isEmpty()) {
-					level.setBlock(above, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+					level.setBlock(above, Blocks.AIR.defaultBlockState(), LOCAL_UPDATE);
 					restored++;
 				}
 			}
@@ -179,6 +225,11 @@ public final class RailRuntime {
 		if (restored > 0)
 			LOGGER.info("Put back the track of chunk {} where neighbouring features had built over it ({} blocks)",
 				chunk.getPos(), restored);
+		return true;
+	}
+
+	private static BlockState stateOf(CompoundTag record) {
+		return NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), record.getCompound("state"));
 	}
 
 	/**
@@ -195,7 +246,7 @@ public final class RailRuntime {
 				BlockState state = chunk.getBlockState(at.set(x, yy, z));
 				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE)
 					|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir())
-					level.setBlock(at, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+					level.setBlock(at, Blocks.AIR.defaultBlockState(), LOCAL_UPDATE);
 			}
 		}
 	}

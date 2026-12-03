@@ -1,0 +1,40 @@
+package cz.brunty.railgen.client;
+
+import org.lwjgl.glfw.GLFW;
+
+import com.mojang.blaze3d.platform.InputConstants;
+
+import cz.brunty.railgen.CreateRailgen;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.common.NeoForge;
+
+/** The client side of the mod: the railway map and the key that opens it. */
+@Mod(value = CreateRailgen.MOD_ID, dist = Dist.CLIENT)
+public final class RailgenClient {
+
+	/** Opens the railway map; N by default, which vanilla leaves free. */
+	public static final KeyMapping OPEN_MAP = new KeyMapping("key.create_railgen.map", InputConstants.Type.KEYSYM,
+		GLFW.GLFW_KEY_N, "key.categories.create_railgen");
+
+	public RailgenClient(IEventBus modBus) {
+		modBus.addListener(RegisterKeyMappingsEvent.class, event -> event.register(OPEN_MAP));
+		NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> tick());
+		NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingOut.class, event -> ClientMapData.clear());
+	}
+
+	private static void tick() {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (DevShots.enabled())
+			DevShots.tick(minecraft);
+		while (OPEN_MAP.consumeClick())
+			if (minecraft.screen == null && minecraft.player != null)
+				minecraft.setScreen(RailwayMapScreen.atPlayer());
+	}
+}

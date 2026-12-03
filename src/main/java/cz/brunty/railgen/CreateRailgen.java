@@ -2,7 +2,10 @@ package cz.brunty.railgen;
 
 import java.util.function.Supplier;
 
-import cz.brunty.railgen.debug.RailgenCommands;
+import cz.brunty.railgen.command.RailgenCommands;
+import cz.brunty.railgen.debug.SelfTest;
+import cz.brunty.railgen.network.MapService;
+import cz.brunty.railgen.network.RailgenNetwork;
 import cz.brunty.railgen.runtime.PlanAhead;
 import cz.brunty.railgen.runtime.RailChunkData;
 import cz.brunty.railgen.runtime.RailRuntime;
@@ -64,9 +67,12 @@ public class CreateRailgen {
 			}
 		});
 		NeoForge.EVENT_BUS.addListener(RailgenCommands::register);
-		NeoForge.EVENT_BUS.addListener(RailgenCommands::onServerTick);
-		NeoForge.EVENT_BUS.addListener(RailgenCommands::onServerStarted);
-		NeoForge.EVENT_BUS.addListener(RailgenCommands::onServerStopping);
+		NeoForge.EVENT_BUS.addListener(SelfTest::onServerTick);
+		NeoForge.EVENT_BUS.addListener(SelfTest::onServerStarted);
+		NeoForge.EVENT_BUS.addListener(SelfTest::onServerStopping);
+		modBus.addListener(RailgenNetwork::register);
+		NeoForge.EVENT_BUS.addListener(MapService::onLoggedOut);
+		NeoForge.EVENT_BUS.addListener(MapService::onServerStopped);
 	}
 
 	public static ResourceLocation id(String path) {

@@ -1,6 +1,8 @@
 package cz.brunty.railgen.plan;
 
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -50,6 +52,18 @@ final class Memo<K, V> {
 				throw re;
 			throw e;
 		}
+	}
+
+	/** Calls {@code action} with every value computed so far and still kept. */
+	void forEachDone(java.util.function.Consumer<V> action) {
+		List<CompletableFuture<V>> done = new ArrayList<>();
+		synchronized (this) {
+			for (CompletableFuture<V> future : entries.values())
+				if (future.isDone() && !future.isCompletedExceptionally())
+					done.add(future);
+		}
+		for (CompletableFuture<V> future : done)
+			action.accept(future.join());
 	}
 
 	private void trim() {

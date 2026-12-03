@@ -92,6 +92,55 @@ public final class NetworkPlan {
 			k -> safely("route from cell " + cx + "," + cz + " " + dir, () -> computeRoute(cx, cz, dir))).orElse(null);
 	}
 
+	/**
+	 * The route between two neighbouring hubs, whichever way round they are given: the hub of cell (cx, cz) and its
+	 * neighbour towards {@code side}, any of N, E, S or W. Null where they are not joined.
+	 */
+	public Route link(int cx, int cz, Dir side) {
+		return switch (side) {
+		case E -> route(cx, cz, Dir.E);
+		case S -> route(cx, cz, Dir.S);
+		case W -> route(cx - 1, cz, Dir.E);
+		case N -> route(cx, cz - 1, Dir.S);
+		default -> throw new IllegalArgumentException("hubs are joined only north, east, south and west: " + side);
+		};
+	}
+
+	/**
+	 * The station called {@code name} (see {@link StationNames#parse}) nearest to cell (nearX, nearZ), or null. Names
+	 * repeat every 48 cells in x and 36 in z, so the cells that can carry it are tried nearest first, up to
+	 * {@code cycles} repetitions away in each direction.
+	 */
+	public Hub locate(String name, int nearX, int nearZ, int cycles) {
+		StationNames.Parsed parsed = StationNames.parse(seed, name);
+		if (parsed == null)
+			return null;
+		int baseX = nearX + Math.floorMod(parsed.cellX() - nearX, StationNames.CYCLE_X);
+		int baseZ = nearZ + Math.floorMod(parsed.cellZ() - nearZ, StationNames.CYCLE_Z);
+		List<int[]> cells = new ArrayList<>();
+		for (int i = -cycles - 1; i <= cycles; i++)
+			for (int j = -cycles - 1; j <= cycles; j++)
+				cells.add(new int[] { baseX + i * StationNames.CYCLE_X, baseZ + j * StationNames.CYCLE_Z });
+		cells.sort(java.util.Comparator.comparingLong(c -> (long) (c[0] - nearX) * (c[0] - nearX)
+			+ (long) (c[1] - nearZ) * (c[1] - nearZ)));
+		for (int[] c : cells) {
+			Hub hub = hub(c[0], c[1]);
+			if (hub != null && hub.kind() == parsed.kind())
+				return hub;
+		}
+		return null;
+	}
+
+	/** How much of the network is planned so far: what a status report shows. */
+	public record Stats(int hubs, int emptyCells, int routes, int missingRoutes, int terrainColumns) {}
+
+	public Stats stats() {
+		int[] counts = new int[4];
+		hubs.forEachDone(hub -> counts[hub.isPresent() ? 0 : 1]++);
+		edges.forEachDone(route -> counts[route.isPresent() ? 2 : 3]++);
+		return new Stats(counts[0], counts[1], counts[2], counts[3], terrainCache.size());
+	}
+
 	public HubPlan hubPlan(int cx, int cz) {
 		return hubPlans.get(key(cx, cz, 3), k -> safely("station of cell " + cx + "," + cz, () -> {
 			Hub hub = hub(cx, cz);

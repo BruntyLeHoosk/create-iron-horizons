@@ -3,6 +3,7 @@ package cz.brunty.railgen.plan;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 
 /**
@@ -33,6 +34,68 @@ final class StationNames {
 		case ABANDONED -> "Old " + base;
 		case MEGA -> base + " Terminal";
 		};
+	}
+
+	/** Cells in which the names repeat: the first part comes back every 48 cells in x, the second every 36 in z. */
+	static final int CYCLE_X = FIRST.length;
+	static final int CYCLE_Z = SECOND.length;
+
+	/** What a station name says: the kind of station, and its cell's x modulo {@link #CYCLE_X} and z modulo {@link #CYCLE_Z}. */
+	record Parsed(Hub.Kind kind, int cellX, int cellZ) {}
+
+	/**
+	 * Takes a station's name apart, ignoring case, spacing and a platform's own number ("Kingsdale Central 2"); null if
+	 * no station of this world can be called that.
+	 */
+	static Parsed parse(long seed, String text) {
+		String t = text.trim().replaceAll("\\s+", " ").replaceFirst(" \\d+$", "");
+		String lower = t.toLowerCase(Locale.ROOT);
+		Hub.Kind kind;
+		String base;
+		if (lower.startsWith("old ")) {
+			kind = Hub.Kind.ABANDONED;
+			base = lower.substring(4);
+		} else {
+			kind = null;
+			base = null;
+			for (Hub.Kind k : Hub.Kind.values()) {
+				String suffix = suffix(k);
+				if (suffix != null && lower.endsWith(suffix)) {
+					kind = k;
+					base = lower.substring(0, lower.length() - suffix.length());
+				}
+			}
+			if (kind == null)
+				return null;
+		}
+		for (int f = 0; f < FIRST.length; f++) {
+			String first = FIRST[f].toLowerCase(Locale.ROOT);
+			if (!base.startsWith(first))
+				continue;
+			String rest = base.substring(first.length());
+			for (int s = 0; s < SECOND.length; s++)
+				if (SECOND[s].equals(rest))
+					return new Parsed(kind, indexOf(order(seed, FIRST.length, 1), f), indexOf(order(seed, SECOND.length, 2), s));
+		}
+		return null;
+	}
+
+	/** The lower-case ending of a kind's names, or null for abandoned stations, which start with "Old " instead. */
+	private static String suffix(Hub.Kind kind) {
+		return switch (kind) {
+		case HALT -> " halt";
+		case GRAND -> " central";
+		case FREIGHT -> " yard";
+		case MEGA -> " terminal";
+		case ABANDONED -> null;
+		};
+	}
+
+	private static int indexOf(int[] values, int v) {
+		for (int i = 0; i < values.length; i++)
+			if (values[i] == v)
+				return i;
+		throw new IllegalStateException("not a permutation");
 	}
 
 	/** A permutation of 0..size-1 fixed by the world seed, so neighbouring cells do not get similar names. */

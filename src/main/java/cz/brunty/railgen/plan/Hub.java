@@ -22,27 +22,51 @@ public record Hub(int cellX, int cellZ, int x, int y, int z, String name, Kind k
 			int roll = random.nextInt(100);
 			return roll < 40 ? HALT : roll < 54 ? GRAND : roll < 76 ? FREIGHT : roll < 96 ? ABANDONED : MEGA;
 		}
+
+		/** Platform tracks with a station of their own, as {@link HubPlan} lays them out. */
+		public int tracks() {
+			return switch (this) {
+			case GRAND -> 3;
+			case MEGA -> 5;
+			default -> 1;
+			};
+		}
+
+		/** Main-line blocks where the north and south branches leave it, relative to the centre. */
+		public int branchOffset() {
+			return this == MEGA ? 66 : 30;
+		}
+
+		/** Half the footprint along the main line. */
+		public int halfX() {
+			return this == MEGA ? MAX_HALF_X : 64;
+		}
+
+		/** Half the footprint across the main line. */
+		public int halfZ() {
+			return this == MEGA ? MAX_HALF_Z : 72;
+		}
 	}
 
 	/** Largest half-width of any hub, for code that must cover every hub of a cell. */
 	public static final int MAX_HALF_X = 100;
 	public static final int MAX_HALF_Z = 110;
-	/** The branches turn off with two 45° curves; their straight runs end this far beside the turnout. */
-	private static final int BRANCH_SHIFT = 27;
+	/** The branches turn off with two large 45° curves; their straight runs end this far beside the turnout. */
+	public static final int BRANCH_SHIFT = 27;
 
 	/** Half the footprint along the main line. */
 	public int halfX() {
-		return kind == Kind.MEGA ? MAX_HALF_X : 64;
+		return kind.halfX();
 	}
 
 	/** Half the footprint across the main line. */
 	public int halfZ() {
-		return kind == Kind.MEGA ? MAX_HALF_Z : 72;
+		return kind.halfZ();
 	}
 
 	/** Main-line blocks where the north and south branches leave it, relative to the centre. */
 	public int branchOffset() {
-		return kind == Kind.MEGA ? 66 : 30;
+		return kind.branchOffset();
 	}
 
 	public Cursor port(Dir side) {
@@ -54,6 +78,12 @@ public record Hub(int cellX, int cellZ, int x, int y, int z, String name, Kind k
 		case S -> new Cursor(x + branchX, z + halfZ() + 1, Dir.S);
 		default -> throw new IllegalArgumentException("no port on side " + side);
 		};
+	}
+
+	/** Rough length of track from the middle of the hub to its port on {@code side}. */
+	public int portDistance(Dir side) {
+		Cursor port = port(side);
+		return Math.abs(port.x() - x) + Math.abs(port.z() - z);
 	}
 
 	public boolean inFootprint(double px, double pz, double margin) {

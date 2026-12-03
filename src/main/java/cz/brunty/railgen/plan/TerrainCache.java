@@ -39,6 +39,11 @@ public final class TerrainCache {
 		return value;
 	}
 
+	/** Block columns sampled and kept. */
+	public int size() {
+		return exact.size();
+	}
+
 	public int surface(int x, int z) {
 		return column(x, z)[0];
 	}

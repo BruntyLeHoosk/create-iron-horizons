@@ -16,6 +16,7 @@ import com.simibubi.create.content.trains.track.BezierConnection;
 import com.simibubi.create.content.trains.track.TrackBlock;
 import com.simibubi.create.content.trains.track.TrackShape;
 
+import cz.brunty.railgen.plan.Earthworks;
 import cz.brunty.railgen.runtime.RailChunkData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -54,7 +55,7 @@ final class TrackBuilder {
 	static final double SIDE = 3.5;
 	static final double TUNNEL_WALL = 4.5;
 	/** Deeper gaps under the track are bridged instead of filled. */
-	static final int EMBANKMENT_MAX = 3;
+	static final int EMBANKMENT_MAX = Earthworks.EMBANKMENT_MAX;
 	/** Deepest fill under an embankment where a cave or ravine opens below it. */
 	static final int MAX_FILL = 8;
 	static final int MAX_PIER_DEPTH = 96;
@@ -187,8 +188,8 @@ final class TrackBuilder {
 			if (!Double.isNaN(plannedSurface[i])) {
 				// decided from the planned terrain of the centre line, so every column of a cross-section agrees
 				// and each chunk decides the same as its neighbours
-				tunnel[i] = plannedSurface[i] >= y + TUNNEL_CLEARANCE + 3;
-				bridge[i] = !tunnel[i] && (plannedWater[i] > 0 || y - plannedSurface[i] > EMBANKMENT_MAX);
+				tunnel[i] = Earthworks.tunnel(y, plannedSurface[i]);
+				bridge[i] = Earthworks.bridge(y, plannedSurface[i], plannedWater[i]);
 				continue;
 			}
 			int roof = y + TUNNEL_CLEARANCE + 1;

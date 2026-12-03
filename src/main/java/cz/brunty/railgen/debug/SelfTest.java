@@ -51,14 +51,16 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
  * Generates a hub near spawn with its routes, waits until Create's graph is built, then checks every planned track
  * block, the block entity curves, that both stations of each route sit on one connected graph and carry their
  * names, and writes top-down maps and height profiles of the routes as images.
  */
-final class SelfTest {
+public final class SelfTest {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
 	private static final int LOAD_TIMEOUT_TICKS = 20 * 60 * 15;
@@ -108,7 +110,7 @@ final class SelfTest {
 	 * unloaded again, so no two neighbours are ever loaded together. Every border is then broken until the final
 	 * pass loads everything at once, which must repair them all.
 	 */
-	static void start(ServerLevel level, CommandSourceStack source, boolean repair) {
+	public static void start(ServerLevel level, CommandSourceStack source, boolean repair) {
 		if (active != null) {
 			say(source, "A self test is already running.");
 			return;
@@ -199,9 +201,16 @@ final class SelfTest {
 					chunks.add(ChunkPos.asLong((b.x() >> 4) + dx, (b.z() >> 4) + dz));
 	}
 
-	static void tickActive() {
+	public static void onServerTick(ServerTickEvent.Post event) {
 		if (active != null)
 			active.tick();
+	}
+
+	/** Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair}. */
+	public static void onServerStarted(ServerStartedEvent event) {
+		String mode = System.getProperty("railgen.selftest");
+		if (mode != null)
+			start(event.getServer().overworld(), null, "repair".equals(mode));
 	}
 
 	private void tick() {
