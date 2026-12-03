@@ -13,6 +13,7 @@ import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Layout;
 import net.createmod.catnip.data.Couple;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 
@@ -25,7 +26,11 @@ public final class PathModel {
 	/** Samples belong to every chunk within this many blocks, enough for the widest ground works. */
 	static final int SAMPLE_REACH = 4;
 
-	public record TrackBlock(BlockPos pos, TrackShape shape, List<BezierConnection> connections) {}
+	/**
+	 * A track block: its shape, the curves its block entity holds, and Create's tilt angle of a block in the middle
+	 * of a slope, or null where the block lies level.
+	 */
+	public record TrackBlock(BlockPos pos, TrackShape shape, List<BezierConnection> connections, Double tilt) {}
 
 	private final List<TrackBlock> blocks = new ArrayList<>();
 	private final List<Layout.Link> links;
@@ -46,6 +51,11 @@ public final class PathModel {
 		List<List<BezierConnection>> owned = new ArrayList<>(lb.size());
 		for (int i = 0; i < lb.size(); i++)
 			owned.add(new ArrayList<>(2));
+		CurveEnds[] curves = new CurveEnds[lb.size()];
+		for (int i = 0; i < lb.size() - 1; i++)
+			if (layout.links().get(i) != Layout.Link.ADJ)
+				curves[i] = new CurveEnds(lb.get(i), lb.get(i + 1));
+		Double[] tilts = tilt(lb, layout.links(), curves);
 
 		double arc = 0;
 		double[] blockArc = new double[lb.size()];
@@ -64,7 +74,7 @@ public final class PathModel {
 				blockArc[i + 1] = arc;
 				continue;
 			}
-			BezierConnection curve = curve(a, b);
+			BezierConnection curve = curves[i].connection();
 			owned.get(i).add(curve);
 			owned.get(i + 1).add(curve.secondary());
 			Vec3 start = curve.starts.getFirst();
@@ -115,7 +125,7 @@ public final class PathModel {
 		for (int i = 0; i < lb.size(); i++) {
 			Layout.Block b = lb.get(i);
 			BlockPos pos = new BlockPos(b.x(), b.y(), b.z());
-			blocks.add(new TrackBlock(pos, shape(b.dir()), List.copyOf(owned.get(i))));
+			blocks.add(new TrackBlock(pos, shape(b.dir()), List.copyOf(owned.get(i)), tilts[i]));
 			blocksByChunk.computeIfAbsent(ChunkPos.asLong(b.x() >> 4, b.z() >> 4), k -> new ArrayList<>()).add(i);
 		}
 	}
@@ -185,17 +195,84 @@ public final class PathModel {
 		return new Vec3(b.x() + 0.5, b.y(), b.z() + 0.5);
 	}
 
-	/** The same curve Create's track placement builds between two flat track blocks. */
-	static BezierConnection curve(Layout.Block a, Layout.Block b) {
-		Dir out = a.dir();
-		Dir back = b.dir().opposite();
-		Vec3 endA = new Vec3(a.x() + 0.5 + 0.5 * out.dx, a.y(), a.z() + 0.5 + 0.5 * out.dz);
-		Vec3 endB = new Vec3(b.x() + 0.5 + 0.5 * back.dx, b.y(), b.z() + 0.5 + 0.5 * back.dz);
-		Vec3 axisA = new Vec3(out.dx, 0, out.dz).normalize();
-		Vec3 axisB = new Vec3(back.dx, 0, back.dz).normalize();
-		Vec3 up = new Vec3(0, 1, 0);
-		return new BezierConnection(Couple.create(new BlockPos(a.x(), a.y(), a.z()), new BlockPos(b.x(), b.y(), b.z())),
-			Couple.create(endA, endB), Couple.create(axisA, axisB), Couple.create(up, up), true, false,
-			TrackMaterial.ANDESITE);
+	/**
+	 * A curve between two track blocks while it is shaped, end by end as Create stores it: index 0 is the end at the
+	 * first block. It starts as the curve Create's track placement builds between two level track blocks.
+	 */
+	private static final class CurveEnds {
+
+		private static final Vec3 UP = new Vec3(0, 1, 0);
+
+		final BlockPos[] pos = new BlockPos[2];
+		final Vec3[] start = new Vec3[2];
+		final Vec3[] axis = new Vec3[2];
+		/** Create's height offset of each end in sixteenths of a block, or null while neither end is tilted. */
+		int[] smoothing;
+
+		CurveEnds(Layout.Block a, Layout.Block b) {
+			Dir out = a.dir();
+			Dir back = b.dir().opposite();
+			pos[0] = new BlockPos(a.x(), a.y(), a.z());
+			pos[1] = new BlockPos(b.x(), b.y(), b.z());
+			start[0] = new Vec3(a.x() + 0.5 + 0.5 * out.dx, a.y(), a.z() + 0.5 + 0.5 * out.dz);
+			start[1] = new Vec3(b.x() + 0.5 + 0.5 * back.dx, b.y(), b.z() + 0.5 + 0.5 * back.dz);
+			axis[0] = new Vec3(out.dx, 0, out.dz).normalize();
+			axis[1] = new Vec3(back.dx, 0, back.dz).normalize();
+		}
+
+		void smooth(int end, int pixels) {
+			if (smoothing == null)
+				smoothing = new int[2];
+			smoothing[end] = pixels;
+		}
+
+		BezierConnection connection() {
+			BezierConnection curve = new BezierConnection(Couple.create(pos[0], pos[1]), Couple.create(start[0], start[1]),
+				Couple.create(axis[0], axis[1]), Couple.create(UP, UP), true, false, TrackMaterial.ANDESITE);
+			if (smoothing != null)
+				curve.smoothing = Couple.create(smoothing[0], smoothing[1]);
+			return curve;
+		}
+	}
+
+	/**
+	 * Tilts every track block in the middle of a climb exactly as Create tilts one where a player joins two slopes
+	 * ({@code TrackBlockEntityTilt.tryApplySmoothing}): the block becomes a short sloped piece, the upper curve starts
+	 * from its raised end, and both curves leave it along the slope, so a chain of ramps reads as one even grade.
+	 * Blocks are tilted in path order, the order in which a player building the line would join the ramps. Returns
+	 * each block's tilt angle, or null where it stays level.
+	 */
+	private static Double[] tilt(List<Layout.Block> lb, List<Layout.Link> links, CurveEnds[] curves) {
+		Double[] tilts = new Double[lb.size()];
+		for (int i = 1; i < lb.size() - 1; i++) {
+			if (links.get(i - 1) != Layout.Link.RAMP || links.get(i) != Layout.Link.RAMP)
+				continue;
+			int below = lb.get(i - 1).y();
+			int here = lb.get(i).y();
+			int above = lb.get(i + 1).y();
+			boolean up = below < here && here < above;
+			if (!up && !(below > here && here > above))
+				continue;
+			// the curve towards the lower neighbour and the one towards the higher, with the index of their end here
+			CurveEnds low = up ? curves[i - 1] : curves[i];
+			int lowEnd = up ? 1 : 0;
+			CurveEnds high = up ? curves[i] : curves[i - 1];
+			int highEnd = up ? 0 : 1;
+			Vec3 lowestPoint = low.start[1 - lowEnd];
+			Vec3 highestPoint = high.start[1 - highEnd];
+			double m = (highestPoint.y - lowestPoint.y) / (low.connection().getLength() + high.connection().getLength());
+			Vec3 baseAxis = low.axis[lowEnd];
+			double baseAxisLength = baseAxis.x != 0 && baseAxis.z != 0 ? Math.sqrt(2) : 1;
+			Vec3 diff = high.start[highEnd].subtract(low.start[lowEnd]);
+			boolean flip = diff.dot(new Vec3(1, 0, 2).normalize()) <= 0;
+			tilts[i] = Math.toDegrees(Mth.atan2(m, 1)) * (flip ? -1 : 1);
+			high.start[highEnd] = low.start[lowEnd].add(diff.normalize().add(0, Mth.clamp(m, 0, 1 - 1 / 512.0), 0)
+				.normalize().scale(baseAxisLength));
+			low.smooth(lowEnd, 0);
+			high.smooth(highEnd, Mth.clamp((int) (m * baseAxisLength * 16), 0, 15));
+			low.axis[lowEnd] = low.axis[lowEnd].add(0, -m, 0).normalize();
+			high.axis[highEnd] = high.axis[highEnd].add(0, m, 0).normalize();
+		}
+		return tilts;
 	}
 }

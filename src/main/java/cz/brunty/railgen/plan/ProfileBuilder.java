@@ -1,16 +1,25 @@
 package cz.brunty.railgen.plan;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
  * Gives a planned route its heights. The terrain under the route is smoothed and limited to a gentle grade, then
- * turned into flat stretches and ramps that Create accepts. Curves stay flat; only straight runs climb.
+ * turned into flat stretches and ramps that Create accepts. A climb is a chain of long ramps joined end to end, which
+ * the world side tilts into one smooth slope the way Create smooths a slope a player builds. Curves stay flat; only
+ * straight runs climb.
  */
 public final class ProfileBuilder {
 
-	/** Height of the track above a water surface. */
+	/** Height of the track above a water surface where the water is narrow. */
 	static final int WATER_CLEARANCE = 2;
+	/** Height of the track above wide water: the deck stands well clear of it, as on a real bridge. */
+	static final int HIGH_BRIDGE_CLEARANCE = 8;
+	/** Water up to this many blocks across keeps the low clearance; beyond it the deck rises a block per 8 blocks. */
+	static final double NARROW_WATER = 16;
+	/** How much worse a ramp may follow the desired heights per block it is longer: long ramps mean fewer joints. */
+	static final double LONG_RAMP_BONUS = 0.005;
 	static final double SMOOTH_RADIUS = 16;
 	/** Below the gentlest ramp Create allows (1 in 6), so the discrete track can always keep up. */
 	static final double MAX_GRADE = 0.12;
@@ -79,6 +88,29 @@ public final class ProfileBuilder {
 			nextSample = arc[i] + SAMPLE_SPACING;
 		}
 
+		// over wide water the deck rises higher, and nothing below may pull the track down to the water there
+		double[] floor = new double[n];
+		Arrays.fill(floor, Double.NEGATIVE_INFINITY);
+		for (int s = 0; s < n; ) {
+			if (depth[s] <= 0) {
+				s++;
+				continue;
+			}
+			int e = s;
+			while (e + 1 < n && depth[e + 1] > 0)
+				e++;
+			// the water's own level: interpolation between samples gives the edges of the span the banks' height
+			int level = Integer.MAX_VALUE;
+			for (int k = s; k <= e; k++)
+				level = Math.min(level, surface[k]);
+			int deck = Math.max(t.minY() + 8, Math.min(t.maxY() - 24, level + bridgeClearance(arc[e] - arc[s])));
+			for (int k = s; k <= e; k++) {
+				floor[k] = deck;
+				raw[k] = Math.max(raw[k], deck);
+			}
+			s = e + 1;
+		}
+
 		double[] grade = new double[n - 1];
 		for (int i = 0; i < n - 1; ) {
 			if (planar.get(i) == Layout.Link.TURN) {
@@ -96,7 +128,7 @@ public final class ProfileBuilder {
 		}
 
 		double[] smooth = smooth(raw, arc, SMOOTH_RADIUS);
-		double[] desired = clampGrade(smooth, arc, grade, startY, endY);
+		double[] desired = clampGrade(lift(smooth, floor, arc, grade), arc, grade, startY, endY);
 		if (Math.abs(desired[0] - startY) > 0.5)
 			return new Result(null, "grade limit cannot reach " + endY + " from " + startY + " over " + Math.round(arc[n - 1])
 				+ " blocks", waterBlocks);
@@ -131,6 +163,29 @@ public final class ProfileBuilder {
 			}
 			out[i] = sum / count;
 		}
+		return out;
+	}
+
+	/** Track height above water {@code span} blocks across: low over brooks, a proper bridge over rivers and lakes. */
+	static int bridgeClearance(double span) {
+		double extra = Math.floor((span - NARROW_WATER) / 8);
+		return (int) Math.max(WATER_CLEARANCE, Math.min(HIGH_BRIDGE_CLEARANCE, WATER_CLEARANCE + extra));
+	}
+
+	/**
+	 * Raises {@code values} to at least {@code floor}, and the approaches to it as far as the grade limit needs, so the
+	 * track climbs to a bridge in time instead of being smoothed down to the water.
+	 */
+	static double[] lift(double[] values, double[] floor, double[] arc, double[] grade) {
+		int n = values.length;
+		double[] envelope = floor.clone();
+		for (int i = 1; i < n; i++)
+			envelope[i] = Math.max(envelope[i], envelope[i - 1] - grade[i - 1] * (arc[i] - arc[i - 1]));
+		for (int i = n - 2; i >= 0; i--)
+			envelope[i] = Math.max(envelope[i], envelope[i + 1] - grade[i] * (arc[i + 1] - arc[i]));
+		double[] out = new double[n];
+		for (int i = 0; i < n; i++)
+			out[i] = Math.max(values[i], envelope[i]);
 		return out;
 	}
 
@@ -193,11 +248,13 @@ public final class ProfileBuilder {
 				throw new IllegalStateException("straight run changes heading at " + nodes.get(i));
 			int k = i;
 			while (k < b) {
-				int rise = lastRun ? closingRise(desired, k, b, dir, cur, endY) : followingRise(desired, k, b, dir, cur);
-				if (rise != 0) {
-					int len = Layout.rampLength(Math.abs(rise));
-					cur += rise;
-					k += len;
+				int[] ramp = followingRamp(desired, k, b, dir, cur, lastRun, endY);
+				// on the final run, stay level only while the end height can still be reached
+				if (ramp == null && lastRun && Math.abs(endY - cur) > capacity(b - k - 1, dir))
+					ramp = closingRamp(k, b, dir, cur, endY);
+				if (ramp != null) {
+					cur += ramp[1];
+					k += ramp[0];
 					blocks.add(block(nodes.get(k), cur));
 					kept.add(k);
 					links.add(Layout.Link.RAMP);
@@ -226,37 +283,43 @@ public final class ProfileBuilder {
 		return new Result(new Layout(blocks, links, ground, water), null, waterBlocks);
 	}
 
-	/** Rise of a ramp starting at node {@code k} that follows the desired heights, or 0 to stay flat. */
-	private static int followingRise(double[] desired, int k, int runEnd, Dir dir, int cur) {
-		for (int a = Layout.maxRise(dir); a >= 1; a--) {
-			int len = Layout.rampLength(a);
-			if (k + len > runEnd)
-				continue;
+	/**
+	 * The ramp from node {@code k} that best follows the desired heights, as {length, rise}, or null to stay level for
+	 * a block. Every ramp ends where the desired height reaches a whole block, and longer ramps are preferred, so a
+	 * steady climb becomes a chain of ramps joined end to end. On the final run a ramp must leave the end height
+	 * reachable.
+	 */
+	private static int[] followingRamp(double[] desired, int k, int runEnd, Dir dir, int cur, boolean closing,
+		int endY) {
+		int[] best = null;
+		double bestScore = Double.MAX_VALUE;
+		int longest = Math.min(Layout.maxRampSteps(dir), runEnd - k);
+		for (int len = Layout.rampLength(1); len <= longest; len++) {
 			double want = desired[k + len] - cur;
-			if (want >= a - 0.5)
-				return a;
-			if (-want >= a - 0.5)
-				return -a;
+			int rise = (int) Math.max(-Layout.maxRise(dir), Math.min(Layout.maxRise(dir), Math.round(want)));
+			if (rise == 0 || Layout.rampLength(Math.abs(rise)) > len || Math.abs(want - rise) > 0.5)
+				continue;
+			if (closing && Math.abs(endY - cur - rise) > capacity(runEnd - k - len, dir))
+				continue;
+			double deviation = 0;
+			for (int j = 1; j <= len; j++)
+				deviation = Math.max(deviation, Math.abs(cur + rise * (double) j / len - desired[k + j]));
+			double score = deviation - LONG_RAMP_BONUS * len;
+			if (score < bestScore) {
+				bestScore = score;
+				best = new int[] { len, rise };
+			}
 		}
-		return 0;
+		return best;
 	}
 
-	/** Like {@link #followingRise} on the final run, but only towards the end height and early enough to reach it. */
-	private static int closingRise(double[] desired, int k, int runEnd, Dir dir, int cur, int endY) {
+	/** The steepest ramp towards the end height that fits the rest of the final run, or null if none does. */
+	private static int[] closingRamp(int k, int runEnd, Dir dir, int cur, int endY) {
 		int need = endY - cur;
-		if (need == 0)
-			return 0;
-		int max = Math.min(Math.abs(need), Layout.maxRise(dir));
-		if (Math.abs(need) >= capacity(runEnd - k, dir)) {
-			int a = max;
-			while (a > 0 && k + Layout.rampLength(a) > runEnd)
-				a--;
-			return Integer.signum(need) * a;
-		}
-		int follow = followingRise(desired, k, runEnd, dir, cur);
-		if (Integer.signum(follow) != Integer.signum(need))
-			return 0;
-		return Integer.signum(need) * Math.min(Math.abs(follow), max);
+		int a = Math.min(Math.abs(need), Layout.maxRise(dir));
+		while (a > 0 && Layout.rampLength(a) > runEnd - k)
+			a--;
+		return a == 0 ? null : new int[] { Layout.rampLength(a), Integer.signum(need) * a };
 	}
 
 	private static Layout.Block block(Cursor c, int y) {

@@ -24,6 +24,11 @@ public final class Layout {
 		return dir.diagonal() ? 4 : 6;
 	}
 
+	/** Longest ramp in blocks of track: about 30 blocks of ground, inside Create's 32 block placement length. */
+	public static int maxRampSteps(Dir dir) {
+		return dir.diagonal() ? 21 : 30;
+	}
+
 	private final List<Block> blocks;
 	private final List<Link> links;
 	/** Planned terrain under each block: the generator's surface height and water depth, or null if not sampled. */
@@ -179,6 +184,8 @@ public final class Layout {
 				int rise = Math.abs(dy);
 				if (rise == 0 || rise > maxRise(a.dir()) || steps < rampLength(rise))
 					throw invalid(i, "ramp too steep: rise " + rise + " over " + steps);
+				if (steps > maxRampSteps(a.dir()))
+					throw invalid(i, "ramp too long: " + steps + " blocks");
 			}
 			}
 		}

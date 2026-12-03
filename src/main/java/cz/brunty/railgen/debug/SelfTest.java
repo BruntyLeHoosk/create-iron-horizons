@@ -176,17 +176,20 @@ final class SelfTest {
 								extra.add(otherPlan);
 								for (Layout l : otherPlan.paths())
 									addChunks(chunks, l);
-								for (int fx = other.x() - other.halfX(); fx <= other.x() + other.halfX(); fx += 16)
-									for (int fz = other.z() - other.halfZ(); fz <= other.z() + other.halfZ(); fz += 16)
-										chunks.add(ChunkPos.asLong(fx >> 4, fz >> 4));
+								addFootprint(chunks, other);
 							}
 					for (HubPlan h : hubs)
-						for (int fx = h.hub().x() - h.hub().halfX(); fx <= h.hub().x() + h.hub().halfX(); fx += 16)
-							for (int fz = h.hub().z() - h.hub().halfZ(); fz <= h.hub().z() + h.hub().halfZ(); fz += 16)
-								chunks.add(ChunkPos.asLong(fx >> 4, fz >> 4));
+						addFootprint(chunks, h.hub());
 					return new Setup(hubs, routes, ends, chunks, hub, extra);
 				}
 		return null;
+	}
+
+	/** Every chunk the hub's footprint touches, as {@link #checkBoards} walks them. */
+	private static void addFootprint(Set<Long> chunks, Hub hub) {
+		for (int cx = (hub.x() - hub.halfX()) >> 4; cx <= (hub.x() + hub.halfX()) >> 4; cx++)
+			for (int cz = (hub.z() - hub.halfZ()) >> 4; cz <= (hub.z() + hub.halfZ()) >> 4; cz++)
+				chunks.add(ChunkPos.asLong(cx, cz));
 	}
 
 	private static void addChunks(Set<Long> chunks, Layout layout) {
@@ -442,6 +445,9 @@ final class SelfTest {
 			if (!be.getConnections().keySet().containsAll(wanted))
 				problems.add(name + ": curves at " + expected.pos().toShortString() + " lead to " + be.getConnections()
 					.keySet() + " instead of " + wanted);
+			if (be.isTilted() != (expected.tilt() != null))
+				problems.add(name + ": track at " + expected.pos().toShortString() + (be.isTilted() ? " is" : " is not")
+					+ " tilted into its slope");
 		}
 	}
 

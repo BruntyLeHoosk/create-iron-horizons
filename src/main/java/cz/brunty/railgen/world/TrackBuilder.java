@@ -21,6 +21,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
@@ -87,10 +88,10 @@ final class TrackBuilder {
 	}
 
 	/**
-	 * Where Create should build its track graph from (one block per piece of track in this chunk) and the cleared
-	 * columns of the gauge.
+	 * Where Create should build its track graph from (one block per piece of track in this chunk), the cleared
+	 * columns of the gauge, and every track block placed, as {@link RailChunkData#track} keeps it.
 	 */
-	record Graph(List<BlockPos> starts, List<Integer> gauge) {}
+	record Graph(List<BlockPos> starts, List<Integer> gauge, List<CompoundTag> track) {}
 
 	Graph build() {
 		measure();
@@ -108,7 +109,8 @@ final class TrackBuilder {
 				groundColumn(i, gauge);
 		}
 		portals();
-		return new Graph(placeTrack(), gauge);
+		List<CompoundTag> track = new ArrayList<>();
+		return new Graph(placeTrack(track), gauge, track);
 	}
 
 	private int baseX() {
@@ -481,9 +483,11 @@ final class TrackBuilder {
 		return AllBlocks.ANDESITE_CASING.getDefaultState();
 	}
 
-	private List<BlockPos> placeTrack() {
+	/** Places the track of this chunk, adds each block placed to {@code placed}, and returns the graph starts. */
+	private List<BlockPos> placeTrack(List<CompoundTag> placed) {
 		Map<BlockPos, TrackShape> shapes = new LinkedHashMap<>();
 		Map<BlockPos, List<BezierConnection>> connections = new LinkedHashMap<>();
+		Map<BlockPos, Double> tilts = new LinkedHashMap<>();
 		List<BlockPos> starts = new ArrayList<>();
 		for (PathModel path : paths) {
 			int previous = Integer.MIN_VALUE;
@@ -493,6 +497,8 @@ final class TrackBuilder {
 				if (known != null && known != block.shape())
 					LOGGER.error("Two paths want different track at {}: {} and {}", block.pos(), known, block.shape());
 				connections.computeIfAbsent(block.pos(), p -> new ArrayList<>()).addAll(block.connections());
+				if (block.tilt() != null)
+					tilts.put(block.pos(), block.tilt());
 				if (index != previous + 1)
 					starts.add(block.pos());
 				previous = index;
@@ -504,9 +510,13 @@ final class TrackBuilder {
 		for (Map.Entry<BlockPos, TrackShape> e : shapes.entrySet()) {
 			BlockPos pos = e.getKey();
 			List<BezierConnection> owned = connections.get(pos);
-			out.set(pos.getX(), pos.getY(), pos.getZ(), base.setValue(TrackBlock.SHAPE, e.getValue())
-				.setValue(TrackBlock.HAS_BE, !owned.isEmpty()));
+			BlockState state = base.setValue(TrackBlock.SHAPE, e.getValue()).setValue(TrackBlock.HAS_BE, !owned.isEmpty());
+			out.set(pos.getX(), pos.getY(), pos.getZ(), state);
 			out.markTrackPlaced();
+			CompoundTag record = new CompoundTag();
+			record.putLong("pos", pos.asLong());
+			record.put("state", NbtUtils.writeBlockState(state));
+			placed.add(record);
 			if (owned.isEmpty()) {
 				out.clearBlockEntity(pos);
 				continue;
@@ -517,6 +527,11 @@ final class TrackBuilder {
 			CompoundTag tag = new CompoundTag();
 			tag.putString("id", trackType);
 			tag.put("Connections", list);
+			// a block in the middle of a slope lies tilted along it, as Create stores a slope a player smoothed
+			Double tilt = tilts.get(pos);
+			if (tilt != null)
+				tag.putDouble("Smoothing", tilt);
+			record.put("be", tag.copy());
 			out.setBlockEntity(pos, tag);
 		}
 		return starts;

@@ -17,16 +17,22 @@ import com.simibubi.create.content.trains.track.TrackPropagator;
 
 import cz.brunty.railgen.CreateRailgen;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
@@ -42,21 +48,24 @@ public final class RailRuntime {
 	private static final long TICK_BUDGET_NANOS = 8_000_000;
 	private static final int NAMING_ATTEMPTS = 1200;
 	private static final long SLOW_MILLIS = 50;
+	/** Air kept above the bottom of the track for trains, as the generator clears it. */
+	private static final int TRACK_CLEARANCE = 5;
 	/** Create's default name for a station that nobody has named yet. */
 	private static final String DEFAULT_STATION_NAME = "Track Station";
 
 	private static final ArrayDeque<Long> queue = new ArrayDeque<>();
 	private static final Set<Long> queued = new HashSet<>();
 	private static final List<PendingName> naming = new ArrayList<>();
-	/**
-	 * Chunks whose track was joined to the graph since the server started. A chunk that has just been unloaded may
-	 * not be saved yet, so its saved data cannot be trusted to say so.
-	 */
-	private static final Set<Long> joinedThisSession = new HashSet<>();
 
 	private record PendingName(long chunk, BlockPos pos, String name, int[] attempts) {}
 
 	private RailRuntime() {}
+
+	/** Opens the record of graphed chunks while the level is new, so that a new world's record is complete. */
+	public static void onLevelLoad(LevelEvent.Load event) {
+		if (event.getLevel() instanceof ServerLevel level && level.dimension() == Level.OVERWORLD)
+			GraphedChunks.of(level);
+	}
 
 	public static void onChunkLoad(ChunkEvent.Load event) {
 		if (!(event.getLevel() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD)
@@ -88,11 +97,6 @@ public final class RailRuntime {
 		queue.clear();
 		queued.clear();
 		naming.clear();
-		joinedThisSession.clear();
-	}
-
-	static boolean joinedThisSession(long chunk) {
-		return joinedThisSession.contains(chunk);
 	}
 
 	/** No chunk is waiting to be connected and no station in a ticking chunk is waiting for its name. */
@@ -116,21 +120,65 @@ public final class RailRuntime {
 		RailChunkData data = chunk.getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
 		if (data == null)
 			return;
-		if (!data.propagated()) {
+		GraphedChunks graphed = GraphedChunks.of(level);
+		// a world from before the record: the chunk's own word is all there is
+		if (!graphed.complete() && data.propagated())
+			graphed.add(pos.toLong());
+		// a chunk that says it is on the graph but is not recorded was saved after the graph, before a crash: join again
+		if (!graphed.contains(pos.toLong())) {
 			long started = System.nanoTime();
+			restoreTrack(level, chunk, data);
 			sweepGauge(level, chunk, data);
 			PropagationGuard.run(level, () -> {
 				for (long start : data.starts())
 					addRail(level, BlockPos.of(start));
 			});
-			chunk.setData(CreateRailgen.RAIL_CHUNK, data.withPropagated());
-			chunk.setUnsaved(true);
-			joinedThisSession.add(pos.toLong());
+			if (!data.propagated()) {
+				chunk.setData(CreateRailgen.RAIL_CHUNK, data.withPropagated());
+				chunk.setUnsaved(true);
+			}
+			graphed.add(pos.toLong());
 			long millis = (System.nanoTime() - started) / 1_000_000;
 			if (millis > SLOW_MILLIS)
 				LOGGER.warn("Connecting the track of chunk {} to Create's graph took {} ms", pos, millis);
 		}
 		queueNames(pos, data);
+	}
+
+	/**
+	 * Neighbouring chunks may run their features after this chunk built its track, and a boulder or a tree of theirs
+	 * can land on it. A chunk is loaded only once all its neighbours have finished their features, so whatever they
+	 * built over the track is final by then: track blocks they replaced are put back, and anything left standing on
+	 * the track is cleared. Nothing of the network's own stands within the clearance right above a track block.
+	 */
+	private static void restoreTrack(ServerLevel level, LevelChunk chunk, RailChunkData data) {
+		int restored = 0;
+		BlockPos.MutableBlockPos above = new BlockPos.MutableBlockPos();
+		for (CompoundTag record : data.track()) {
+			BlockPos pos = BlockPos.of(record.getLong("pos"));
+			BlockState want = NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), record.getCompound("state"));
+			if (!chunk.getBlockState(pos).equals(want)) {
+				level.setBlock(pos, want, Block.UPDATE_ALL);
+				// placing track schedules Create's own graph update, which would walk into unloaded chunks unguarded
+				level.getBlockTicks().clearArea(new BoundingBox(pos));
+				if (record.contains("be") && level.getBlockEntity(pos) instanceof BlockEntity be) {
+					be.loadWithComponents(record.getCompound("be"), level.registryAccess());
+					be.setChanged();
+					level.sendBlockUpdated(pos, want, want, Block.UPDATE_CLIENTS);
+				}
+				restored++;
+			}
+			for (int dy = 1; dy <= TRACK_CLEARANCE; dy++) {
+				BlockState state = chunk.getBlockState(above.setWithOffset(pos, 0, dy, 0));
+				if (!state.isAir() && state.getFluidState().isEmpty()) {
+					level.setBlock(above, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+					restored++;
+				}
+			}
+		}
+		if (restored > 0)
+			LOGGER.info("Put back the track of chunk {} where neighbouring features had built over it ({} blocks)",
+				chunk.getPos(), restored);
 	}
 
 	/**

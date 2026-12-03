@@ -29,6 +29,8 @@ import net.neoforged.neoforge.attachment.AttachmentHolder;
  * <li>any other unloaded chunk looks empty: its track is not in the graph yet, and when that chunk is loaded for the
  * first time its own walk joins it to its neighbours.</li>
  * </ul>
+ * Which chunks are on the graph comes from {@link GraphedChunks}, without touching the disk: reading a saved chunk on
+ * the server thread waits behind all chunk saves queued for the disk, seconds while the world is being generated.
  */
 public final class PropagationGuard {
 
@@ -39,6 +41,7 @@ public final class PropagationGuard {
 	private static ServerLevel activeLevel;
 	private static Thread activeThread;
 	private static Map<Long, Boolean> readable;
+	private static GraphedChunks graphed;
 
 	private PropagationGuard() {}
 
@@ -48,12 +51,14 @@ public final class PropagationGuard {
 		activeLevel = level;
 		activeThread = Thread.currentThread();
 		readable = new HashMap<>();
+		graphed = GraphedChunks.of(level);
 		try {
 			action.run();
 		} finally {
 			activeLevel = null;
 			activeThread = null;
 			readable = null;
+			graphed = null;
 		}
 	}
 
@@ -71,18 +76,23 @@ public final class PropagationGuard {
 		if (level.getChunkSource().getChunkNow(cx, cz) != null)
 			return true;
 		return readable.computeIfAbsent(ChunkPos.asLong(cx, cz), key -> {
-			boolean graphed = RailRuntime.joinedThisSession(key) || graphedOnDisk(level, new ChunkPos(key));
+			boolean onGraph = graphed.contains(key);
+			// a world from before the record: only the saved chunk knows, and what it says is kept
+			if (!onGraph && !graphed.complete() && graphedOnDisk(level, new ChunkPos(key))) {
+				graphed.add(key);
+				onGraph = true;
+			}
 			if (DEBUG)
-				LOGGER.info("Guarded walk reached unloaded chunk {}: {}", new ChunkPos(key), graphed ? "loading it"
+				LOGGER.info("Guarded walk reached unloaded chunk {}: {}", new ChunkPos(key), onGraph ? "loading it"
 					: "treated as empty");
-			if (!graphed)
+			if (!onGraph)
 				return false;
 			level.getChunk(cx, cz);
 			return true;
 		});
 	}
 
-	/** Whether the saved chunk carries generated track already built into Create's graph in an earlier session. */
+	/** Whether the saved chunk says its generated track was built into Create's graph; for worlds older than the record. */
 	private static boolean graphedOnDisk(ServerLevel level, ChunkPos pos) {
 		Optional<CompoundTag> saved = level.getChunkSource().chunkMap.read(pos).join();
 		if (saved.isEmpty())

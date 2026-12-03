@@ -1,0 +1,70 @@
+package cz.brunty.railgen.runtime;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.saveddata.SavedData;
+
+/**
+ * The chunks whose generated track is part of Create's track graph. It is kept in the overworld's data storage
+ * beside Create's own graph ({@code create_tracks}), so both are always saved together and agree after a crash too,
+ * and a graph walk can tell whether an unloaded chunk is on the graph without reading it from disk.
+ *
+ * <p>A world that already had generated track before this record existed starts {@linkplain #complete() incomplete}:
+ * chunks it does not list may still be on the graph, and the saved chunk has to be asked.
+ */
+public final class GraphedChunks extends SavedData {
+
+	static final String ID = "create_railgen_graphed_chunks";
+	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
+
+	private final LongOpenHashSet chunks;
+	private final boolean complete;
+
+	private GraphedChunks(LongOpenHashSet chunks, boolean complete) {
+		this.chunks = chunks;
+		this.complete = complete;
+	}
+
+	/**
+	 * This level's record; created complete only for a world that has not run yet, before any of its track can have
+	 * joined the graph. Called first when the level loads.
+	 */
+	static GraphedChunks of(ServerLevel level) {
+		return level.getDataStorage().computeIfAbsent(new SavedData.Factory<>(() -> {
+			boolean fresh = level.getGameTime() == 0;
+			LOGGER.info(fresh ? "Recording which chunks join Create's track graph from the start of this world"
+				: "Recording which chunks join Create's track graph; track generated before is checked on disk once");
+			return new GraphedChunks(new LongOpenHashSet(), fresh);
+		}, GraphedChunks::load), ID);
+	}
+
+	private static GraphedChunks load(CompoundTag tag, HolderLookup.Provider registries) {
+		return new GraphedChunks(new LongOpenHashSet(tag.getLongArray("chunks")), tag.getBoolean("complete"));
+	}
+
+	@Override
+	public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
+		tag.putLongArray("chunks", chunks.toLongArray());
+		tag.putBoolean("complete", complete);
+		return tag;
+	}
+
+	boolean contains(long chunk) {
+		return chunks.contains(chunk);
+	}
+
+	void add(long chunk) {
+		if (chunks.add(chunk))
+			setDirty();
+	}
+
+	/** Whether every chunk on the graph is listed, so a chunk that is not listed is certainly not on it. */
+	boolean complete() {
+		return complete;
+	}
+}

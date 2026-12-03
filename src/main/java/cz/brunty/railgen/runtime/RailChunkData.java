@@ -5,6 +5,8 @@ import java.util.List;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
+import net.minecraft.nbt.CompoundTag;
+
 /**
  * Stored on every chunk that received generated track, and saved with the chunk itself so it can never disagree
  * with the blocks.
@@ -14,8 +16,12 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
  * @param gauge      columns of the cleared loading gauge, see {@link #gaugeColumn}, swept once more when the chunk
  *                   is first loaded because neighbouring chunks may still grow trees into it
  * @param stations   station blocks still waiting for their names
+ * @param track      every track block of the chunk as generated ({@code pos}, {@code state} and the block entity data
+ *                   {@code be} where it has some), restored when the chunk is first loaded if a neighbouring chunk's
+ *                   features, generated later, built over it
  */
-public record RailChunkData(List<Long> starts, boolean propagated, List<Integer> gauge, List<Station> stations) {
+public record RailChunkData(List<Long> starts, boolean propagated, List<Integer> gauge, List<Station> stations,
+	List<CompoundTag> track) {
 
 	/** Key of the attachment in saved chunk data, read directly from disk for unloaded chunks. */
 	public static final String PROPAGATED = "propagated";
@@ -27,13 +33,14 @@ public record RailChunkData(List<Long> starts, boolean propagated, List<Integer>
 		).apply(i, Station::new));
 	}
 
-	public static final RailChunkData EMPTY = new RailChunkData(List.of(), false, List.of(), List.of());
+	public static final RailChunkData EMPTY = new RailChunkData(List.of(), false, List.of(), List.of(), List.of());
 
 	public static final Codec<RailChunkData> CODEC = RecordCodecBuilder.create(i -> i.group(
 		Codec.LONG.listOf().fieldOf("starts").forGetter(RailChunkData::starts),
 		Codec.BOOL.fieldOf(PROPAGATED).forGetter(RailChunkData::propagated),
 		Codec.INT.listOf().optionalFieldOf("gauge", List.of()).forGetter(RailChunkData::gauge),
-		Station.CODEC.listOf().optionalFieldOf("stations", List.of()).forGetter(RailChunkData::stations)
+		Station.CODEC.listOf().optionalFieldOf("stations", List.of()).forGetter(RailChunkData::stations),
+		CompoundTag.CODEC.listOf().optionalFieldOf("track", List.of()).forGetter(RailChunkData::track)
 	).apply(i, RailChunkData::new));
 
 	/** Packs a column (local x and z in 0..15), the bottom of the track there and the cleared height above it. */
@@ -58,10 +65,10 @@ public record RailChunkData(List<Long> starts, boolean propagated, List<Integer>
 	}
 
 	public RailChunkData withPropagated() {
-		return new RailChunkData(starts, true, List.of(), stations);
+		return new RailChunkData(starts, true, List.of(), stations, List.of());
 	}
 
 	public RailChunkData withStationNamed(long pos) {
-		return new RailChunkData(starts, propagated, gauge, stations.stream().filter(s -> s.pos() != pos).toList());
+		return new RailChunkData(starts, propagated, gauge, stations.stream().filter(s -> s.pos() != pos).toList(), track);
 	}
 }

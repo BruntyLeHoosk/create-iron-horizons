@@ -77,7 +77,7 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 		if (out.placedTrack() || !stations.isEmpty()) {
 			List<Long> starts = graph.starts().stream().map(BlockPos::asLong).distinct().toList();
 			level.getChunk(chunk.x, chunk.z).setData(CreateRailgen.RAIL_CHUNK, new RailChunkData(starts, false,
-				graph.gauge(), stations));
+				graph.gauge(), stations, graph.track()));
 		}
 
 		// buildings are decoration; a failure there must not cost the track its connection to Create's graph

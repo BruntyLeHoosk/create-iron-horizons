@@ -3,6 +3,7 @@ package cz.brunty.railgen;
 import java.util.function.Supplier;
 
 import cz.brunty.railgen.debug.RailgenCommands;
+import cz.brunty.railgen.runtime.PlanAhead;
 import cz.brunty.railgen.runtime.RailChunkData;
 import cz.brunty.railgen.runtime.RailRuntime;
 import cz.brunty.railgen.world.Plans;
@@ -40,9 +41,13 @@ public class CreateRailgen {
 	public CreateRailgen(IEventBus modBus) {
 		FEATURES.register(modBus);
 		ATTACHMENTS.register(modBus);
+		NeoForge.EVENT_BUS.addListener(RailRuntime::onLevelLoad);
 		NeoForge.EVENT_BUS.addListener(RailRuntime::onChunkLoad);
 		NeoForge.EVENT_BUS.addListener(RailRuntime::onLevelTick);
 		NeoForge.EVENT_BUS.addListener(RailRuntime::onServerStopped);
+		NeoForge.EVENT_BUS.addListener(PlanAhead::onLevelLoad);
+		NeoForge.EVENT_BUS.addListener(PlanAhead::onLevelTick);
+		NeoForge.EVENT_BUS.addListener(PlanAhead::onServerStopped);
 		NeoForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> {
 			Plans.clear();
 			// the world is saved by now; System.exit would wait on the server's own shutdown hook and hang
