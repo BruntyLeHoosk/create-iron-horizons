@@ -45,6 +45,8 @@ public final class RailgenClient {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (DevShots.enabled())
 			DevShots.tick(minecraft);
+		if (DevTour.enabled())
+			DevTour.tick(minecraft);
 		// on a server without the mod there is no map to sketch the land for
 		boolean map = ClientMapData.serverHasMap();
 		TerrainMap.tick(minecraft, map && MapConfig.RECORD_LAND.get());

@@ -12,6 +12,9 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+// camera stops of the screenshot tour; another tour with -PtourFile=<path>
+var tourFile = project.file(project.findProperty('tourFile') ?: 'run/selftest/railgen-selftest/tour.txt')
+
 neoForge {
     version = neo_version
 
@@ -36,6 +39,15 @@ neoForge {
                 systemProperty 'railgen.devShots', 'true'
                 programArguments.addAll('--width', '1280', '--height', '720')
             }
+        }
+        // ./gradlew runTour flies through the stops the self test wrote, saving screenshots into run/screenshots,
+        // then quits
+        tour {
+            client()
+            programArguments.addAll('--quickPlaySingleplayer', 'railgen-tour', '--width', '1280', '--height', '720')
+            systemProperty 'railgen.devTour', tourFile.absolutePath
+            // never out of the speakers
+            environment 'ALSOFT_DRIVERS', 'null'
         }
         server {
             server()
@@ -64,6 +76,11 @@ neoForge {
             systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
             gameDirectory = project.file('run/gametest')
         }
+        // -Pport=<n> moves the dedicated servers off 25565, so several checkouts can run theirs at once
+        if (project.hasProperty('port'))
+            matching { it.name in ['server', 'selftest', 'traintest'] }.configureEach {
+                programArguments.addAll('--port', project.property('port').toString())
+            }
     }
 
     mods {
@@ -143,4 +160,24 @@ var deployTestInstance = tasks.register('deployTestInstance', Copy) {
 }
 tasks.named('build') {
     finalizedBy deployTestInstance
+}
+
+// The tour opens a fresh copy of the self test's world, so it always shows what the last self test generated.
+var copyTourWorld = tasks.register('copyTourWorld', Sync) {
+    group = 'railgen'
+    description = 'Copies the self test world into run/saves/railgen-tour and deletes the screenshots of the last tour.'
+    from 'run/selftest/world'
+    into 'run/saves/railgen-tour'
+    exclude 'session.lock'
+    outputs.upToDateWhen { false }
+    doFirst {
+        delete fileTree('run/screenshots') { include 'tour-*.png' }
+    }
+}
+tasks.named('runTour') {
+    dependsOn copyTourWorld
+    doFirst {
+        if (!tourFile.isFile() || !file('run/saves/railgen-tour/level.dat').isFile())
+            throw new GradleException("No self test world or no tour at ${tourFile}; ./gradlew runSelftest makes both")
+    }
 }
