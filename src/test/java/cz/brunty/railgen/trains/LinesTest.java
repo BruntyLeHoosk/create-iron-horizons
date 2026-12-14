@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.NetworkPlan;
+import cz.brunty.railgen.plan.PlanRules;
 import cz.brunty.railgen.plan.SyntheticTerrain;
 import cz.brunty.railgen.query.NetworkQueries;
 
@@ -21,7 +22,7 @@ class LinesTest {
 
 	@Test
 	void linesAreWorkingStationsInARowJoinedByRoutesAndNeverShareOne() {
-		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
 		Set<Long> used = new HashSet<>();
 		for (boolean colossus : new boolean[] { true, false, false }) {
 			Lines.Line line = Lines.find(plan, 0, 0, colossus, used, Set.of());

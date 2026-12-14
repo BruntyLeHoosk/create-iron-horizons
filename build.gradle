@@ -75,6 +75,12 @@ neoForge {
             systemProperty 'railgen.selftest', project.findProperty('selftestMode') ?: 'normal'
             systemProperty 'railgen.selftest.exit', 'true'
             systemProperty 'railgen.debugGuard', 'true'
+            // -PselftestMode=survey plans -PsurveyCells=<side of the square> cells around spawn, for the world's seed
+            // or for each of -PsurveySeeds=<seed,seed,...>, on -PsurveyThreads=<n> threads
+            ['Cells', 'Seeds', 'Threads'].each {
+                if (project.hasProperty("survey${it}"))
+                    systemProperty "railgen.survey.${it.toLowerCase()}", project.property("survey${it}").toString()
+            }
         }
         // ./gradlew runTraintest: a server that runs the trains of the config until each has gone round its line,
         // with drawings of the trains in run/traintest/railgen-traintest

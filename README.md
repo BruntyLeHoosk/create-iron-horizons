@@ -39,9 +39,11 @@ The mod needs Minecraft 1.21.1, NeoForge 21.1.219 or newer and Create 6.0.10 or 
 from the [releases](https://github.com/BruntyLeHoosk/create-railgen/releases) (not the `-sources` one) into the `mods`
 folder next to Create, on the server and on every player's client.
 
-The network is planned from the world seed by the mod's code, so another version of the mod can plan it differently.
-In a world that already has track, chunks generated after changing the version may then get track that does not meet
-the track generated before. Where that matters, keep a world on the version it was started with.
+The network is planned from the world seed by rules that have versions, and a world keeps the version it was begun
+with: after an update of the mod, newly generated chunks still get track that meets the track generated before. Better
+stations and routes of newer rules appear only in worlds begun with them, or in a world the mod is added to. A world
+cannot be opened with a version of the mod older than its rules; the mod stops the server then instead of cutting the
+lines.
 
 ## Trains
 
@@ -111,6 +113,11 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 ./gradlew runServer     # dedicated server in run/server
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
+./gradlew runSelftest -PselftestMode=survey   # plans 11x11 cells around spawn by every version of the planning rules
+                                              # without generating them, and writes tables of what the stations and
+                                              # routes are like and what planning costs, with an overview image, into
+                                              # run/selftest/railgen-selftest/survey-*
+./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7   # for other seeds, a smaller square
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the

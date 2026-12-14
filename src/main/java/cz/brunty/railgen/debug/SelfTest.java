@@ -206,10 +206,15 @@ public final class SelfTest {
 			active.tick();
 	}
 
-	/** Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair}. */
+	/**
+	 * Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair}, or the
+	 * {@link Survey} with {@code survey}.
+	 */
 	public static void onServerStarted(ServerStartedEvent event) {
 		String mode = System.getProperty("railgen.selftest");
-		if (mode != null)
+		if ("survey".equals(mode))
+			Survey.start(event.getServer().overworld());
+		else if (mode != null)
 			start(event.getServer().overworld(), null, "repair".equals(mode));
 	}
 
