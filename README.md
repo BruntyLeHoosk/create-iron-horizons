@@ -101,6 +101,9 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
+./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the
+                        # self test wrote, saving run/screenshots/tour-*.png, then quits
+./gradlew runTour -PtourFile=<path>                 # another tour: lines of "name x y z yaw pitch"
 ./gradlew runClient
 ./gradlew runClient -PquickPlay=<world>             # straight into a single player world in run/saves
 ./gradlew runClient -PquickPlay=<world> -PdevShots  # walks through the map and the commands, saving
@@ -111,6 +114,15 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 
 Every push builds the jar on GitHub Actions (download it from the run's artifacts); a `v*` tag publishes it as a
 release.
+
+The self test writes `railgen-selftest/tour.txt`: two overviews, a platform and the entrance of every station it
+generated, and the bridges, tunnels, embankments, cuttings, a straight, a curve and the huts, ruins and spurs of its
+routes. The tour shows them at noon in spectator mode without the HUD and without sound. Without a display, or to keep
+the window off the desktop, run it in a headless compositor:
+
+```
+gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -- ./gradlew runTour
+```
 
 `run/selftest/world` has to be deleted before `runSelftest` to test a fresh world. Close the game before building, or the
 jar in the test instance stays locked and cannot be replaced.

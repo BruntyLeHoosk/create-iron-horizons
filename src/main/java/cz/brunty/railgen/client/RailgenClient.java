@@ -41,6 +41,8 @@ public final class RailgenClient {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (DevShots.enabled())
 			DevShots.tick(minecraft);
+		if (DevTour.enabled())
+			DevTour.tick(minecraft);
 		TerrainMap.tick(minecraft);
 		while (OPEN_MAP.consumeClick())
 			if (minecraft.screen == null && minecraft.player != null)
