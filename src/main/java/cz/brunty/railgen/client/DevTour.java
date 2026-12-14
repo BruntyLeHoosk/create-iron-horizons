@@ -106,7 +106,6 @@ final class DevTour {
 		go(mc, stop + 1);
 	}
 
-	/** Clicks through the screens before the world: the accessibility onboarding, and prompts to go on. */
 	private static void waitForWorld(Minecraft mc) {
 		if (++starting > MAX_START) {
 			LOGGER.error("DevTour: no world after {} seconds, giving up", MAX_START / 20);
@@ -114,6 +113,11 @@ final class DevTour {
 			mc.stop();
 			return;
 		}
+		confirmStart(mc);
+	}
+
+	/** Clicks through the screens before the world: the accessibility onboarding, and prompts to go on. */
+	static void confirmStart(Minecraft mc) {
 		if (mc.screen instanceof AccessibilityOnboardingScreen onboarding) {
 			LOGGER.info("DevTour: skipping the accessibility onboarding");
 			onboarding.onClose();

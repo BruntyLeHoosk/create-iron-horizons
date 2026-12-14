@@ -30,8 +30,9 @@ import cz.brunty.railgen.plan.Hub;
 /** The language files: every language has the keys and placeholders of English, and the code names only those keys. */
 class LangTest {
 
-	private static final Path LANG = Path.of("src/main/resources/assets/create_railgen/lang");
-	private static final Path SOURCES = Path.of("src/main/java");
+	private static final Path PROJECT = Path.of(System.getProperty("railgen.projectDir"));
+	private static final Path LANG = PROJECT.resolve("src/main/resources/assets/create_railgen/lang");
+	private static final Path SOURCES = PROJECT.resolve("src/main/java");
 	/** Minecraft's own reading of a translation: %s, %2$s or %%; anything else shows the raw text. */
 	private static final Pattern PLACEHOLDER = Pattern.compile("%(?:(\\d+)\\$)?([A-Za-z%]|$)");
 	/** A string literal that looks like a key; one ending in a dot is completed by the code ("railgen.kind." + kind). */

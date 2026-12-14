@@ -18,6 +18,7 @@ import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.plan.RouteSummary;
+import cz.brunty.railgen.query.NetworkQueries;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -49,7 +50,19 @@ public final class RailwayMapScreen extends Screen {
 	/** Pixels per block at the farthest and the closest zoom. */
 	private static final double MIN_SCALE = 1 / 14.0;
 	private static final double MAX_SCALE = 2.5;
+	/** At least this zoom when the map shows a station that was looked for. */
+	private static final double FOUND_SCALE = 0.12;
+	/** The farthest zoom also keeps the view within this many of the largest squares the server is asked for across. */
+	private static final int MAX_SQUARES_ACROSS = 3;
 	private static final int MAX_MATCHES = 7;
+	/** How far beside the map, in pixels, a station can be for its label to reach onto it. */
+	private static final int LABEL_REACH = 160;
+	/** How long the server is given to find a station on the whole network before the map says it is not there. */
+	private static final long SEARCH_WAIT_MS = 5000;
+	/** Round lengths the scale bar shows, in blocks; one of them is always between 40 and 100 pixels long. */
+	private static final int[] SCALE_LENGTHS = { 10, 25, 50, 100, 250, 500, 1000, 2000, 5000, 10000 };
+	/** Points of a line closer on screen than this, in pixels, are drawn as one. */
+	private static final float MIN_SEGMENT = 1.5f;
 
 	static final int BG = 0xFF0D1117;
 	static final int GRID = 0xFF151B23;
@@ -59,21 +72,35 @@ public final class RailwayMapScreen extends Screen {
 	static final int PANEL_BG = 0xF50F141A;
 	static final int TEXT = 0xFFE6EDF3;
 	static final int MUTED = 0xFF8B949E;
-	static final int FAINT = 0xFF545D68;
+	/** The dimmest text, still readable on the background. */
+	static final int FAINT = 0xFF7D8590;
+	/** Thin lines that only guide the eye. */
+	static final int RULE = 0xFF545D68;
 	static final int ACCENT = 0xFFF2CC60;
 	static final int CASING = 0xFF030507;
 	static final int TRACK = 0xFFC9D1D9;
 	static final int BRIDGE = 0xFF79C0FF;
-	static final int TUNNEL = 0xFF8B949E;
-	static final int PENDING = 0x998B949E;
+	/** The band under a tunnel's dashes, which are in the track's colour. */
+	static final int TUNNEL = 0xFF3D444D;
+	static final int PENDING = 0x99F2CC60;
 	static final int PLATE = 0xC80D1117;
 	static final int WHITE = 0xFFFFFFFF;
+
+	/** What the map was left showing, to open it the same way again in this game. */
+	private record Remembered(double scale, boolean legend, Station selected, Station journeyFrom, Station journeyTo) {}
+
+	private static Remembered remembered;
 
 	private double viewX;
 	private double viewZ;
 	private double scale = -1;
-	/** A station to pick once it arrives, when the map was opened for one. */
+	/** A station to pick once it arrives, when the map was opened for one: its name and its cell. */
 	private String pendingSelect;
+	private int pendingCellX;
+	private int pendingCellZ;
+	/** A station's name the server is looking for on the whole network, and until when the map waits for it. */
+	private String searching;
+	private long searchingUntil;
 
 	private Station selected;
 	private Station hovered;
@@ -99,6 +126,14 @@ public final class RailwayMapScreen extends Screen {
 	private Component message;
 	private long messageUntil;
 	private int seenVersion = -1;
+	/** Set by a key the map acted on, so the character the key also types does not land in the search box. */
+	private boolean swallowNextChar;
+	/** What the hover over stations and lines was last worked out for; it is worked out again only when that changes. */
+	private HoverInput hoverInput;
+	private Station stationUnderMouse;
+	private MapRoute routeUnderMouse;
+
+	private record HoverInput(int mouseX, int mouseY, double viewX, double viewZ, double scale, int right, int version) {}
 
 	/** A clickable station name in the side panel. */
 	private record Link(int x0, int y0, int x1, int y1, Station station) {
@@ -111,7 +146,45 @@ public final class RailwayMapScreen extends Screen {
 		super(Component.translatable("railgen.map.title"));
 		this.viewX = x;
 		this.viewZ = z;
-		this.pendingSelect = select;
+		if (remembered != null) {
+			scale = remembered.scale();
+			legend = remembered.legend();
+			if (select == null)
+				selected = remembered.selected();
+			if (remembered.journeyFrom() != null)
+				journey = ClientMapData.journey(remembered.journeyFrom(), remembered.journeyTo());
+		}
+		awaitSelect(x, z, select);
+	}
+
+	/** Forgets how the map was left, for the next game. */
+	static void forget() {
+		remembered = null;
+	}
+
+	@Override
+	public void removed() {
+		remembered = new Remembered(scale, legend, selected, journey == null ? null : journey.stops().getFirst(),
+			journey == null ? null : journey.stops().getLast());
+	}
+
+	/** Picks the station called {@code name} at (x, z) once it is known; none if {@code name} is null. */
+	private void awaitSelect(double x, double z, String name) {
+		pendingSelect = name;
+		pendingCellX = NetworkPlan.cellOf((int) Math.floor(x));
+		pendingCellZ = NetworkPlan.cellOf((int) Math.floor(z));
+	}
+
+	/** Moves the open map to (x, z) for the station called {@code select} there, which it picks once it is known. */
+	void jumpTo(double x, double z, String select) {
+		followed = null;
+		searching = null;
+		viewX = x;
+		viewZ = z;
+		if (select != null && scale < FOUND_SCALE)
+			scale = FOUND_SCALE;
+		awaitSelect(x, z, select);
+		seenVersion = -1;
 	}
 
 	/** The map centred where the player stands, or would come out in the overworld. */
@@ -131,8 +204,7 @@ public final class RailwayMapScreen extends Screen {
 
 	@Override
 	protected void init() {
-		if (scale < 0)
-			scale = clampScale(Math.min(width, height - BAR - STATUS) / 2600.0);
+		scale = clampScale(scale < 0 ? Math.min(width, height - BAR - STATUS) / (double) MapConfig.ZOOM.get() : scale);
 		int right = width - 8;
 		int buttonW = 54;
 		Button legendButton = Button.builder(Component.translatable("railgen.map.legend"), b -> legend = !legend)
@@ -171,13 +243,16 @@ public final class RailwayMapScreen extends Screen {
 		List<Button> buttons = new ArrayList<>();
 		if (minecraft.player != null && minecraft.player.hasPermissions(2))
 			buttons.add(Button.builder(Component.translatable("railgen.map.button.tp"), b -> {
-				minecraft.player.connection.sendCommand("railgen tp " + station.name());
+				// the name is looked up from the station itself: a station of the same name may lie nearer the player
+				minecraft.player.connection.sendCommand("execute in minecraft:overworld positioned " + station.x() + " "
+					+ station.y() + " " + station.z() + " run railgen tp " + station.name());
 				onClose();
 			}).tooltip(Tooltip.create(Component.translatable("railgen.hover.tp"))).build());
 		buttons.add(Button.builder(Component.translatable("railgen.map.button.copy"), b -> {
-			minecraft.keyboardHandler.setClipboard(station.x() + " " + (station.y() + 1) + " " + station.z());
+			double[] p = NetworkQueries.platform(station.x(), station.y(), station.z(), station.kind());
+			minecraft.keyboardHandler.setClipboard((int) Math.floor(p[0]) + " " + (int) p[1] + " " + (int) Math.floor(p[2]));
 			flash(Component.translatable("railgen.map.copied"));
-		}).build());
+		}).tooltip(Tooltip.create(Component.translatable("railgen.hover.copy"))).build());
 		if (journey != null && journey.stops(station))
 			buttons.add(Button.builder(Component.translatable("railgen.map.button.clear_journey"), b -> {
 				journey = null;
@@ -245,8 +320,14 @@ public final class RailwayMapScreen extends Screen {
 		return x >= 0 && x < mapRight() && y >= BAR && y < mapBottom();
 	}
 
-	private static double clampScale(double s) {
-		return Mth.clamp(s, MIN_SCALE, MAX_SCALE);
+	private double clampScale(double s) {
+		return Mth.clamp(s, minScale(), MAX_SCALE);
+	}
+
+	/** The farthest zoom: no farther than the server is asked for in one go on a large screen either. */
+	private double minScale() {
+		int cells = MAX_SQUARES_ACROSS * (2 * MapRequest.MAX_RADIUS + 1);
+		return Math.max(MIN_SCALE, Math.max(mapRight(), mapBottom() - BAR) / (double) (cells * NetworkPlan.CELL));
 	}
 
 	// ---- data ------------------------------------------------------------------------------------------------------
@@ -257,26 +338,32 @@ public final class RailwayMapScreen extends Screen {
 		ClientTrainData.request();
 		if (seenVersion != ClientMapData.version()) {
 			seenVersion = ClientMapData.version();
-			if (pendingSelect != null)
-				for (Station s : ClientMapData.stations())
-					if (s.name().equalsIgnoreCase(pendingSelect)) {
-						pendingSelect = null;
-						select(s, true);
-						break;
-					}
+			// the station of that name in that cell: names repeat across the world
+			Station s = pendingSelect == null ? null : ClientMapData.station(pendingCellX, pendingCellZ);
+			if (s != null && s.name().equalsIgnoreCase(pendingSelect)) {
+				pendingSelect = null;
+				select(s, true);
+			}
 			updateMatches();
+		}
+		if (searching != null && Util.getMillis() > searchingUntil) {
+			flash(Component.translatable("railgen.map.not_found", searching));
+			searching = null;
 		}
 	}
 
-	/** Asks for the cells the view covers, as far as the server lets the map look from the player. */
+	/**
+	 * Asks for the cells the view covers, as far as the server lets the map look from the player: in squares of cells,
+	 * the middle one first, and a square only once those before it are asked for.
+	 */
 	private void requestData() {
-		int cx = NetworkPlan.cellOf((int) Math.floor(viewX));
-		int cz = NetworkPlan.cellOf((int) Math.floor(viewZ));
-		double half = Math.max(mapRight() / 2.0, (mapBottom() - BAR) / 2.0) / scale;
-		int radius = Mth.clamp((int) Math.ceil(half / NetworkPlan.CELL + 0.5), 1, MapRequest.MAX_RADIUS);
-		if (tooFar(cx, cz))
-			return;
-		ClientMapData.request(cx, cz, radius);
+		int x0 = NetworkPlan.cellOf((int) Math.floor(wx(0)));
+		int x1 = NetworkPlan.cellOf((int) Math.floor(wx(mapRight())));
+		int z0 = NetworkPlan.cellOf((int) Math.floor(wz(BAR)));
+		int z1 = NetworkPlan.cellOf((int) Math.floor(wz(mapBottom())));
+		for (int[] square : ClientMapData.squares(x0, z0, x1, z1))
+			if (!tooFar(square[0], square[1]) && !ClientMapData.request(square[0], square[1], square[2]))
+				return;
 	}
 
 	private boolean tooFar(int cellX, int cellZ) {
@@ -292,7 +379,7 @@ public final class RailwayMapScreen extends Screen {
 	private void updateMatches() {
 		if (search == null)
 			return;
-		String q = search.getValue().trim().toLowerCase(Locale.ROOT);
+		String q = query().toLowerCase(Locale.ROOT);
 		if (q.isEmpty()) {
 			matches = List.of();
 			return;
@@ -303,6 +390,21 @@ public final class RailwayMapScreen extends Screen {
 			.limit(MAX_MATCHES).toList();
 	}
 
+	private String query() {
+		return search.getValue().trim();
+	}
+
+	/**
+	 * Has the server look for a station of that name around the player, beyond the stations the map has; it answers by
+	 * moving this map there, or in chat that there is none.
+	 */
+	private void searchNetwork(String name) {
+		closeSearch();
+		searching = name;
+		searchingUntil = Util.getMillis() + SEARCH_WAIT_MS;
+		minecraft.player.connection.sendCommand("railgen map " + name);
+	}
+
 	private void planJourney(Station from, Station to) {
 		journey = ClientMapData.journey(from, to);
 		if (journey == null)
@@ -310,8 +412,10 @@ public final class RailwayMapScreen extends Screen {
 	}
 
 	private void toggleTerrain() {
-		TerrainMap.shown = !TerrainMap.shown;
-		flash(Component.translatable(TerrainMap.shown ? "railgen.map.terrain.on" : "railgen.map.terrain.off"));
+		boolean shown = !MapConfig.SHOW_LAND.get();
+		MapConfig.SHOW_LAND.set(shown);
+		MapConfig.SHOW_LAND.save();
+		flash(Component.translatable(shown ? "railgen.map.terrain.on" : "railgen.map.terrain.off"));
 	}
 
 	/** Keeps the followed train in the middle of the map; lets go of it once it is gone. */
@@ -355,7 +459,7 @@ public final class RailwayMapScreen extends Screen {
 	public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
 		g.fill(0, 0, width, height, BG);
 		g.enableScissor(0, BAR, mapRight(), mapBottom());
-		if (TerrainMap.shown) {
+		if (MapConfig.SHOW_LAND.get()) {
 			g.flush();
 			TerrainMap.draw(g, viewX, viewZ, scale, centreX(), centreY(), 0, BAR, mapRight(), mapBottom());
 		}
@@ -367,6 +471,7 @@ public final class RailwayMapScreen extends Screen {
 		drawPlayer(g);
 		g.flush();
 		drawLabels(g);
+		drawScaleBar(g);
 		g.flush();
 		g.disableScissor();
 		drawTopBar(g);
@@ -385,8 +490,9 @@ public final class RailwayMapScreen extends Screen {
 		double z1 = wz(mapBottom());
 		int step = scale * 256 >= 28 ? 256 : NetworkPlan.CELL;
 		// over the land the grid only shows through
-		int minor = TerrainMap.shown ? 0x14FFFFFF : GRID;
-		int major = TerrainMap.shown ? 0x2AFFFFFF : GRID_CELL;
+		boolean land = MapConfig.SHOW_LAND.get();
+		int minor = land ? 0x14FFFFFF : GRID;
+		int major = land ? 0x2AFFFFFF : GRID_CELL;
 		for (long k = Math.floorDiv((long) Math.floor(x0), step); k * step <= x1; k++) {
 			float px = sx(k * step);
 			boolean cell = Math.floorMod(k * step, NetworkPlan.CELL) == 0;
@@ -471,8 +577,8 @@ public final class RailwayMapScreen extends Screen {
 			drawPolyline(g, track, casing, CASING);
 		for (double[] track : hubTracks)
 			drawPolyline(g, track, core, TRACK);
-		float phase = (Util.getMillis() / 45) % 9;
-		// lines still being planned: a dashed line between the stations, moving
+		float phase = (Util.getMillis() / 45) % 6;
+		// lines still being planned: a dotted line between the stations, moving
 		for (long key : ClientMapData.pendingRoutes()) {
 			long cell = Math.floorDiv(key, 2);
 			boolean east = Math.floorMod(key, 2) == 1;
@@ -482,16 +588,21 @@ public final class RailwayMapScreen extends Screen {
 			Station b = east ? ClientMapData.station(cx + 1, cz) : ClientMapData.station(cx, cz + 1);
 			if (a == null || b == null)
 				continue;
-			MapDraw.dashed(g, sx(a.x() + 0.5), sy(a.z() + 0.5), sx(b.x() + 0.5), sy(b.z() + 0.5), 1.6f, PENDING, 5, 4,
+			MapDraw.dashed(g, sx(a.x() + 0.5), sy(a.z() + 0.5), sx(b.x() + 0.5), sy(b.z() + 0.5), 1.6f, PENDING, 2, 4,
 				phase);
 		}
-		List<MapRoute> routes = new ArrayList<>(ClientMapData.routes());
+		List<MapRoute> routes = new ArrayList<>();
+		double margin = (casing + 2) / scale;
+		double x0 = wx(0) - margin;
+		double x1 = wx(mapRight()) + margin;
+		double z0 = wz(BAR) - margin;
+		double z1 = wz(mapBottom()) + margin;
+		for (ClientMapData.Line line : ClientMapData.lines())
+			if (line.meets(x0, z0, x1, z1))
+				routes.add(line.route());
 		for (MapRoute r : routes)
-			if (r.summary() != null)
-				drawRoute(g, r.summary().line(), casing + (onJourney(r) ? 2 : 0), CASING, false);
+			drawRoute(g, r.summary().line(), casing + (onJourney(r) ? 2 : 0), CASING, false);
 		for (MapRoute r : routes) {
-			if (r.summary() == null)
-				continue;
 			boolean highlight = onJourney(r);
 			boolean hover = r == hoveredRoute;
 			drawRoute(g, r.summary().line(), core + (highlight ? 1.2f : 0), highlight ? ACCENT : hover ? WHITE : 0, true);
@@ -502,30 +613,35 @@ public final class RailwayMapScreen extends Screen {
 		return journey != null && journey.routes().contains(r.key());
 	}
 
-	/** One pass over a route's line: its casing in one colour, or its core coloured by section if {@code color} is 0. */
+	/**
+	 * One pass over a route's line: its casing in one colour, or its core coloured by section if {@code color} is 0;
+	 * tunnels are dashed in the track's colour. Points closer on screen than {@link #MIN_SEGMENT} are drawn as one, and
+	 * thin lines get no joints, which a zoomed-out map would not show anyway.
+	 */
 	private void drawRoute(GuiGraphics g, int[] line, float width, int color, boolean core) {
-		for (int i = 0; i + 3 < line.length; i += 3) {
-			float x1 = sx(line[i] + 0.5);
-			float y1 = sy(line[i + 1] + 0.5);
-			float x2 = sx(line[i + 3] + 0.5);
-			float y2 = sy(line[i + 4] + 0.5);
-			if (Math.max(x1, x2) < -10 || Math.min(x1, x2) > mapRight() + 10 || Math.max(y1, y2) < BAR - 10
-				|| Math.min(y1, y2) > mapBottom() + 10)
+		boolean joints = width >= 2.5f;
+		int start = 0;
+		float x1 = sx(line[0] + 0.5);
+		float y1 = sy(line[1] + 0.5);
+		for (int i = 3; i + 2 < line.length; i += 3) {
+			float x2 = sx(line[i] + 0.5);
+			float y2 = sy(line[i + 1] + 0.5);
+			int section = line[start + 2];
+			if (i + 3 < line.length && line[i + 2] == section && Math.abs(x2 - x1) + Math.abs(y2 - y1) < MIN_SEGMENT)
 				continue;
-			int section = line[i + 2];
-			if (!core) {
-				MapDraw.line(g, x1, y1, x2, y2, width, color);
-				MapDraw.square(g, x2, y2, width / 2, color);
-				continue;
-			}
-			int c = color != 0 ? color : section == RouteSummary.BRIDGE ? BRIDGE : section == RouteSummary.TUNNEL ? TUNNEL
-				: TRACK;
-			if (section == RouteSummary.TUNNEL && color == 0)
-				MapDraw.dashed(g, x1, y1, x2, y2, width, c, 4, 3, 0);
-			else {
+			if (Math.max(x1, x2) >= -10 && Math.min(x1, x2) <= mapRight() + 10 && Math.max(y1, y2) >= BAR - 10
+				&& Math.min(y1, y2) <= mapBottom() + 10) {
+				boolean tunnel = core && color == 0 && section == RouteSummary.TUNNEL;
+				int c = !core || color != 0 ? color : section == RouteSummary.BRIDGE ? BRIDGE : tunnel ? TUNNEL : TRACK;
 				MapDraw.line(g, x1, y1, x2, y2, width, c);
-				MapDraw.square(g, x2, y2, width / 2, c);
+				if (joints)
+					MapDraw.square(g, x2, y2, width / 2, c);
+				if (tunnel)
+					MapDraw.dashed(g, x1, y1, x2, y2, width, TRACK, 4, 3, 0);
 			}
+			x1 = x2;
+			y1 = y2;
+			start = i;
 		}
 	}
 
@@ -708,33 +824,77 @@ public final class RailwayMapScreen extends Screen {
 		if (scale * NetworkPlan.CELL >= 110) {
 			double x0 = wx(0);
 			double z0 = wz(BAR);
+			List<int[]> bar = List.of(scaleBarRect());
 			for (int cx = NetworkPlan.cellOf((int) Math.floor(x0)); cx * (double) NetworkPlan.CELL < wx(mapRight()); cx++)
-				for (int cz = NetworkPlan.cellOf((int) Math.floor(z0)); cz * (double) NetworkPlan.CELL < wz(mapBottom()); cz++)
-					g.drawString(font, cx + ", " + cz, (int) sx(cx * NetworkPlan.CELL) + 4, (int) sy(cz * NetworkPlan.CELL) + 4,
-						FAINT, false);
+				for (int cz = NetworkPlan.cellOf((int) Math.floor(z0)); cz * (double) NetworkPlan.CELL < wz(mapBottom()); cz++) {
+					String cell = cx + ", " + cz;
+					int lx = (int) sx(cx * NetworkPlan.CELL) + 4;
+					int ly = (int) sy(cz * NetworkPlan.CELL) + 4;
+					if (!overlaps(bar, new int[] { lx, ly, lx + font.width(cell), ly + 9 }))
+						g.drawString(font, cell, lx, ly, FAINT, false);
+				}
 		}
-		List<Station> order = new ArrayList<>(ClientMapData.stations());
-		order.sort(Comparator.comparingInt(this::labelPriority));
-		List<int[]> placed = new ArrayList<>();
-		for (Station s : order) {
-			if (!labelled(s))
-				continue;
+		List<Station> order = new ArrayList<>();
+		for (Station s : ClientMapData.stations()) {
 			float x = sx(s.x() + 0.5);
 			float y = sy(s.z() + 0.5);
-			int w = font.width(s.name());
-			int lx = (int) (x + radius(s) + 5);
-			int ly = (int) (y - 4);
-			int[] rect = { lx - 3, ly - 2, lx + w + 3, ly + 10 };
-			if (rect[2] < 0 || rect[0] > mapRight() || rect[3] < BAR || rect[1] > mapBottom())
-				continue;
+			// a label reaches at most its width beside its station
+			if (x > -LABEL_REACH && x < mapRight() + LABEL_REACH && y > BAR - 30 && y < mapBottom() + 30 && labelled(s))
+				order.add(s);
+		}
+		order.sort(Comparator.comparingInt(this::labelPriority));
+		List<int[]> placed = obstacles();
+		for (Station s : order) {
 			boolean important = s.equals(selected) || s.equals(hovered) || journey != null && journey.stops(s);
-			if (!important && overlaps(placed, rect))
+			int[] rect = labelPlace(s, font.width(s.name()), placed, important);
+			if (rect == null)
 				continue;
 			placed.add(rect);
 			g.fill(rect[0], rect[1], rect[2], rect[3], PLATE);
 			int color = s.kind() == Hub.Kind.ABANDONED ? MUTED : important ? WHITE : TEXT;
-			g.drawString(font, s.name(), lx, ly, color, false);
+			g.drawString(font, s.name(), rect[0] + 3, rect[1] + 2, color, false);
 		}
+	}
+
+	/**
+	 * Where a station's label goes, as its plate {x0, y0, x1, y1}: right of the station, else left, above or below,
+	 * whichever is first clear of the labels placed before and on the map. Null if none is, unless the station matters
+	 * now; its label then goes to the right over whatever is there.
+	 */
+	private int[] labelPlace(Station s, int w, List<int[]> placed, boolean important) {
+		float x = sx(s.x() + 0.5);
+		float y = sy(s.z() + 0.5);
+		float r = radius(s);
+		int[][] spots = { { (int) (x + r + 2), (int) (y - 6) }, { (int) (x - r - 2) - w - 6, (int) (y - 6) },
+			{ (int) x - w / 2 - 3, (int) (y - r - 3) - 12 }, { (int) x - w / 2 - 3, (int) (y + r + 3) } };
+		for (int[] spot : spots) {
+			int[] rect = { spot[0], spot[1], spot[0] + w + 6, spot[1] + 12 };
+			if (rect[2] >= 0 && rect[0] <= mapRight() && rect[3] >= BAR && rect[1] <= mapBottom() && !overlaps(placed, rect))
+				return rect;
+		}
+		if (!important)
+			return null;
+		return new int[] { spots[0][0], spots[0][1], spots[0][0] + w + 6, spots[0][1] + 12 };
+	}
+
+	/** What labels keep clear of: the trains' fronts, the scale bar, the legend and the search results. */
+	private List<int[]> obstacles() {
+		List<int[]> rects = new ArrayList<>();
+		long now = Util.getMillis();
+		float tr = Math.max(2.6f, trainWidth() * 0.6f) + 2;
+		for (MapTrains.Train t : ClientTrainData.trains()) {
+			float[] p = ClientTrainData.points(t, now);
+			if (p.length < 4)
+				continue;
+			float[] head = head(t, p);
+			rects.add(new int[] { (int) (head[0] - tr), (int) (head[1] - tr), (int) (head[0] + tr) + 1, (int) (head[1] + tr) + 1 });
+		}
+		rects.add(scaleBarRect());
+		if (legend)
+			rects.add(legendRect());
+		if (dropdownShown())
+			rects.add(new int[] { dropdownX(), matchesY(), dropdownX() + matchesWidth(), matchesY() + dropdownHeight() });
+		return rects;
 	}
 
 	private int labelPriority(Station s) {
@@ -778,12 +938,8 @@ public final class RailwayMapScreen extends Screen {
 		g.flush();
 		Component heading = title.copy().withStyle(ChatFormatting.BOLD);
 		g.drawString(font, heading, 24, 9, TEXT, false);
-		int lines = 0;
-		for (MapRoute r : ClientMapData.routes())
-			if (r.summary() != null)
-				lines++;
-		Component counts = Component.translatable("railgen.map.counts", ClientMapData.stations().size(), lines,
-			ClientTrainData.trains().size());
+		Component counts = Component.translatable("railgen.map.counts", ClientMapData.stations().size(),
+			ClientMapData.lines().size(), ClientTrainData.trains().size());
 		int x = 24 + font.width(heading) + 8;
 		if (x + font.width(counts) < search.getX() - 8)
 			g.drawString(font, counts, x, 9, MUTED, false);
@@ -809,7 +965,10 @@ public final class RailwayMapScreen extends Screen {
 		int middleColor = TEXT;
 		if (message != null && Util.getMillis() < messageUntil)
 			middle = message;
-		else if (journeyFrom != null) {
+		else if (searching != null) {
+			middle = Component.translatable("railgen.map.searching", searching);
+			middleColor = ACCENT;
+		} else if (journeyFrom != null) {
 			middle = Component.translatable("railgen.map.pick_destination_from", journeyFrom.name());
 			middleColor = ACCENT;
 		} else if (followed != null && ClientTrainData.find(followed) != null) {
@@ -835,10 +994,39 @@ public final class RailwayMapScreen extends Screen {
 			int x = width - 6 - font.width(loading) - font.width("...");
 			g.drawString(font, loading, x, ty, ACCENT, false);
 			g.drawString(font, ".".repeat((int) (Util.getMillis() / 400 % 4)), x + font.width(loading), ty, ACCENT, false);
-		} else {
-			Component scaleText = Component.translatable("railgen.map.scale", Math.max(1, Math.round(1 / scale)));
-			g.drawString(font, scaleText, width - 6 - font.width(scaleText), ty, FAINT, false);
 		}
+	}
+
+	/** The scale bar's length on screen and in blocks: the longest round length up to 100 pixels. */
+	private int[] scaleBar() {
+		int blocks = SCALE_LENGTHS[0];
+		for (int length : SCALE_LENGTHS)
+			if (length * scale <= 100)
+				blocks = length;
+		return new int[] { (int) Math.round(blocks * scale), blocks };
+	}
+
+	/** The scale bar's plate, in the bottom right corner of the map. */
+	private int[] scaleBarRect() {
+		int[] bar = scaleBar();
+		int right = mapRight() - 8;
+		int w = Math.max(bar[0], font.width(Chat.distance(bar[1]))) + 8;
+		return new int[] { right - w, mapBottom() - 30, right, mapBottom() - 8 };
+	}
+
+	/** A bar of a round length with the length above it, to judge distances on the map by. */
+	private void drawScaleBar(GuiGraphics g) {
+		int[] bar = scaleBar();
+		int[] plate = scaleBarRect();
+		Component length = Chat.distance(bar[1]);
+		int x1 = plate[2] - 4;
+		int x0 = x1 - bar[0];
+		int y = plate[3] - 6;
+		g.fill(plate[0], plate[1], plate[2], plate[3], PLATE);
+		g.fill(x0, y, x1, y + 2, TEXT);
+		g.fill(x0, y - 2, x0 + 1, y + 2, TEXT);
+		g.fill(x1 - 1, y - 2, x1, y + 2, TEXT);
+		g.drawString(font, length, x1 - font.width(length), plate[1] + 3, TEXT, false);
 	}
 
 	private void drawPanel(GuiGraphics g, int mouseX, int mouseY) {
@@ -907,7 +1095,7 @@ public final class RailwayMapScreen extends Screen {
 			for (int i = 0; i < shown; i++) {
 				Station stop = stops.get(i);
 				if (i + 1 < shown)
-					g.fill(x + 3, y + 6, x + 4, y + ROW + 2, FAINT);
+					g.fill(x + 3, y + 6, x + 4, y + ROW + 2, RULE);
 				MapDraw.square(g, x + 3.5f, y + 3.5f, 2.5f, kindColor(stop.kind()));
 				g.flush();
 				int limit = right;
@@ -951,15 +1139,17 @@ public final class RailwayMapScreen extends Screen {
 		return y + ROW;
 	}
 
+	private int[] legendRect() {
+		int h = (Hub.Kind.values().length + 8) * ROW + 12;
+		return new int[] { 8, mapBottom() - 8 - h, 8 + 150, mapBottom() - 8 };
+	}
+
 	private void drawLegend(GuiGraphics g) {
-		int rows = Hub.Kind.values().length + 8;
-		int w = 150;
-		int h = rows * ROW + 12;
-		int x0 = 8;
-		int y0 = mapBottom() - 8 - h;
-		g.fill(x0, y0, x0 + w, y0 + h, PANEL_BG);
-		MapDraw.frame(g, x0, y0, x0 + w, y0 + h, 1, LINE);
-		int y = y0 + 7;
+		int[] rect = legendRect();
+		int x0 = rect[0];
+		g.fill(x0, rect[1], rect[2], rect[3], PANEL_BG);
+		MapDraw.frame(g, x0, rect[1], rect[2], rect[3], 1, LINE);
+		int y = rect[1] + 7;
 		Hub.Kind[] kinds = { Hub.Kind.MEGA, Hub.Kind.GRAND, Hub.Kind.FREIGHT, Hub.Kind.HALT, Hub.Kind.ABANDONED };
 		for (Hub.Kind k : kinds) {
 			drawIcon(g, k, x0 + 12, y + 4, iconRadius(k) * 0.8f);
@@ -968,11 +1158,11 @@ public final class RailwayMapScreen extends Screen {
 			y += ROW;
 		}
 		y += 3;
-		legendLine(g, x0, y, TRACK, false, "railgen.map.legend.track");
-		legendLine(g, x0, y += ROW, BRIDGE, false, "railgen.map.legend.bridge");
-		legendLine(g, x0, y += ROW, TUNNEL, true, "railgen.map.legend.tunnel");
-		legendLine(g, x0, y += ROW, PENDING, true, "railgen.map.legend.planning");
-		legendLine(g, x0, y += ROW, ACCENT, false, "railgen.map.legend.journey");
+		legendLine(g, x0, y, TRACK, "railgen.map.legend.track");
+		legendLine(g, x0, y += ROW, BRIDGE, "railgen.map.legend.bridge");
+		legendLine(g, x0, y += ROW, TUNNEL, "railgen.map.legend.tunnel");
+		legendLine(g, x0, y += ROW, PENDING, "railgen.map.legend.planning");
+		legendLine(g, x0, y += ROW, ACCENT, "railgen.map.legend.journey");
 		y += ROW;
 		MapDraw.line(g, x0 + 5, y + 4, x0 + 19, y + 4, 5.4f, CASING);
 		MapDraw.line(g, x0 + 5, y + 4, x0 + 19, y + 4, 3, 0xFF5B8CFF);
@@ -991,35 +1181,59 @@ public final class RailwayMapScreen extends Screen {
 		g.drawString(font, Component.translatable("railgen.map.legend.you"), x0 + 24, y, TEXT, false);
 	}
 
-	private void legendLine(GuiGraphics g, int x0, int y, int color, boolean dashed, String key) {
+	/** A line of the legend in one of the map's line colours, drawn as the map draws it. */
+	private void legendLine(GuiGraphics g, int x0, int y, int color, String key) {
 		MapDraw.line(g, x0 + 5, y + 4, x0 + 19, y + 4, 4.5f, CASING);
-		if (dashed)
-			MapDraw.dashed(g, x0 + 5, y + 4, x0 + 19, y + 4, 2.2f, color, 4, 3, 0);
+		if (color == PENDING)
+			MapDraw.dashed(g, x0 + 5, y + 4, x0 + 19, y + 4, 1.6f, PENDING, 2, 4, 0);
 		else
 			MapDraw.line(g, x0 + 5, y + 4, x0 + 19, y + 4, 2.2f, color);
+		if (color == TUNNEL)
+			MapDraw.dashed(g, x0 + 5, y + 4, x0 + 19, y + 4, 2.2f, TRACK, 4, 3, 0);
 		g.flush();
 		g.drawString(font, Component.translatable(key), x0 + 24, y, TEXT, false);
 	}
 
-	private int matchesX() {
-		return search.getX();
+	/** Rows under the search box: the stations on the map that match, then one to search the whole network. */
+	private int matchRows() {
+		return search == null || query().isEmpty() ? 0 : matches.size() + 1;
+	}
+
+	private boolean dropdownShown() {
+		return matchRows() > 0 && search.isFocused();
+	}
+
+	private int dropdownX() {
+		return Math.min(search.getX(), width - matchesWidth() - 4);
 	}
 
 	private int matchesY() {
 		return search.getY() + search.getHeight() + 2;
 	}
 
+	/** Wide enough for the row that searches the network, within the screen. */
 	private int matchesWidth() {
-		return Math.max(search.getWidth() + 60, 200);
+		int w = Math.max(search.getWidth() + 60, 200);
+		if (!query().isEmpty())
+			w = Math.max(w, font.width(searchNetworkRow(query())) + 26);
+		return Math.min(w, width - 8);
+	}
+
+	private static Component searchNetworkRow(String name) {
+		return Component.translatable("railgen.map.search_network", name);
+	}
+
+	private int dropdownHeight() {
+		return matchRows() * 14 + 4;
 	}
 
 	private void drawMatches(GuiGraphics g, int mouseX, int mouseY) {
-		if (matches.isEmpty() || !search.isFocused())
+		if (!dropdownShown())
 			return;
-		int x0 = Math.min(matchesX(), width - matchesWidth() - 4);
+		int x0 = dropdownX();
 		int y0 = matchesY();
 		int w = matchesWidth();
-		int h = matches.size() * 14 + 4;
+		int h = dropdownHeight();
 		g.pose().pushPose();
 		g.pose().translate(0, 0, 300);
 		g.fill(x0, y0, x0 + w, y0 + h, 0xF8161B22);
@@ -1038,6 +1252,18 @@ public final class RailwayMapScreen extends Screen {
 			Component d = Chat.distance(Math.hypot(s.x() - (here ? p.getX() : viewX), s.z() - (here ? p.getZ() : viewZ)));
 			g.drawString(font, d, x0 + w - 6 - font.width(d), y + 3, MUTED, false);
 		}
+		// Enter takes the first row, so with nothing on the map it searches the network
+		int y = y0 + 2 + matches.size() * 14;
+		boolean hover = mouseX >= x0 && mouseX < x0 + w && mouseY >= y && mouseY < y + 14;
+		if (hover)
+			g.fill(x0 + 1, y, x0 + w - 1, y + 14, 0xFF21262D);
+		if (!matches.isEmpty())
+			g.fill(x0 + 6, y, x0 + w - 6, y + 1, LINE);
+		String name = query();
+		int room = w - 26 - font.width(searchNetworkRow(""));
+		if (font.width(name) > room)
+			name = font.plainSubstrByWidth(name, room - font.width("…")) + "…";
+		g.drawString(font, searchNetworkRow(name), x0 + 20, y + 3, hover || matches.isEmpty() ? ACCENT : MUTED, false);
 		g.pose().popPose();
 	}
 
@@ -1084,13 +1310,31 @@ public final class RailwayMapScreen extends Screen {
 
 	// ---- input -----------------------------------------------------------------------------------------------------
 
+	/**
+	 * What is under the mouse: a train first, as trains stop at the stations and would be hidden under them, then a
+	 * station, then a line. Stations and lines are looked for again only when the mouse, the view or the data changed.
+	 */
 	private void updateHover(int mouseX, int mouseY) {
 		hovered = null;
 		hoveredRoute = null;
 		hoveredTrain = null;
 		if (!inMap(mouseX, mouseY) || pressed && dragged || overMatches(mouseX, mouseY))
 			return;
-		// trains first: they stop at the stations and would be hidden under them
+		hoveredTrain = trainAt(mouseX, mouseY);
+		if (hoveredTrain != null)
+			return;
+		HoverInput input = new HoverInput(mouseX, mouseY, viewX, viewZ, scale, mapRight(), ClientMapData.version());
+		if (!input.equals(hoverInput)) {
+			hoverInput = input;
+			stationUnderMouse = stationAt(mouseX, mouseY);
+			routeUnderMouse = stationUnderMouse == null ? routeAt(mouseX, mouseY) : null;
+		}
+		hovered = stationUnderMouse;
+		hoveredRoute = routeUnderMouse;
+	}
+
+	private MapTrains.Train trainAt(int mouseX, int mouseY) {
+		MapTrains.Train found = null;
 		double nearest = trainWidth() / 2 + 3;
 		long now = Util.getMillis();
 		for (MapTrains.Train t : ClientTrainData.trains()) {
@@ -1100,7 +1344,7 @@ public final class RailwayMapScreen extends Screen {
 				double d = segmentDistance(mouseX, mouseY, c[0], c[1], c[2], c[3]);
 				if (d < nearest) {
 					nearest = d;
-					hoveredTrain = t;
+					found = t;
 				}
 			}
 			if (p.length >= 4) {
@@ -1108,36 +1352,47 @@ public final class RailwayMapScreen extends Screen {
 				double d = Math.hypot(head[0] - mouseX, head[1] - mouseY) - 2;
 				if (d < nearest) {
 					nearest = d;
-					hoveredTrain = t;
+					found = t;
 				}
 			}
 		}
-		if (hoveredTrain != null)
-			return;
+		return found;
+	}
+
+	private Station stationAt(int mouseX, int mouseY) {
+		Station found = null;
 		double best = Double.MAX_VALUE;
 		for (Station s : ClientMapData.stations()) {
 			double d = Math.hypot(sx(s.x() + 0.5) - mouseX, sy(s.z() + 0.5) - mouseY);
 			if (d <= radius(s) + 3 && d < best) {
 				best = d;
-				hovered = s;
+				found = s;
 			}
 		}
-		if (hovered != null)
-			return;
-		best = 4;
-		for (MapRoute r : ClientMapData.routes()) {
-			if (r.summary() == null)
+		return found;
+	}
+
+	/** The line within 4 pixels of the mouse, nearest first; only lines whose box reaches that far are looked at. */
+	private MapRoute routeAt(int mouseX, int mouseY) {
+		MapRoute found = null;
+		double best = 4;
+		double reach = best / scale;
+		double x = wx(mouseX);
+		double z = wz(mouseY);
+		for (ClientMapData.Line l : ClientMapData.lines()) {
+			if (!l.meets(x - reach, z - reach, x + reach, z + reach))
 				continue;
-			int[] line = r.summary().line();
+			int[] line = l.route().summary().line();
 			for (int i = 0; i + 3 < line.length; i += 3) {
 				double d = segmentDistance(mouseX, mouseY, sx(line[i] + 0.5), sy(line[i + 1] + 0.5), sx(line[i + 3] + 0.5),
 					sy(line[i + 4] + 0.5));
 				if (d < best) {
 					best = d;
-					hoveredRoute = r;
+					found = l.route();
 				}
 			}
 		}
+		return found;
 	}
 
 	private static double segmentDistance(double px, double py, double x1, double y1, double x2, double y2) {
@@ -1149,11 +1404,11 @@ public final class RailwayMapScreen extends Screen {
 	}
 
 	private boolean overMatches(double mouseX, double mouseY) {
-		if (matches.isEmpty() || search == null || !search.isFocused())
+		if (!dropdownShown())
 			return false;
-		int x0 = Math.min(matchesX(), width - matchesWidth() - 4);
+		int x0 = dropdownX();
 		return mouseX >= x0 && mouseX < x0 + matchesWidth() && mouseY >= matchesY()
-			&& mouseY < matchesY() + matches.size() * 14 + 4;
+			&& mouseY < matchesY() + dropdownHeight();
 	}
 
 	@Override
@@ -1162,6 +1417,8 @@ public final class RailwayMapScreen extends Screen {
 			int i = (int) ((mouseY - matchesY() - 2) / 14);
 			if (i >= 0 && i < matches.size())
 				pick(matches.get(i));
+			else if (i == matches.size())
+				searchNetwork(query());
 			return true;
 		}
 		if (super.mouseClicked(mouseX, mouseY, button))
@@ -1268,6 +1525,7 @@ public final class RailwayMapScreen extends Screen {
 		selected = station;
 		// keep the map still on screen while the panel opens or closes
 		viewX += (centreX() - before) / scale;
+		scale = clampScale(scale);
 		if (centre && station != null) {
 			viewX = station.x() + 0.5;
 			viewZ = station.z() + 0.5;
@@ -1276,13 +1534,22 @@ public final class RailwayMapScreen extends Screen {
 	}
 
 	private void pick(Station station) {
+		closeSearch();
+		select(station, true);
+		if (scale < FOUND_SCALE)
+			scale = FOUND_SCALE;
+	}
+
+	private void closeSearch() {
 		search.setValue("");
 		search.setFocused(false);
 		setFocused(null);
 		matches = List.of();
-		select(station, true);
-		if (scale < 0.12)
-			scale = 0.12;
+	}
+
+	private void focusSearch() {
+		setFocused(search);
+		search.setFocused(true);
 	}
 
 	private void centreOnPlayer() {
@@ -1340,9 +1607,23 @@ public final class RailwayMapScreen extends Screen {
 	}
 
 	void devSearch(String text) {
-		setFocused(search);
-		search.setFocused(true);
+		focusSearch();
 		search.setValue(text);
+	}
+
+	/** Searches the whole network for what is in the search box, as its last row does. */
+	void devSearchNetwork() {
+		searchNetwork(query());
+	}
+
+	void devCentre(double x, double z) {
+		followed = null;
+		viewX = x;
+		viewZ = z;
+	}
+
+	Station devSelected() {
+		return selected;
 	}
 
 	/** Where the mouse is taken to be while set, to see the tooltips; null for the real mouse. */
@@ -1355,10 +1636,8 @@ public final class RailwayMapScreen extends Screen {
 	/** Hovers the middle of the longest segment of a route on screen. */
 	void devHoverRoute() {
 		double best = 0;
-		for (MapRoute r : ClientMapData.routes()) {
-			if (r.summary() == null)
-				continue;
-			int[] line = r.summary().line();
+		for (ClientMapData.Line l : ClientMapData.lines()) {
+			int[] line = l.route().summary().line();
 			for (int i = 0; i + 3 < line.length; i += 3) {
 				double x = (sx(line[i] + 0.5) + sx(line[i + 3] + 0.5)) / 2;
 				double y = (sy(line[i + 1] + 0.5) + sy(line[i + 4] + 0.5)) / 2;
@@ -1373,10 +1652,13 @@ public final class RailwayMapScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(int key, int scanCode, int modifiers) {
+		swallowNextChar = false;
 		if (search.isFocused()) {
 			if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
 				if (!matches.isEmpty())
 					pick(matches.getFirst());
+				else if (!query().isEmpty())
+					searchNetwork(query());
 				return true;
 			}
 			if (key == GLFW.GLFW_KEY_ESCAPE) {
@@ -1386,37 +1668,69 @@ public final class RailwayMapScreen extends Screen {
 			}
 			return super.keyPressed(key, scanCode, modifiers);
 		}
+		// the map's own key closes it, whichever key it is bound to
+		if (RailgenClient.OPEN_MAP.matches(key, scanCode)) {
+			onClose();
+			return true;
+		}
+		if (!mapKey(key))
+			return super.keyPressed(key, scanCode, modifiers);
+		swallowNextChar = true;
+		return true;
+	}
+
+	/**
+	 * Acts on a key by where it is on the keyboard; false if the map has no use for it. Keys that stand for what they
+	 * type, such as + and /, are taken in {@link #charTyped}, as they lie elsewhere on other layouts.
+	 */
+	private boolean mapKey(int key) {
 		double step = 48 / scale;
-		if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_A || key == GLFW.GLFW_KEY_RIGHT || key == GLFW.GLFW_KEY_D
-			|| key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_W || key == GLFW.GLFW_KEY_DOWN || key == GLFW.GLFW_KEY_S)
-			followed = null;
 		switch (key) {
 		case GLFW.GLFW_KEY_SPACE, GLFW.GLFW_KEY_HOME -> centreOnPlayer();
-		case GLFW.GLFW_KEY_EQUAL, GLFW.GLFW_KEY_KP_ADD -> zoom(1.25, centreX(), centreY());
-		case GLFW.GLFW_KEY_MINUS, GLFW.GLFW_KEY_KP_SUBTRACT -> zoom(1 / 1.25, centreX(), centreY());
-		case GLFW.GLFW_KEY_LEFT, GLFW.GLFW_KEY_A -> viewX -= step;
-		case GLFW.GLFW_KEY_RIGHT, GLFW.GLFW_KEY_D -> viewX += step;
-		case GLFW.GLFW_KEY_UP, GLFW.GLFW_KEY_W -> viewZ -= step;
-		case GLFW.GLFW_KEY_DOWN, GLFW.GLFW_KEY_S -> viewZ += step;
+		case GLFW.GLFW_KEY_KP_ADD -> zoom(1.25, centreX(), centreY());
+		case GLFW.GLFW_KEY_KP_SUBTRACT -> zoom(1 / 1.25, centreX(), centreY());
+		case GLFW.GLFW_KEY_LEFT, GLFW.GLFW_KEY_A -> pan(-step, 0);
+		case GLFW.GLFW_KEY_RIGHT, GLFW.GLFW_KEY_D -> pan(step, 0);
+		case GLFW.GLFW_KEY_UP, GLFW.GLFW_KEY_W -> pan(0, -step);
+		case GLFW.GLFW_KEY_DOWN, GLFW.GLFW_KEY_S -> pan(0, step);
 		case GLFW.GLFW_KEY_L -> legend = !legend;
 		case GLFW.GLFW_KEY_T -> toggleTerrain();
-		case GLFW.GLFW_KEY_F, GLFW.GLFW_KEY_SLASH -> {
-			setFocused(search);
-			search.setFocused(true);
-		}
+		case GLFW.GLFW_KEY_F -> focusSearch();
 		case GLFW.GLFW_KEY_DELETE, GLFW.GLFW_KEY_BACKSPACE -> {
 			journey = null;
 			journeyFrom = null;
 			rebuildPanel();
 		}
 		default -> {
-			if (RailgenClient.OPEN_MAP.matches(key, scanCode)) {
-				onClose();
-				return true;
-			}
-			return super.keyPressed(key, scanCode, modifiers);
+			return false;
 		}
 		}
 		return true;
+	}
+
+	@Override
+	public boolean charTyped(char c, int modifiers) {
+		// a key the map acted on would type its character into the search box it may just have focused
+		if (swallowNextChar) {
+			swallowNextChar = false;
+			return true;
+		}
+		if (search.isFocused())
+			return super.charTyped(c, modifiers);
+		switch (c) {
+		case '+', '=' -> zoom(1.25, centreX(), centreY());
+		case '-' -> zoom(1 / 1.25, centreX(), centreY());
+		case '/' -> focusSearch();
+		default -> {
+			return super.charTyped(c, modifiers);
+		}
+		}
+		return true;
+	}
+
+	private void pan(double dx, double dz) {
+		followed = null;
+		viewX += dx;
+		viewZ += dz;
 	}
 }

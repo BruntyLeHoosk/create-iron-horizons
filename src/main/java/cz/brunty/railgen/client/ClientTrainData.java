@@ -27,7 +27,7 @@ final class ClientTrainData {
 
 	static void request() {
 		long now = Util.getMillis();
-		if (now - requestedAt < INTERVAL_MS)
+		if (now - requestedAt < INTERVAL_MS || !ClientMapData.serverHasMap())
 			return;
 		requestedAt = now;
 		PacketDistributor.sendToServer(MapTrainsRequest.INSTANCE);

@@ -97,6 +97,11 @@ neoForge {
             sourceSet sourceSets.main
         }
     }
+
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
 }
 
 // Create, Ponder, Flywheel and Registrate come only from their own repositories, never from another one
@@ -129,11 +134,10 @@ dependencies {
     testRuntimeOnly 'org.slf4j:slf4j-simple:2.0.9'
 }
 
-// Minecraft's libraries for the tests, such as Gson for reading the language files
-neoForge.addModdingDependenciesTo(sourceSets.test)
-
 test {
     useJUnitPlatform()
+    // the tests run in the game directory of the unit tests; this is where the sources they read are
+    systemProperty 'railgen.projectDir', projectDir.absolutePath
 }
 
 var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
