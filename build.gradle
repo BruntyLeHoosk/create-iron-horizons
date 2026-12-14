@@ -3,7 +3,10 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.141'
 }
 
-version = mod_version
+// a CI build of anything but a tag carries its commit, so its jar is never taken for a release: 0.2.0+1a2b3c4
+var commit = providers.environmentVariable('GITHUB_SHA').orNull
+var tagged = providers.environmentVariable('GITHUB_REF_TYPE').orNull == 'tag'
+version = commit == null || tagged ? mod_version : "${mod_version}+${commit.take(7)}".toString()
 group = mod_group
 
 base {
@@ -11,6 +14,17 @@ base {
 }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.withSourcesJar()
+// a sources jar put into a mods folder by mistake must not load as the mod
+tasks.named('sourcesJar') {
+    exclude 'META-INF/neoforge.mods.toml'
+}
+
+// the same sources give the same jars, byte for byte
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
 
 // camera stops of the screenshot tour; another tour with -PtourFile=<path>
 var tourFile = project.file(project.findProperty('tourFile') ?: 'run/selftest/railgen-selftest/tour.txt')
@@ -125,7 +139,7 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
         neo_version         : neo_version,
         mod_id              : mod_id,
         mod_name            : mod_name,
-        mod_version         : mod_version,
+        mod_version         : project.version,
         create_version_range: create_version_range,
     ]
     inputs.properties replaceProperties
