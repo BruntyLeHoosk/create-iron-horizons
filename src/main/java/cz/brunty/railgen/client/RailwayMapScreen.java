@@ -824,10 +824,15 @@ public final class RailwayMapScreen extends Screen {
 		if (scale * NetworkPlan.CELL >= 110) {
 			double x0 = wx(0);
 			double z0 = wz(BAR);
+			List<int[]> bar = List.of(scaleBarRect());
 			for (int cx = NetworkPlan.cellOf((int) Math.floor(x0)); cx * (double) NetworkPlan.CELL < wx(mapRight()); cx++)
-				for (int cz = NetworkPlan.cellOf((int) Math.floor(z0)); cz * (double) NetworkPlan.CELL < wz(mapBottom()); cz++)
-					g.drawString(font, cx + ", " + cz, (int) sx(cx * NetworkPlan.CELL) + 4, (int) sy(cz * NetworkPlan.CELL) + 4,
-						FAINT, false);
+				for (int cz = NetworkPlan.cellOf((int) Math.floor(z0)); cz * (double) NetworkPlan.CELL < wz(mapBottom()); cz++) {
+					String cell = cx + ", " + cz;
+					int lx = (int) sx(cx * NetworkPlan.CELL) + 4;
+					int ly = (int) sy(cz * NetworkPlan.CELL) + 4;
+					if (!overlaps(bar, new int[] { lx, ly, lx + font.width(cell), ly + 9 }))
+						g.drawString(font, cell, lx, ly, FAINT, false);
+				}
 		}
 		List<Station> order = new ArrayList<>();
 		for (Station s : ClientMapData.stations()) {
@@ -1206,8 +1211,16 @@ public final class RailwayMapScreen extends Screen {
 		return search.getY() + search.getHeight() + 2;
 	}
 
+	/** Wide enough for the row that searches the network, within the screen. */
 	private int matchesWidth() {
-		return Math.max(search.getWidth() + 60, 200);
+		int w = Math.max(search.getWidth() + 60, 200);
+		if (!query().isEmpty())
+			w = Math.max(w, font.width(searchNetworkRow(query())) + 26);
+		return Math.min(w, width - 8);
+	}
+
+	private static Component searchNetworkRow(String name) {
+		return Component.translatable("railgen.map.search_network", name);
 	}
 
 	private int dropdownHeight() {
@@ -1246,9 +1259,11 @@ public final class RailwayMapScreen extends Screen {
 			g.fill(x0 + 1, y, x0 + w - 1, y + 14, 0xFF21262D);
 		if (!matches.isEmpty())
 			g.fill(x0 + 6, y, x0 + w - 6, y + 1, LINE);
-		String name = font.plainSubstrByWidth(query(), w - 40 - font.width(Component.translatable("railgen.map.search_network", "")));
-		g.drawString(font, Component.translatable("railgen.map.search_network", name), x0 + 20, y + 3,
-			hover || matches.isEmpty() ? ACCENT : MUTED, false);
+		String name = query();
+		int room = w - 26 - font.width(searchNetworkRow(""));
+		if (font.width(name) > room)
+			name = font.plainSubstrByWidth(name, room - font.width("…")) + "…";
+		g.drawString(font, searchNetworkRow(name), x0 + 20, y + 3, hover || matches.isEmpty() ? ACCENT : MUTED, false);
 		g.pose().popPose();
 	}
 

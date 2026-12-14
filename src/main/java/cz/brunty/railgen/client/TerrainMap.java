@@ -150,6 +150,8 @@ final class TerrainMap {
 			save(false);
 		}
 		// in the other dimensions too: the map opened there draws the overworld's sketch
+		takeInRead(readingFine, false);
+		takeInRead(readingCoarse, true);
 		evict(fine, KEEP_FINE, now);
 		evict(coarse, KEEP_COARSE, now);
 		writes.removeIf(CompletableFuture::isDone);
@@ -460,6 +462,16 @@ final class TerrainMap {
 		unreadable.clear();
 		scans.clear();
 		dir = null;
+	}
+
+	/** Takes in regions read after the map stopped asking for them, so they are let go of as any other. */
+	private static void takeInRead(Map<Long, CompletableFuture<NativeImage>> reading, boolean isCoarse) {
+		List<Long> read = new ArrayList<>();
+		for (Map.Entry<Long, CompletableFuture<NativeImage>> e : reading.entrySet())
+			if (e.getValue().isDone())
+				read.add(e.getKey());
+		for (long key : read)
+			region(isCoarse, ChunkPos.getX(key), ChunkPos.getZ(key), false);
 	}
 
 	/** Frees a region read after its world was left. */
