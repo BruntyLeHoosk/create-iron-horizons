@@ -62,8 +62,8 @@ final class DevShots {
 				later(20);
 				return;
 			}
-			LOGGER.info("DevShots: {} stations, {} routes, waited {} ticks", ClientMapData.stations().size(),
-				ClientMapData.routes().size(), waited);
+			LOGGER.info("DevShots: {} stations, {} lines, waited {} ticks", ClientMapData.stations().size(),
+				ClientMapData.lines().size(), waited);
 			later(10);
 		}
 		case 3 -> shot(mc, "01-overview");

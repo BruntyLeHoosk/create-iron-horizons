@@ -78,6 +78,10 @@
   "railgen.map.counts": "Stanice: %s · tratě: %s · vlaky: %s",
   "railgen.map.search": "Hledat stanice",
   "railgen.map.search_hint": "Hledat stanici…",
+  "railgen.map.search_network": "Hledat „%s“ v celé síti",
+  "railgen.map.searching": "Hledám „%s“ v celé síti…",
+  "railgen.map.not_found": "Stanice „%s“ v okolí není",
+  "railgen.map.no_server_mod": "Tento server nemá Create Railgen, takže tu železniční mapa není",
   "railgen.map.me": "Já",
   "railgen.map.me.tooltip": "Vycentrovat mapu na tebe (mezerník)",
   "railgen.map.legend": "Legenda",
@@ -101,7 +105,6 @@
   "railgen.map.not_overworld": "Železniční síť je v Overworldu",
   "railgen.map.too_far": "Příliš daleko od tebe na plánování",
   "railgen.map.loading": "Plánuji tratě: %s",
-  "railgen.map.scale": "1 pixel ≈ %s m",
   "railgen.map.cursor": "X %s · Z %s · buňka %s, %s",
   "railgen.map.hint": "Táhni pro posun · kolečko přibližuje · klikni na stanici",
   "railgen.map.position": "Poloha",
@@ -152,5 +155,11 @@
   "create_railgen.configuration.enabled": "Provozovat vlaky",
   "create_railgen.configuration.regional": "Osobní vlaky",
   "create_railgen.configuration.colossus": "Kolos",
-  "create_railgen.configuration.dwellSeconds": "Čekání ve stanicích (s)"
+  "create_railgen.configuration.dwellSeconds": "Čekání ve stanicích (s)",
+  "create_railgen.configuration.section.create.railgen.client.toml": "Železniční mapa",
+  "create_railgen.configuration.section.create.railgen.client.toml.title": "Železniční mapa",
+  "create_railgen.configuration.map": "Železniční mapa",
+  "create_railgen.configuration.showLand": "Zobrazovat krajinu",
+  "create_railgen.configuration.recordLand": "Kreslit krajinu během hraní",
+  "create_railgen.configuration.zoom": "Bloků napříč při prvním otevření"
 }

@@ -2,6 +2,7 @@ package cz.brunty.railgen.client;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import org.joml.Matrix4f;
 import org.slf4j.Logger;
@@ -49,7 +51,7 @@ import net.minecraft.world.level.storage.LevelResource;
 /**
  * A rough sketch of the overworld under the railway map, coloured like a vanilla map: every chunk the player has had
  * loaded is drawn, a pixel for two by two blocks, and a pixel a chunk for the zoomed-out map. The sketch is kept on
- * disk per world, so it is there the next time too.
+ * disk per world, so it is there the next time too, and read back in the background.
  */
 final class TerrainMap {
 
@@ -71,6 +73,7 @@ final class TerrainMap {
 	private static final long RESCAN_MS = 15_000;
 	private static final int RESCAN_RADIUS = 4;
 	private static final long SAVE_EVERY_MS = 120_000;
+	/** Regions the map starts reading, or takes in once read, in one frame. */
 	private static final int LOADS_PER_FRAME = 4;
 	/**
 	 * Regions kept in memory beyond these counts are let go once unused for {@link #EVICT_AFTER_MS}; each holds 256
@@ -118,25 +121,43 @@ final class TerrainMap {
 	/** Regions with no file on disk and nothing sketched yet. */
 	private static final Set<Long> absentFine = new HashSet<>();
 	private static final Set<Long> absentCoarse = new HashSet<>();
+	/** Regions being read from disk; the image is null where there is no sketch. */
+	private static final Map<Long, CompletableFuture<NativeImage>> readingFine = new HashMap<>();
+	private static final Map<Long, CompletableFuture<NativeImage>> readingCoarse = new HashMap<>();
 	/** Sketches on disk that could not be read: left alone rather than drawn over from scratch. */
 	private static final Set<Path> unreadable = new HashSet<>();
 	private static final Map<Long, Scan> scans = new HashMap<>();
 	private static final List<CompletableFuture<Void>> writes = new ArrayList<>();
 	private static Path dir;
 	private static long savedAt;
-	static boolean shown = true;
 
 	private TerrainMap() {}
 
 	// ---- sketching -------------------------------------------------------------------------------------------------
 
-	static void tick(Minecraft mc) {
+	/** Sketches the chunks around the player if {@code record}, and saves and lets go of regions in any case. */
+	static void tick(Minecraft mc, boolean record) {
 		ClientLevel level = mc.level;
-		if (level == null || mc.player == null || level.dimension() != Level.OVERWORLD)
+		if (level == null || mc.player == null)
 			return;
 		if (dir == null)
 			dir = worldDir(mc);
 		long now = Util.getMillis();
+		if (record && level.dimension() == Level.OVERWORLD)
+			sketchAround(mc, level, now);
+		if (now - savedAt > SAVE_EVERY_MS) {
+			savedAt = now;
+			save(false);
+		}
+		// in the other dimensions too: the map opened there draws the overworld's sketch
+		evict(fine, KEEP_FINE, now);
+		evict(coarse, KEEP_COARSE, now);
+		writes.removeIf(CompletableFuture::isDone);
+		if (scans.size() > 50_000)
+			scans.values().removeIf(s -> now - s.at() > RESCAN_MS);
+	}
+
+	private static void sketchAround(Minecraft mc, ClientLevel level, long now) {
 		long deadline = System.nanoTime() + TICK_BUDGET_NANOS;
 		ChunkPos centre = mc.player.chunkPosition();
 		int radius = mc.options.getEffectiveRenderDistance() + 1;
@@ -152,24 +173,23 @@ final class TerrainMap {
 					if (scan != null && (ring > RESCAN_RADIUS || now - scan.at() < RESCAN_MS))
 						continue;
 					LevelChunk chunk = level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
-					if (chunk == null || chunk.isEmpty())
-						continue;
-					sketch(level, chunk, now);
-					done++;
+					if (chunk != null && !chunk.isEmpty() && sketch(level, chunk, now))
+						done++;
 				}
-		if (now - savedAt > SAVE_EVERY_MS) {
-			savedAt = now;
-			save(false);
-		}
-		evict(fine, KEEP_FINE, now);
-		evict(coarse, KEEP_COARSE, now);
-		writes.removeIf(CompletableFuture::isDone);
-		if (scans.size() > 50_000)
-			scans.values().removeIf(s -> now - s.at() > RESCAN_MS);
 	}
 
-	private static void sketch(ClientLevel level, LevelChunk chunk, long now) {
+	/** Sketches the chunk; false if its regions are still being read, so it is sketched on a later pass instead. */
+	private static boolean sketch(ClientLevel level, LevelChunk chunk, long now) {
 		ChunkPos pos = chunk.getPos();
+		int frx = pos.x >> (FINE_SHIFT - 4);
+		int frz = pos.z >> (FINE_SHIFT - 4);
+		int crx = pos.x >> (COARSE_SHIFT - 4);
+		int crz = pos.z >> (COARSE_SHIFT - 4);
+		// null where the sketch on disk could not be read
+		Region f = region(false, frx, frz, true);
+		Region c = region(true, crx, crz, true);
+		if (readingFine.containsKey(key(frx, frz)) || readingCoarse.containsKey(key(crx, crz)))
+			return false;
 		Scan north = scans.get(ChunkPos.asLong(pos.x, pos.z - 1));
 		int[] heights = new int[SAMPLES * SAMPLES];
 		int[] colors = new int[SAMPLES * SAMPLES];
@@ -212,21 +232,19 @@ final class TerrainMap {
 		System.arraycopy(heights, (SAMPLES - 1) * SAMPLES, southRow, 0, SAMPLES);
 		scans.put(pos.toLong(), new Scan(now, southRow));
 
-		// null where the sketch on disk could not be read
-		Region f = region(false, pos.x >> (FINE_SHIFT - 4), pos.z >> (FINE_SHIFT - 4), true);
 		int fx = (pos.x * SAMPLES) & (SIZE - 1);
 		int fz = (pos.z * SAMPLES) & (SIZE - 1);
 		long r = 0, g = 0, b = 0;
 		int n = 0;
 		for (int j = 0; j < SAMPLES; j++)
 			for (int i = 0; i < SAMPLES; i++) {
-				int c = colors[j * SAMPLES + i];
+				int pixel = colors[j * SAMPLES + i];
 				if (f != null)
-					f.pixels().setPixelRGBA(fx + i, fz + j, c);
-				if (c != 0) {
-					r += c & 0xFF;
-					g += c >> 8 & 0xFF;
-					b += c >> 16 & 0xFF;
+					f.pixels().setPixelRGBA(fx + i, fz + j, pixel);
+				if (pixel != 0) {
+					r += pixel & 0xFF;
+					g += pixel >> 8 & 0xFF;
+					b += pixel >> 16 & 0xFF;
 					n++;
 				}
 			}
@@ -234,13 +252,13 @@ final class TerrainMap {
 			f.upload = f.unsaved = true;
 			f.usedAt = now;
 		}
-		Region c = region(true, pos.x >> (COARSE_SHIFT - 4), pos.z >> (COARSE_SHIFT - 4), true);
 		if (c == null)
-			return;
+			return true;
 		int average = n == 0 ? 0 : 0xFF000000 | (int) (b / n) << 16 | (int) (g / n) << 8 | (int) (r / n);
 		c.pixels().setPixelRGBA(pos.x & (SIZE - 1), pos.z & (SIZE - 1), average);
 		c.upload = c.unsaved = true;
 		c.usedAt = now;
+		return true;
 	}
 
 	/** A map colour (ABGR, as {@link NativeImage} keeps pixels) mixed with the map's dark background. */
@@ -258,10 +276,14 @@ final class TerrainMap {
 		return ChunkPos.asLong(rx, rz);
 	}
 
-	/** The region, read from disk the first time it is wanted; null if it has nothing and {@code create} is false. */
+	/**
+	 * The region, read from disk in the background the first time it is wanted; null while it is being read, and if it
+	 * has nothing and {@code create} is false.
+	 */
 	private static Region region(boolean isCoarse, int rx, int rz, boolean create) {
 		Map<Long, Region> regions = isCoarse ? coarse : fine;
 		Set<Long> absent = isCoarse ? absentCoarse : absentFine;
+		Map<Long, CompletableFuture<NativeImage>> reading = isCoarse ? readingCoarse : readingFine;
 		long key = key(rx, rz);
 		Region region = regions.get(key);
 		if (region != null)
@@ -271,10 +293,20 @@ final class TerrainMap {
 			return null;
 		NativeImage image = null;
 		if (!absent.contains(key)) {
+			CompletableFuture<NativeImage> read = reading.computeIfAbsent(key, k -> CompletableFuture.supplyAsync(() -> {
+				try {
+					return read(file);
+				} catch (IOException e) {
+					throw new UncheckedIOException(e);
+				}
+			}, Util.ioPool()));
+			if (!read.isDone())
+				return null;
+			reading.remove(key);
 			try {
-				image = read(file);
-			} catch (IOException e) {
-				LOGGER.warn("Could not read the terrain sketch {}; it is left as it is", file, e);
+				image = read.join();
+			} catch (CompletionException e) {
+				LOGGER.warn("Could not read the terrain sketch {}; it is left as it is", file, e.getCause());
 				unreadable.add(file);
 				// the map does not try it again every frame; the check above keeps it from being drawn over
 				absent.add(key);
@@ -417,11 +449,23 @@ final class TerrainMap {
 			textures.release(it.next().id);
 			it.remove();
 		}
+		for (CompletableFuture<NativeImage> read : readingFine.values())
+			read.thenAccept(TerrainMap::close);
+		for (CompletableFuture<NativeImage> read : readingCoarse.values())
+			read.thenAccept(TerrainMap::close);
+		readingFine.clear();
+		readingCoarse.clear();
 		absentFine.clear();
 		absentCoarse.clear();
 		unreadable.clear();
 		scans.clear();
 		dir = null;
+	}
+
+	/** Frees a region read after its world was left. */
+	private static void close(NativeImage image) {
+		if (image != null)
+			image.close();
 	}
 
 	/** Where this world's sketch is kept: per single-player save folder or per server address. */
