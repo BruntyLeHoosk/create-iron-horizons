@@ -3,6 +3,8 @@ package cz.brunty.railgen.trains;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -35,13 +37,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 /**
  * Runs the trains of the mod's config: picks a line for each, has its track generated, builds the train at one of
  * its stations and gives it a schedule; takes trains away when the config asks for fewer. One train is prepared at a
- * time.
+ * time, and only while the level ticks its block entities: a line's stations join the track graph from their ticks.
  */
 public final class TrainService {
 
@@ -65,9 +68,20 @@ public final class TrainService {
 	/** Track only needs to be generated; a station must tick to join the graph and to build the train beside it. */
 	private static final int TRACK_TICKET = 0;
 	private static final int STATION_TICKET = 2;
+	/**
+	 * Tickets of a line that is no longer needed are let go this many at a time. Letting go of a whole line at once
+	 * has the server unload thousands of chunks in one tick, each half-generated one beside the line after reading
+	 * the disk: a tick of ten seconds.
+	 */
+	private static final int RELEASED_PER_INTERVAL = 8;
+
+	private record LineTicket(long chunk, int radius) {}
 
 	private static Job job;
 	private static long retryAt;
+	private static final Set<LineTicket> releasing = new LinkedHashSet<>();
+	/** Whether trains wait to be prepared because the level does not tick block entities, to say so once. */
+	private static boolean heldBack;
 	private static final Set<Long> skippedLines = new HashSet<>();
 	/** Cells whose hub no train can run through, such as one generated before stations stopped trains both ways. */
 	private static final Set<Long> skippedCells = new HashSet<>();
@@ -88,6 +102,8 @@ public final class TrainService {
 		/** Once built: the train, and the chunks under it kept ticking until Create has seen its drivers. */
 		UUID train;
 		Set<Long> trainChunks = Set.of();
+		/** Chunks beyond the line's own that were asked for, because Create reads them when it assembles the train. */
+		final Set<Long> ahead = new HashSet<>();
 		int departing;
 
 		Job(int number, CompletableFuture<Lines.Line> planning) {
@@ -122,6 +138,8 @@ public final class TrainService {
 	public static void onServerStopped(ServerStoppedEvent event) {
 		job = null;
 		retryAt = 0;
+		releasing.clear();
+		heldBack = false;
 		skippedLines.clear();
 		skippedCells.clear();
 		lastProblem = null;
@@ -130,6 +148,7 @@ public final class TrainService {
 	}
 
 	private static void tick(ServerLevel level, NetworkPlan plan) {
+		letGo(level);
 		TrainRecords records = TrainRecords.of(level);
 		for (TrainRecords.Entry e : records.entries())
 			if (Create.RAILWAYS.trains.get(e.train()) == null) {
@@ -156,6 +175,10 @@ public final class TrainService {
 				records.replace(e, e.withDwell(dwell));
 			}
 
+		boolean awake = RailRuntime.ticksBlockEntities(level);
+		if (awake)
+			heldBack = false;
+
 		if (job != null && (job.colossus() ? !colossus : job.number > regional)) {
 			cancel(level);
 			return;
@@ -166,7 +189,18 @@ public final class TrainService {
 			cancel(level);
 			return;
 		}
+		if (job != null && job.train == null && !awake) {
+			// the line would be generated, yet never be ready: its stations do not join the graph
+			holdBack();
+			cancel(level);
+			return;
+		}
 		if (job == null) {
+			if (!awake) {
+				if (needed(records, regional, colossus) >= 0)
+					holdBack();
+				return;
+			}
 			if (level.getGameTime() < retryAt)
 				return;
 			int number = needed(records, regional, colossus);
@@ -182,6 +216,13 @@ public final class TrainService {
 			return;
 		}
 		advance(level, records);
+	}
+
+	private static void holdBack() {
+		if (!heldBack)
+			LOGGER.info("Nobody is online, so stations do not tick and cannot join the track graph; the network's "
+				+ "trains are prepared once somebody is");
+		heldBack = true;
 	}
 
 	private static void limits(String colossus, String regional) {
@@ -259,7 +300,7 @@ public final class TrainService {
 		}
 
 		if (!j.ticketed) {
-			tickets(level, j.line, true);
+			tickets(level, j.line);
 			j.ticketed = true;
 		}
 		j.ticks += INTERVAL;
@@ -272,7 +313,9 @@ public final class TrainService {
 				+ "Railgen");
 			return;
 		}
-		List<StationBlockEntity> stations = ready(level, j.line);
+		List<StationBlockEntity> stations = loaded(level, j.line) ? ready(level, j.line) : null;
+		if (stations != null && !aheadLoaded(level, j, stations))
+			stations = null;
 		j.settled = stations != null && RailRuntime.idle(level) ? j.settled + INTERVAL : 0;
 		if (j.settled < SETTLE_TICKS) {
 			if (j.ticks > PREPARE_TIMEOUT_TICKS)
@@ -310,6 +353,32 @@ public final class TrainService {
 		cancel(level);
 	}
 
+	/** Every chunk of the line is there to read; some may still be on their way while the stations are done. */
+	private static boolean loaded(ServerLevel level, Lines.Line line) {
+		for (Set<Long> chunks : List.of(line.trackChunks(), line.stationChunks()))
+			for (long c : chunks)
+				if (level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c)) == null)
+					return false;
+		return true;
+	}
+
+	/**
+	 * Whether the chunks Create reads when it assembles a train at one of the stations are loaded; one that is not is
+	 * asked for, like the line's own.
+	 */
+	private static boolean aheadLoaded(ServerLevel level, Job j, List<StationBlockEntity> stations) {
+		boolean loaded = true;
+		for (StationBlockEntity sbe : j.colossus() ? stations : stations.subList(0, 1)) {
+			ChunkPos missing = TrainAssembler.unloadedAhead(level, sbe);
+			if (missing == null)
+				continue;
+			loaded = false;
+			if (j.ahead.add(missing.toLong()))
+				ticket(level, missing.toLong(), TRACK_TICKET, true);
+		}
+		return loaded;
+	}
+
 	/**
 	 * The line's stations once they and their reverse ones all stand on one track graph with their names, in the
 	 * order of its stops.
@@ -337,10 +406,12 @@ public final class TrainService {
 
 	/** A stop whose station is there but the reverse one is not: no train could come back to it. */
 	private static Lines.Stop oneWayStop(ServerLevel level, Lines.Line line) {
-		for (Lines.Stop stop : line.stops())
-			if (TrainAssembler.station(level, stop.station()) != null && level.isLoaded(stop.reverse())
-				&& !(level.getBlockEntity(stop.reverse()) instanceof StationBlockEntity))
+		for (Lines.Stop stop : line.stops()) {
+			LevelChunk chunk = TrainAssembler.loadedChunk(level, stop.reverse());
+			if (chunk != null && TrainAssembler.station(level, stop.station()) != null
+				&& !(chunk.getBlockEntity(stop.reverse()) instanceof StationBlockEntity))
 				return stop;
+		}
 		return null;
 	}
 
@@ -473,7 +544,10 @@ public final class TrainService {
 		Job j = job;
 		job = null;
 		if (j != null && j.line != null && j.ticketed)
-			tickets(level, j.line, false);
+			releasing.addAll(lineTickets(j.line));
+		if (j != null)
+			for (long chunk : j.ahead)
+				releasing.add(new LineTicket(chunk, TRACK_TICKET));
 		if (j != null && j.train != null)
 			trainTickets(level, j.trainChunks, false);
 	}
@@ -484,34 +558,54 @@ public final class TrainService {
 		lastProblem = message;
 	}
 
-	private static void tickets(ServerLevel level, Lines.Line line, boolean add) {
-		for (long c : line.trackChunks()) {
-			ChunkPos pos = new ChunkPos(c);
-			if (add)
-				level.getChunkSource().addRegionTicket(LINE, pos, TRACK_TICKET, pos);
-			else
-				level.getChunkSource().removeRegionTicket(LINE, pos, TRACK_TICKET, pos);
-		}
-		for (long c : line.stationChunks()) {
-			ChunkPos pos = new ChunkPos(c);
-			if (add)
-				level.getChunkSource().addRegionTicket(LINE, pos, STATION_TICKET, pos, true);
-			else
-				level.getChunkSource().removeRegionTicket(LINE, pos, STATION_TICKET, pos, true);
+	private static List<LineTicket> lineTickets(Lines.Line line) {
+		List<LineTicket> tickets = new ArrayList<>();
+		for (long c : line.trackChunks())
+			tickets.add(new LineTicket(c, TRACK_TICKET));
+		for (long c : line.stationChunks())
+			tickets.add(new LineTicket(c, STATION_TICKET));
+		return tickets;
+	}
+
+	private static void tickets(ServerLevel level, Lines.Line line) {
+		for (LineTicket ticket : lineTickets(line))
+			ticket(level, ticket.chunk, ticket.radius, true);
+	}
+
+	private static void letGo(ServerLevel level) {
+		Iterator<LineTicket> it = releasing.iterator();
+		for (int n = 0; n < RELEASED_PER_INTERVAL && it.hasNext(); n++) {
+			LineTicket ticket = it.next();
+			it.remove();
+			ticket(level, ticket.chunk, ticket.radius, false);
 		}
 	}
 
 	private static void trainTickets(ServerLevel level, Set<Long> chunks, boolean add) {
-		for (long c : chunks) {
-			ChunkPos pos = new ChunkPos(c);
-			if (add)
-				level.getChunkSource().addRegionTicket(LINE, pos, STATION_TICKET, pos, true);
-			else
-				level.getChunkSource().removeRegionTicket(LINE, pos, STATION_TICKET, pos, true);
-		}
+		for (long c : chunks)
+			ticket(level, c, STATION_TICKET, add);
+	}
+
+	/**
+	 * A ticket around a station also makes its chunks tick with no player near. A ticket that was about to be let go
+	 * is kept instead.
+	 */
+	private static void ticket(ServerLevel level, long chunk, int radius, boolean add) {
+		ChunkPos pos = new ChunkPos(chunk);
+		boolean ticking = radius == STATION_TICKET;
+		if (add) {
+			releasing.remove(new LineTicket(chunk, radius));
+			level.getChunkSource().addRegionTicket(LINE, pos, radius, pos, ticking);
+		} else
+			level.getChunkSource().removeRegionTicket(LINE, pos, radius, pos, ticking);
 	}
 
 	// ---- status ----------------------------------------------------------------------------------------------------
+
+	/** Whether a train is being prepared: a line is looked for or generated for it. */
+	public static boolean preparing() {
+		return job != null && job.train == null;
+	}
 
 	/** The trains of the mod and the one being prepared, for {@code /railgen trains}. */
 	public static List<Component> status(ServerLevel level) {
