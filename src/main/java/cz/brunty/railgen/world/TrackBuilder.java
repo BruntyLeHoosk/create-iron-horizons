@@ -31,12 +31,13 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
  * Builds the track of several paths inside one chunk and the works around it, decided column by column from the
  * distance to the nearest centre line and from the original terrain of that column:
  * <ul>
- * <li>over ground, a ballast bed with an embankment down to nearby ground;</li>
+ * <li>over ground, a ballast bed with an embankment down to nearby ground, or a cutting open to the sky;</li>
  * <li>over deeper gaps and water, a bridge of the path's style: a steel trestle of Create girders, a masonry viaduct
  * with arches, or a timber trestle;</li>
  * <li>under rock, a wider, vaulted tunnel lined with the path's masonry, lit on some paths;</li>
@@ -58,6 +59,8 @@ final class TrackBuilder {
 	static final int EMBANKMENT_MAX = Earthworks.EMBANKMENT_MAX;
 	/** Deepest fill under an embankment where a cave or ravine opens below it. */
 	static final int MAX_FILL = 8;
+	/** Ground standing higher than this above the ballast is not opened to the sky: the line runs in a lined gallery. */
+	static final int MAX_CUT = 14;
 	static final int MAX_PIER_DEPTH = 96;
 	static final int LIGHT_SPACING = 10;
 	static final int RIGHT_OF_WAY_HEIGHT = 16;
@@ -204,28 +207,47 @@ final class TrackBuilder {
 
 	// ---- open ground ------------------------------------------------------------------------------------------------
 
-	/** Ballast on an embankment or in a cutting, with the gauge cleared and anything unstable beside it sealed. */
+	/**
+	 * Ballast on an embankment or in a cutting. The cutting is open to the sky over the ballast and the strip beside
+	 * it, and water and lava in its faces are walled off.
+	 */
 	private void groundColumn(int i, List<Integer> gauge) {
 		int x = x(i);
 		int z = z(i);
 		int y = trackY[i];
 		double d = dist[i];
-		if (d > SIDE)
+		int top = Math.max(y + CLEARANCE, out.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1);
+		if (d > SIDE) {
+			for (int yy = y - 1; yy <= top; yy++)
+				if (!out.get(x, yy, z).getFluidState().isEmpty())
+					out.set(x, yy, z, masonry(i).block());
 			return;
+		}
+		if (groundAbove(x, y - 1, z, top) > MAX_CUT) {
+			tunnelColumn(i, gauge);
+			return;
+		}
 		if (d <= GAUGE) {
 			for (int yy = Math.max(ground[i] + 1, y - 2 - MAX_FILL); yy <= y - 2; yy++)
 				out.set(x, yy, z, FILL);
 			out.set(x, y - 1, z, BALLAST);
-			clear(x, y, y + CLEARANCE, z);
+			clear(x, y, top, z);
 			gauge.add(RailChunkData.gaugeColumn(x - baseX(), z - baseZ(), y, CLEARANCE));
-			seal(x, y + CLEARANCE + 1, z, masonry(i));
 			return;
 		}
 		// the shoulder of an embankment steps down one block
 		for (int yy = Math.max(ground[i] + 1, y - 2 - MAX_FILL); yy <= y - 2; yy++)
 			out.set(x, yy, z, yy == y - 2 ? SLOPE : FILL);
-		for (int yy = y - 1; yy <= y + CLEARANCE + 1; yy++)
-			seal(x, yy, z, masonry(i));
+		seal(x, y - 1, z, masonry(i));
+		clear(x, y, top, z);
+	}
+
+	/** How far the natural ground of a column stands above {@code level}, looking no higher than {@code top}. */
+	private int groundAbove(int x, int level, int z, int top) {
+		for (int yy = top; yy > level; yy--)
+			if (ChunkWriter.isGround(out.get(x, yy, z)))
+				return yy - level;
+		return 0;
 	}
 
 	// ---- bridges ----------------------------------------------------------------------------------------------------
