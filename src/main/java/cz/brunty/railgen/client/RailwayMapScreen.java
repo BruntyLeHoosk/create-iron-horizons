@@ -1607,9 +1607,23 @@ public final class RailwayMapScreen extends Screen {
 	}
 
 	void devSearch(String text) {
-		setFocused(search);
-		search.setFocused(true);
+		focusSearch();
 		search.setValue(text);
+	}
+
+	/** Searches the whole network for what is in the search box, as its last row does. */
+	void devSearchNetwork() {
+		searchNetwork(query());
+	}
+
+	void devCentre(double x, double z) {
+		followed = null;
+		viewX = x;
+		viewZ = z;
+	}
+
+	Station devSelected() {
+		return selected;
 	}
 
 	/** Where the mouse is taken to be while set, to see the tooltips; null for the real mouse. */
