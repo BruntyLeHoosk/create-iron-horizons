@@ -7,6 +7,11 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.entity.Train;
+import com.simibubi.create.content.trains.graph.EdgePointType;
+import com.simibubi.create.content.trains.graph.TrackGraph;
+
 import cz.brunty.railgen.CreateRailgen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -42,6 +47,8 @@ public final class PropagationGuard {
 	private static Thread activeThread;
 	private static Map<Long, Boolean> readable;
 	private static GraphedChunks graphed;
+	/** Signals on all track graphs when the guarded walks began. They add none, so fewer mean one was cut off. */
+	private static int signals;
 
 	private PropagationGuard() {}
 
@@ -52,6 +59,7 @@ public final class PropagationGuard {
 		activeThread = Thread.currentThread();
 		readable = new HashMap<>();
 		graphed = GraphedChunks.of(level);
+		signals = signals();
 		try {
 			action.run();
 		} finally {
@@ -70,26 +78,57 @@ public final class PropagationGuard {
 		return new Guarded(level);
 	}
 
+	/**
+	 * Stands in for the walk Create makes over the signals of {@code graph} for every node a guarded walk added to it,
+	 * where that walk has nothing to do; false where Create has to make it.
+	 *
+	 * <p>Create's walk follows every edge it reaches without crossing a signal, puts it back into the graph's passive
+	 * signal group, sends its data to all clients and has the trains on it look up their signal blocks again. On a
+	 * graph without signals that is the whole connected network, for every chunk that joins it, and it changes
+	 * nothing: every edge is in the passive group already. Only trains have something to look up, when the graph
+	 * under them was merged into another. A signal cut off by these very walks leaves its group on the edges it
+	 * guarded, which Create's walk clears, so then Create walks.
+	 */
+	public static boolean spareSignalWalk(TrackGraph graph) {
+		if (activeLevel == null || Thread.currentThread() != activeThread
+			|| !graph.getPoints(EdgePointType.SIGNAL).isEmpty() || signals() != signals)
+			return false;
+		for (Train train : Create.RAILWAYS.trains.values())
+			if (train.graph == graph)
+				train.updateSignalBlocks = true;
+		return true;
+	}
+
+	private static int signals() {
+		int count = 0;
+		for (TrackGraph graph : Create.RAILWAYS.trackNetworks.values())
+			count += graph.getPoints(EdgePointType.SIGNAL).size();
+		return count;
+	}
+
 	private static boolean readable(ServerLevel level, BlockPos pos) {
 		int cx = pos.getX() >> 4;
 		int cz = pos.getZ() >> 4;
 		if (level.getChunkSource().getChunkNow(cx, cz) != null)
 			return true;
-		return readable.computeIfAbsent(ChunkPos.asLong(cx, cz), key -> {
-			boolean onGraph = graphed.contains(key);
-			// a world from before the record: only the saved chunk knows, and what it says is kept
-			if (!onGraph && !graphed.complete() && graphedOnDisk(level, new ChunkPos(key))) {
-				graphed.add(key);
-				onGraph = true;
-			}
-			if (DEBUG)
-				LOGGER.info("Guarded walk reached unloaded chunk {}: {}", new ChunkPos(key), onGraph ? "loading it"
-					: "treated as empty");
-			if (!onGraph)
-				return false;
+		long key = ChunkPos.asLong(cx, cz);
+		Boolean known = readable.get(key);
+		if (known != null)
+			return known;
+		boolean onGraph = graphed.contains(key);
+		// a world from before the record: only the saved chunk knows, and what it says is kept
+		if (!onGraph && !graphed.complete() && graphedOnDisk(level, new ChunkPos(key))) {
+			graphed.add(key);
+			onGraph = true;
+		}
+		if (DEBUG)
+			LOGGER.info("Guarded walk reached unloaded chunk {}: {}", new ChunkPos(key), onGraph ? "loading it"
+				: "treated as empty");
+		// loading runs other work of the server thread, which must not find the map in the middle of an update
+		if (onGraph)
 			level.getChunk(cx, cz);
-			return true;
-		});
+		readable.put(key, onGraph);
+		return onGraph;
 	}
 
 	/** Whether the saved chunk says its generated track was built into Create's graph; for worlds older than the record. */
