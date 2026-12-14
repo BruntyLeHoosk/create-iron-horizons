@@ -71,11 +71,6 @@ neoForge {
             systemProperty 'railgen.traintest', 'true'
             systemProperty 'railgen.selftest.exit', 'true'
         }
-        gameTestServer {
-            type = 'gameTestServer'
-            systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
-            gameDirectory = project.file('run/gametest')
-        }
         // -Pport=<n> moves the dedicated servers off 25565, so several checkouts can run theirs at once
         if (project.hasProperty('port'))
             matching { it.name in ['server', 'selftest', 'traintest'] }.configureEach {
@@ -90,11 +85,21 @@ neoForge {
     }
 }
 
+// Create, Ponder, Flywheel and Registrate come only from their own repositories, never from another one
 repositories {
     mavenCentral()
-    maven { url = 'https://maven.createmod.net' } // Create, Ponder, Flywheel
-    maven { url = 'https://maven.ithundxr.dev/snapshots' } // Registrate
-    maven { url = 'https://raw.githubusercontent.com/Fuzss/modresources/main/maven' } // needed by Ponder
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.createmod.net' } }
+        filter {
+            includeGroup 'com.simibubi.create'
+            includeGroup 'net.createmod.ponder'
+            includeGroup 'dev.engine-room.flywheel'
+        }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.ithundxr.dev/snapshots' } }
+        filter { includeGroup 'com.tterrag.registrate' }
+    }
 }
 
 dependencies {
@@ -146,6 +151,7 @@ var deployTestInstance = tasks.register('deployTestInstance', Copy) {
     var mods = testInstanceMods.get()
     var oldJars = "${mod_id}-*.jar"
     onlyIf('the test instance exists') { mods.isDirectory() }
+    doNotTrackState('copies into a folder that other mods share')
     from tasks.named('jar')
     into mods
     // a jar left from an earlier version would load the mod twice
