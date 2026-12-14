@@ -43,6 +43,7 @@
   "railgen.chat.tracks": "Platform tracks: %s",
   "railgen.chat.click_map": "Click to show it on the map",
   "railgen.chat.unknown_station": "There is no station called \"%s\" near here",
+  "railgen.chat.map_needs_mod": "The railway map needs Create Railgen in your game too",
   "railgen.chat.no_station_nearby": "No station is planned near here",
   "railgen.chat.only_overworld": "The railway network is in the Overworld",
   "railgen.chat.failed": "Railgen could not do that: %s",

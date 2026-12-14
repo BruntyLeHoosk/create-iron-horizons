@@ -43,6 +43,7 @@
   "railgen.chat.tracks": "Nástupištních kolejí: %s",
   "railgen.chat.click_map": "Kliknutím ji ukážeš na mapě",
   "railgen.chat.unknown_station": "Stanice „%s“ tady v okolí není",
+  "railgen.chat.map_needs_mod": "Železniční mapa potřebuje Create Railgen i ve tvé hře",
   "railgen.chat.no_station_nearby": "Poblíž není naplánovaná žádná stanice",
   "railgen.chat.only_overworld": "Železniční síť je v Overworldu",
   "railgen.chat.failed": "Railgen to nezvládl: %s",
