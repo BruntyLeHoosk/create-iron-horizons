@@ -64,6 +64,11 @@ neoForge {
             systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
             gameDirectory = project.file('run/gametest')
         }
+        // -Pport=<n> moves the dedicated servers off 25565, so several checkouts can run theirs at once
+        if (project.hasProperty('port'))
+            matching { it.name in ['server', 'selftest', 'traintest'] }.configureEach {
+                programArguments.addAll('--port', project.property('port').toString())
+            }
     }
 
     mods {

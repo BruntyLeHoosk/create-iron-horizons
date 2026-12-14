@@ -100,6 +100,7 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
+./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runClient
 ./gradlew runClient -PquickPlay=<world>             # straight into a single player world in run/saves
 ./gradlew runClient -PquickPlay=<world> -PdevShots  # walks through the map and the commands, saving
