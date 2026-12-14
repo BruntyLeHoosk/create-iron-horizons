@@ -78,7 +78,7 @@ to move, scroll to zoom, click a station for its details, its lines and their le
 tunnels dashed; lines still being planned are dashed grey. Pick *Journey from here* on one station and click another
 for the shortest journey, highlighted with every stop and leg. Search finds stations by name. Operators can teleport
 to a station's platform from its panel. The map shows the plan, so it covers track that is not generated yet; the
-server plans what the map needs on all cores, up to 32 km from the player.
+server plans what the map needs in the background, up to 32 km from the player.
 
 Under the network lies a sketch of the land you have seen, coloured like a vanilla map; **T** or the *Land* button
 hides it. It is kept per world in `create_railgen/terrain/` of the game folder. Trains move on the map in their colours;

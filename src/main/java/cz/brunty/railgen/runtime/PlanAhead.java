@@ -26,7 +26,7 @@ import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 /**
- * Plans the network ahead of world generation, on all cores. Planning a route samples the terrain generator for a
+ * Plans the network ahead of world generation, on most cores. Planning a route samples the terrain generator for a
  * second or so, and Minecraft runs the feature step of all chunks on a single "worldgen" thread: a route first planned
  * there holds up every chunk being generated. So the hubs and routes that chunks around each player may need, and those
  * around spawn when the world loads, are planned in the background, many at once. Generation then finds them ready, or
@@ -38,6 +38,13 @@ public final class PlanAhead {
 	private static final int INTERVAL_TICKS = 20;
 	/** Forget what was requested beyond this many plans; the plan's own caches keep what was computed. */
 	private static final int MAX_REQUESTED = 20_000;
+	/**
+	 * Cores left to the server thread and to Minecraft's own chunk generation. The planning threads' lower priority
+	 * does not do that: on Linux the JVM does not pass it on.
+	 */
+	private static final int SPARED_CORES = 2;
+	/** The most planning threads, however many cores there are. */
+	private static final int MAX_THREADS = 8;
 
 	private static final Set<Long> requested = ConcurrentHashMap.newKeySet();
 	private static ExecutorService pool;
@@ -108,7 +115,7 @@ public final class PlanAhead {
 		}
 	}
 
-	/** The planning threads, for other planning that should run on all cores too: maps, journeys, look-ups. */
+	/** The planning threads, for other planning that should run beside the server too: maps, journeys, look-ups. */
 	public static synchronized Executor executor() {
 		return pool();
 	}
@@ -120,11 +127,11 @@ public final class PlanAhead {
 		return new int[] { executor.getActiveCount(), executor.getQueue().size(), executor.getMaximumPoolSize() };
 	}
 
-	/** One planning thread per core, below normal priority so the server thread keeps its share. */
 	private static ExecutorService pool() {
 		if (pool == null) {
 			AtomicInteger count = new AtomicInteger();
-			pool = Executors.newFixedThreadPool(Math.max(1, Runtime.getRuntime().availableProcessors()), task -> {
+			int threads = Math.clamp(Runtime.getRuntime().availableProcessors() - SPARED_CORES, 1, MAX_THREADS);
+			pool = Executors.newFixedThreadPool(threads, task -> {
 				Thread thread = new Thread(task, "railgen-planner-" + count.incrementAndGet());
 				thread.setDaemon(true);
 				thread.setPriority(Thread.NORM_PRIORITY - 1);
