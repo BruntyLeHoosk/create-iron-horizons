@@ -65,9 +65,8 @@ public class CreateRailgen {
 						Thread.sleep(3000);
 					} catch (InterruptedException ignored) {
 					}
-					Runtime.getRuntime().halt(0);
+					Runtime.getRuntime().halt(SelfTest.exitCode());
 				}, "railgen-selftest-exit");
-				exit.setDaemon(true);
 				exit.start();
 			}
 		});

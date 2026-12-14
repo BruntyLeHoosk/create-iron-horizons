@@ -77,6 +77,8 @@ public final class SelfTest {
 		Comparator.comparingLong(ChunkPos::toLong));
 
 	private static SelfTest active;
+	/** What a server started only to run a test exits with: 0 once the test has passed. */
+	private static volatile int exitCode = 1;
 
 	/** Hubs joined by the tested routes, and further hubs nearby so that every kind of station gets built. */
 	private record Setup(List<HubPlan> hubs, List<Route> routes, List<Hub[]> routeEnds, Set<Long> chunks, Hub hub,
@@ -96,9 +98,11 @@ public final class SelfTest {
 	private int settled;
 	/** The chunk this test forces so the level keeps ticking block entities without players, if it forced one. */
 	private ChunkPos keptAwake;
+	private final TickWatchdog watchdog;
 
 	private SelfTest(ServerLevel level, CommandSourceStack source, CompletableFuture<Setup> planning,
 		boolean repair) {
+		this.watchdog = new TickWatchdog(level.getServer());
 		this.level = level;
 		this.source = source;
 		this.planning = planning;
@@ -214,6 +218,7 @@ public final class SelfTest {
 	}
 
 	private void tick() {
+		watchdog.tickEnded();
 		if (setup == null) {
 			if (!planning.isDone())
 				return;
@@ -222,12 +227,14 @@ public final class SelfTest {
 			} catch (RuntimeException e) {
 				LOGGER.error("Self test planning crashed", e);
 				say(source, "RAILGEN SELFTEST FAIL: planning crashed");
+				watchdog.stop();
 				active = null;
 				finish(level, false);
 				return;
 			}
 			if (setup == null) {
 				say(source, "RAILGEN SELFTEST FAIL: no hub with a route near spawn");
+				watchdog.stop();
 				active = null;
 				finish(level, false);
 				return;
@@ -352,11 +359,15 @@ public final class SelfTest {
 	public static void onServerStopping(ServerStoppingEvent event) {
 		SelfTest test = active;
 		active = null;
-		if (test != null && test.keptAwake != null)
+		if (test == null)
+			return;
+		test.watchdog.stop();
+		if (test.keptAwake != null)
 			test.level.setChunkForced(test.keptAwake.x, test.keptAwake.z, false);
 	}
 
 	private void stop(boolean passed) {
+		watchdog.stop();
 		for (long c : setup.chunks()) {
 			ChunkPos pos = new ChunkPos(c);
 			level.getChunkSource().removeRegionTicket(ACTIVE, pos, 2, pos, true);
@@ -367,15 +378,25 @@ public final class SelfTest {
 		finish(level, passed);
 	}
 
-	private static void finish(ServerLevel level, boolean passed) {
+	/** Ends a test; a server started only to run it stops, and its process exits with 0 only if the test passed. */
+	static void finish(ServerLevel level, boolean passed) {
 		if (System.getProperty("railgen.selftest.exit") != null) {
-			LOGGER.info("Self test finished ({}), stopping the server", passed ? "pass" : "fail");
+			exitCode = passed ? 0 : 1;
+			LOGGER.info("Test finished ({}), stopping the server", passed ? "pass" : "fail");
 			level.getServer().halt(false);
 		}
 	}
 
+	public static int exitCode() {
+		return exitCode;
+	}
+
 	private boolean check() {
 		List<String> problems = new ArrayList<>();
+		long longestTick = watchdog.stop();
+		if (longestTick > TickWatchdog.LIMIT_MILLIS)
+			problems.add("a server tick took " + longestTick + " ms, more than the " + TickWatchdog.LIMIT_MILLIS
+				+ " ms allowed");
 		List<HubPlan> hubs = setup.hubs();
 		List<Route> routes = setup.routes();
 		List<HubPlan> allHubs = new ArrayList<>(hubs);
@@ -421,10 +442,10 @@ public final class SelfTest {
 		int nodes = Create.RAILWAYS.trackNetworks.values().stream().mapToInt(g -> g.getNodes().size()).sum();
 		say(source, "Self test: " + graphs + " track graphs with " + nodes + " nodes; images in " + dir);
 		if (problems.isEmpty()) {
-			say(source, "RAILGEN SELFTEST PASS");
+			say(source, "RAILGEN SELFTEST PASS, longest tick " + longestTick + " ms");
 			return true;
 		}
-		say(source, "RAILGEN SELFTEST FAIL: " + problems.size() + " problems");
+		say(source, "RAILGEN SELFTEST FAIL: " + problems.size() + " problems, longest tick " + longestTick + " ms");
 		for (String p : problems.subList(0, Math.min(problems.size(), MAX_LISTED_PROBLEMS)))
 			say(source, " - " + p);
 		reportDeadEnds();

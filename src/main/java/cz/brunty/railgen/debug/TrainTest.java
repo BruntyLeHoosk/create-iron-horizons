@@ -55,6 +55,7 @@ public final class TrainTest {
 	/** The trains that have been round their line once; they need not be back at the start at the same time. */
 	private final Set<UUID> roundTrips = new HashSet<>();
 	private ChunkPos keptAwake;
+	private TickWatchdog watchdog;
 	private int ticks;
 
 	private TrainTest(ServerLevel level) {
@@ -95,6 +96,7 @@ public final class TrainTest {
 		} catch (Exception e) {
 			LOGGER.error("Train test: could not draw the trains", e);
 		}
+		watchdog = new TickWatchdog(level.getServer());
 	}
 
 	/** Builds the design high above the spawn, draws it and takes it away again. */
@@ -119,6 +121,7 @@ public final class TrainTest {
 	}
 
 	private void tick() {
+		watchdog.tickEnded();
 		ticks++;
 		if (ticks % 20 != 0 || !RailgenConfig.SPEC.isLoaded())
 			return;
@@ -149,12 +152,18 @@ public final class TrainTest {
 			for (TrainRecords.Entry e : entries)
 				LOGGER.info("Train test: {} called at {}", TrainService.name(e.number()).getString(),
 					calls.getOrDefault(e.train(), List.of()));
-			LOGGER.info(done ? "RAILGEN TRAINTEST PASS after {} s" : "RAILGEN TRAINTEST FAIL: timed out after {} s",
-				ticks / 20);
+			long longestTick = watchdog.stop();
+			boolean stalled = longestTick > TickWatchdog.LIMIT_MILLIS;
+			if (!done)
+				LOGGER.info("RAILGEN TRAINTEST FAIL: timed out after {} s, longest tick {} ms", ticks / 20, longestTick);
+			else if (stalled)
+				LOGGER.info("RAILGEN TRAINTEST FAIL: a server tick took {} ms, more than the {} ms allowed", longestTick,
+					TickWatchdog.LIMIT_MILLIS);
+			else
+				LOGGER.info("RAILGEN TRAINTEST PASS after {} s, longest tick {} ms", ticks / 20, longestTick);
 			active = null;
 			release();
-			if (System.getProperty("railgen.selftest.exit") != null)
-				level.getServer().halt(false);
+			SelfTest.finish(level, done && !stalled);
 		}
 	}
 
@@ -180,6 +189,7 @@ public final class TrainTest {
 	}
 
 	private void release() {
+		watchdog.stop();
 		if (keptAwake != null)
 			level.setChunkForced(keptAwake.x, keptAwake.z, false);
 		keptAwake = null;
