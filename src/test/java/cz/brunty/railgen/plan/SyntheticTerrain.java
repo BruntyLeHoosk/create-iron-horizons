@@ -1,11 +1,11 @@
 package cz.brunty.railgen.plan;
 
 /** Rolling hills with valleys below sea level, so routes meet slopes, ridges and water. */
-final class SyntheticTerrain implements Terrain {
+public final class SyntheticTerrain implements Terrain {
 
 	private final double amplitude;
 
-	SyntheticTerrain(double amplitude) {
+	public SyntheticTerrain(double amplitude) {
 		this.amplitude = amplitude;
 	}
 

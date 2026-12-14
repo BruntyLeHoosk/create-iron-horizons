@@ -21,6 +21,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 
 import cz.brunty.railgen.debug.SelfTest;
+import cz.brunty.railgen.network.MapService;
 import cz.brunty.railgen.network.OpenMap;
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
@@ -44,7 +45,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
-import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
  * {@code /railgen}: the railway map, finding stations and journeys, teleporting to stations, the planner's state and
@@ -129,8 +129,9 @@ public final class RailgenCommands {
 		ServerPlayer player = source.getPlayerOrException();
 		if (station == null) {
 			double scale = player.level().dimensionType().coordinateScale();
-			PacketDistributor.sendToPlayer(player, new OpenMap((int) Math.floor(player.getX() * scale),
-				(int) Math.floor(player.getZ() * scale), ""));
+			if (!MapService.open(player, new OpenMap((int) Math.floor(player.getX() * scale),
+				(int) Math.floor(player.getZ() * scale), "")))
+				source.sendFailure(Chat.bad("railgen.chat.map_needs_mod"));
 			return 1;
 		}
 		NetworkPlan plan = plan(source);
@@ -140,7 +141,9 @@ public final class RailgenCommands {
 				source.sendFailure(Chat.bad("railgen.chat.unknown_station", station));
 				return;
 			}
-			PacketDistributor.sendToPlayer(player, new OpenMap(hub.x(), hub.z(), hub.name()));
+			// a game without the mod has no map; it is told where the station is instead
+			if (!MapService.open(player, new OpenMap(hub.x(), hub.z(), hub.name())))
+				source.sendSuccess(() -> located(hub, at, source), false);
 		});
 		return 1;
 	}
@@ -319,11 +322,15 @@ public final class RailgenCommands {
 				source.sendFailure(Chat.bad("railgen.chat.unknown_station", name));
 				return;
 			}
-			source.sendSuccess(() -> Chat.title("railgen.chat.locate.title").append(Component.literal("\n"))
-				.append(Chat.indent(stationLine(hub, at, source))).append(Component.literal("\n  "))
-				.append(Chat.muted("railgen.chat.position", hub.x(), hub.y(), hub.z())), false);
+			source.sendSuccess(() -> located(hub, at, source), false);
 		});
 		return 1;
+	}
+
+	private static MutableComponent located(Hub hub, Vec3 at, CommandSourceStack source) {
+		return Chat.title("railgen.chat.locate.title").append(Component.literal("\n"))
+			.append(Chat.indent(stationLine(hub, at, source))).append(Component.literal("\n  "))
+			.append(Chat.muted("railgen.chat.position", hub.x(), hub.y(), hub.z()));
 	}
 
 	private static int route(CommandContext<CommandSourceStack> ctx, String fromName, String toName) {

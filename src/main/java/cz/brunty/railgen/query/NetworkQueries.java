@@ -130,7 +130,12 @@ public final class NetworkQueries {
 	 * their platform on the north side, every other station on the south side.
 	 */
 	public static double[] platform(Hub hub) {
-		int side = hub.kind() == Hub.Kind.FREIGHT ? -3 : 3;
-		return new double[] { hub.x() + 0.5, hub.y() + 1, hub.z() + side + 0.5 };
+		return platform(hub.x(), hub.y(), hub.z(), hub.kind());
+	}
+
+	/** {@link #platform(Hub)} of a station known only by its centre and kind, as the map knows it. */
+	public static double[] platform(int x, int y, int z, Hub.Kind kind) {
+		int side = kind == Hub.Kind.FREIGHT ? -3 : 3;
+		return new double[] { x + 0.5, y + 1, z + side + 0.5 };
 	}
 }

@@ -7,10 +7,12 @@ import com.mojang.blaze3d.platform.InputConstants;
 import cz.brunty.railgen.CreateRailgen;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
@@ -27,12 +29,14 @@ public final class RailgenClient {
 		GLFW.GLFW_KEY_N, "key.categories.create_railgen");
 
 	public RailgenClient(IEventBus modBus, ModContainer container) {
+		container.registerConfig(ModConfig.Type.CLIENT, MapConfig.SPEC);
 		container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
 		modBus.addListener(RegisterKeyMappingsEvent.class, event -> event.register(OPEN_MAP));
 		NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> tick());
 		NeoForge.EVENT_BUS.addListener(ClientPlayerNetworkEvent.LoggingOut.class, event -> {
 			ClientMapData.clear();
 			ClientTrainData.clear();
+			RailwayMapScreen.forget();
 			TerrainMap.unload();
 		});
 	}
@@ -41,9 +45,17 @@ public final class RailgenClient {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (DevShots.enabled())
 			DevShots.tick(minecraft);
-		TerrainMap.tick(minecraft);
+		if (DevTour.enabled())
+			DevTour.tick(minecraft);
+		// on a server without the mod there is no map to sketch the land for
+		boolean map = ClientMapData.serverHasMap();
+		TerrainMap.tick(minecraft, map && MapConfig.RECORD_LAND.get());
 		while (OPEN_MAP.consumeClick())
-			if (minecraft.screen == null && minecraft.player != null)
-				minecraft.setScreen(RailwayMapScreen.atPlayer());
+			if (minecraft.screen == null && minecraft.player != null) {
+				if (map)
+					minecraft.setScreen(RailwayMapScreen.atPlayer());
+				else
+					minecraft.player.displayClientMessage(Component.translatable("railgen.map.no_server_mod"), true);
+			}
 	}
 }

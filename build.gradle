@@ -3,7 +3,10 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.141'
 }
 
-version = mod_version
+// a CI build of anything but a tag carries its commit, so its jar is never taken for a release: 0.2.0+1a2b3c4
+var commit = providers.environmentVariable('GITHUB_SHA').orNull
+var tagged = providers.environmentVariable('GITHUB_REF_TYPE').orNull == 'tag'
+version = commit == null || tagged ? mod_version : "${mod_version}+${commit.take(7)}".toString()
 group = mod_group
 
 base {
@@ -11,6 +14,20 @@ base {
 }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+java.withSourcesJar()
+// a sources jar put into a mods folder by mistake must not load as the mod
+tasks.named('sourcesJar') {
+    exclude 'META-INF/neoforge.mods.toml'
+}
+
+// the same sources give the same jars, byte for byte
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+// camera stops of the screenshot tour; another tour with -PtourFile=<path>
+var tourFile = project.file(project.findProperty('tourFile') ?: 'run/selftest/railgen-selftest/tour.txt')
 
 neoForge {
     version = neo_version
@@ -37,6 +54,15 @@ neoForge {
                 programArguments.addAll('--width', '1280', '--height', '720')
             }
         }
+        // ./gradlew runTour flies through the stops the self test wrote, saving screenshots into run/screenshots,
+        // then quits
+        tour {
+            client()
+            programArguments.addAll('--quickPlaySingleplayer', 'railgen-tour', '--width', '1280', '--height', '720')
+            systemProperty 'railgen.devTour', tourFile.absolutePath
+            // never out of the speakers
+            environment 'ALSOFT_DRIVERS', 'null'
+        }
         server {
             server()
             programArgument '--nogui'
@@ -59,11 +85,11 @@ neoForge {
             systemProperty 'railgen.traintest', 'true'
             systemProperty 'railgen.selftest.exit', 'true'
         }
-        gameTestServer {
-            type = 'gameTestServer'
-            systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
-            gameDirectory = project.file('run/gametest')
-        }
+        // -Pport=<n> moves the dedicated servers off 25565, so several checkouts can run theirs at once
+        if (project.hasProperty('port'))
+            matching { it.name in ['server', 'selftest', 'traintest'] }.configureEach {
+                programArguments.addAll('--port', project.property('port').toString())
+            }
     }
 
     mods {
@@ -71,13 +97,28 @@ neoForge {
             sourceSet sourceSets.main
         }
     }
+
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
 }
 
+// Create, Ponder, Flywheel and Registrate come only from their own repositories, never from another one
 repositories {
     mavenCentral()
-    maven { url = 'https://maven.createmod.net' } // Create, Ponder, Flywheel
-    maven { url = 'https://maven.ithundxr.dev/snapshots' } // Registrate
-    maven { url = 'https://raw.githubusercontent.com/Fuzss/modresources/main/maven' } // needed by Ponder
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.createmod.net' } }
+        filter {
+            includeGroup 'com.simibubi.create'
+            includeGroup 'net.createmod.ponder'
+            includeGroup 'dev.engine-room.flywheel'
+        }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.ithundxr.dev/snapshots' } }
+        filter { includeGroup 'com.tterrag.registrate' }
+    }
 }
 
 dependencies {
@@ -95,6 +136,8 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    // the tests run in the game directory of the unit tests; this is where the sources they read are
+    systemProperty 'railgen.projectDir', projectDir.absolutePath
 }
 
 var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
@@ -103,7 +146,7 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
         neo_version         : neo_version,
         mod_id              : mod_id,
         mod_name            : mod_name,
-        mod_version         : mod_version,
+        mod_version         : project.version,
         create_version_range: create_version_range,
     ]
     inputs.properties replaceProperties
@@ -129,6 +172,7 @@ var deployTestInstance = tasks.register('deployTestInstance', Copy) {
     var mods = testInstanceMods.get()
     var oldJars = "${mod_id}-*.jar"
     onlyIf('the test instance exists') { mods.isDirectory() }
+    doNotTrackState('copies into a folder that other mods share')
     from tasks.named('jar')
     into mods
     // a jar left from an earlier version would load the mod twice
@@ -138,4 +182,24 @@ var deployTestInstance = tasks.register('deployTestInstance', Copy) {
 }
 tasks.named('build') {
     finalizedBy deployTestInstance
+}
+
+// The tour opens a fresh copy of the self test's world, so it always shows what the last self test generated.
+var copyTourWorld = tasks.register('copyTourWorld', Sync) {
+    group = 'railgen'
+    description = 'Copies the self test world into run/saves/railgen-tour and deletes the screenshots of the last tour.'
+    from 'run/selftest/world'
+    into 'run/saves/railgen-tour'
+    exclude 'session.lock'
+    outputs.upToDateWhen { false }
+    doFirst {
+        delete fileTree('run/screenshots') { include 'tour-*.png' }
+    }
+}
+tasks.named('runTour') {
+    dependsOn copyTourWorld
+    doFirst {
+        if (!tourFile.isFile() || !file('run/saves/railgen-tour/level.dat').isFile())
+            throw new GradleException("No self test world or no tour at ${tourFile}; ./gradlew runSelftest makes both")
+    }
 }

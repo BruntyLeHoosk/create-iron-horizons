@@ -284,7 +284,27 @@ public final class SelfTest {
 			LOGGER.error("Self test crashed", e);
 			passed = false;
 		}
+		writeTour();
 		stop(passed);
+	}
+
+	/** Camera stops over the generated hubs and routes for {@code ./gradlew runTour}, in the order of a journey. */
+	private void writeTour() {
+		Path file = level.getServer().getServerDirectory().resolve("railgen-selftest").resolve("tour.txt");
+		try {
+			Tour tour = new Tour(level);
+			tour.hub(setup.hubs().getFirst());
+			for (int i = 0; i < setup.routes().size(); i++) {
+				tour.route(setup.routes().get(i), i);
+				// plan() adds the far end of each route after the first hub
+				tour.hub(setup.hubs().get(i + 1));
+			}
+			setup.extraHubs().forEach(tour::hub);
+			tour.write(file);
+			say(source, "Self test: " + tour.size() + " camera stops for the tour in " + file);
+		} catch (Exception e) {
+			LOGGER.error("Self test: cannot write the tour", e);
+		}
 	}
 
 	/**

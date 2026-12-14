@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 class PlanQueriesTest {
@@ -33,6 +37,21 @@ class PlanQueriesTest {
 		assertEquals(exact, StationNames.parse(seed, name + " 2"), "a platform's own name");
 		assertNull(StationNames.parse(seed, "Nowhere Junction"));
 		assertNull(StationNames.parse(seed, name.replace(" Central", " Halt").replace(name.split(" ")[0], "Xyzzy")));
+	}
+
+	@Test
+	void namesAreUniqueWithinTheirCycle() {
+		for (long seed : new long[] { 4242L, -7L, 1L << 40 }) {
+			List<String> names = windowNames(seed, -20, -11);
+			assertEquals(names.size(), new HashSet<>(names).size(), "seed " + seed);
+		}
+	}
+
+	@Test
+	void namesFitTheMapPackets() {
+		// the map's packets carry station names of up to 64 characters
+		for (String name : windowNames(4242L, 0, 0))
+			assertTrue(name.length() <= 64, name);
 	}
 
 	@Test
@@ -95,5 +114,15 @@ class PlanQueriesTest {
 		assertEquals(last.x(), line[line.length - 3]);
 		assertEquals(last.z(), line[line.length - 2]);
 		assertTrue(line.length / 3 < route.layout().blocks().size(), "the line keeps only the corners");
+	}
+
+	/** The names of every kind of station in every cell of one cycle, starting at cell (cx, cz). */
+	private static List<String> windowNames(long seed, int cx, int cz) {
+		List<String> names = new ArrayList<>();
+		for (int x = cx; x < cx + StationNames.CYCLE_X; x++)
+			for (int z = cz; z < cz + StationNames.CYCLE_Z; z++)
+				for (Hub.Kind kind : Hub.Kind.values())
+					names.add(StationNames.name(seed, x, z, kind));
+		return names;
 	}
 }

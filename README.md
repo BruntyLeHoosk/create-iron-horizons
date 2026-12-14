@@ -33,6 +33,16 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
 Only newly generated overworld chunks get track; an existing world gets the network in the areas explored from
 now on.
 
+## Installation
+
+The mod needs Minecraft 1.21.1, NeoForge 21.1.219 or newer and Create 6.0.10 or a newer 6.0 release. Put the jar
+from the [releases](https://github.com/BruntyLeHoosk/create-railgen/releases) (not the `-sources` one) into the `mods`
+folder next to Create, on the server and on every player's client.
+
+The network is planned from the world seed by the mod's code, so another version of the mod can plan it differently.
+In a world that already has track, chunks generated after changing the version may then get track that does not meet
+the track generated before. Where that matters, keep a world on the version it was started with.
+
 ## Trains
 
 The mod runs Create trains of its own on the network nearest to the world spawn, each on a line of its own so they
@@ -78,6 +88,7 @@ hover one for where it is heading, click it to follow it.
 
 Names of stations complete with Tab. Station names in chat show their kind on hover and open the map on click.
 
+- `/railgen` or `/railgen help` – the commands you may use; click one to type it.
 - `/railgen map [station]` – the railway map, centred on a station if one is named.
 - `/railgen nearest` – the closest station.
 - `/railgen stations [radius]` – the stations around you, nearest first, with buttons to show them on the map, copy
@@ -96,20 +107,41 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 ## Development
 
 ```
-./gradlew test          # planner unit tests
+./gradlew test          # unit tests: the planner, station names, train lines, chat text and the language files
+./gradlew runServer     # dedicated server in run/server
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
+./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
+./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the
+                        # self test wrote, saving run/screenshots/tour-*.png, then quits
+./gradlew runTour -PtourFile=<path>                 # another tour: lines of "name x y z yaw pitch"
 ./gradlew runClient
 ./gradlew runClient -PquickPlay=<world>             # straight into a single player world in run/saves
 ./gradlew runClient -PquickPlay=<world> -PdevShots  # walks through the map and the commands, saving
                                                     # screenshots into run/screenshots, then quits
-./gradlew build         # also copies the jar into the CurseForge instance "Create Railgen Test", if it exists
+./gradlew build         # tests, then the jar and the sources jar in build/libs; also copies the jar into the
+                        # CurseForge instance "Create Railgen Test", if it exists
 ./gradlew build -PtestInstance=<instance folder>   # another instance
 ```
 
-Every push builds the jar on GitHub Actions (download it from the run's artifacts); a `v*` tag publishes it as a
-release.
+Every push and pull request is built and tested on GitHub Actions; the run's artifacts hold the jars, versioned with
+the commit (`0.1.0+1a2b3c4`) so that they are never taken for a release. To release a version:
+
+1. set `mod_version` in `gradle.properties` to it, commit and push;
+2. tag that commit with `v` and the version, and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The workflow stops if the tag does not match `mod_version`. Otherwise it publishes the jars as a GitHub release, with
+the subjects of the commits since the previous tag above GitHub's generated notes.
+
+The self test writes `railgen-selftest/tour.txt`: two overviews, a platform and the entrance of every station it
+generated, and the bridges, tunnels, embankments, cuttings, a straight, a curve and the huts, ruins and spurs of its
+routes. The tour shows them at noon in spectator mode without the HUD and without sound. Without a display, or to keep
+the window off the desktop, run it in a headless compositor:
+
+```
+gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -- ./gradlew runTour
+```
 
 `run/selftest/world` has to be deleted before `runSelftest` to test a fresh world. Close the game before building, or the
 jar in the test instance stays locked and cannot be replaced.
