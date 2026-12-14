@@ -129,6 +129,9 @@ dependencies {
     testRuntimeOnly 'org.slf4j:slf4j-simple:2.0.9'
 }
 
+// Minecraft's libraries for the tests, such as Gson for reading the language files
+neoForge.addModdingDependenciesTo(sourceSets.test)
+
 test {
     useJUnitPlatform()
 }
