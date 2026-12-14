@@ -45,9 +45,8 @@ public final class Lines {
 
 	/** The stops in the order the train calls at them, and the chunks holding the line's track and stations. */
 	public record Line(boolean colossus, List<Stop> stops, Set<Long> trackChunks, Set<Long> stationChunks) {
-		/** Names the line apart from every other: its first stop's cell and the cell of its last. */
 		public long key() {
-			return stops.getFirst().cell() * 31 + stops.getLast().cell();
+			return Lines.key(stops.getFirst().cell(), stops.getLast().cell());
 		}
 	}
 
@@ -55,6 +54,11 @@ public final class Lines {
 
 	public static long cellKey(int cx, int cz) {
 		return ChunkPos.asLong(cx, cz);
+	}
+
+	/** Names a line apart from every other: the cell of its first stop and the cell of its last. */
+	public static long key(long firstCell, long lastCell) {
+		return firstCell * 31 + lastCell;
 	}
 
 	/**

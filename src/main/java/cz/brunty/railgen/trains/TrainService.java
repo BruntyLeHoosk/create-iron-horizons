@@ -2,10 +2,12 @@ package cz.brunty.railgen.trains;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -43,8 +45,9 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 /**
  * Runs the trains of the mod's config: picks a line for each, has its track generated, builds the train at one of
- * its stations and gives it a schedule; takes trains away when the config asks for fewer. One train is prepared at a
- * time, and only while the level ticks its block entities: a line's stations join the track graph from their ticks.
+ * its stations and gives it a schedule; takes trains away when the config asks for fewer, and replaces those that
+ * cannot go on. One train is prepared at a time, and only while the level ticks its block entities: a line's stations
+ * join the track graph from their ticks.
  */
 public final class TrainService {
 
@@ -52,7 +55,7 @@ public final class TrainService {
 	private static final int INTERVAL = 20;
 	/** How long a line may take to generate before it is given up and another is picked. */
 	private static final int PREPARE_TIMEOUT_TICKS = 20 * 60 * 10;
-	/** After no line was found, or the world has no network, how long before looking again. */
+	/** After running the trains failed, how long before trying again. */
 	private static final int RETRY_TICKS = 20 * 60 * 5;
 	/** Ticks the line must have been idle before the train is built, so the last stations have their names. */
 	private static final int SETTLE_TICKS = 60;
@@ -77,9 +80,16 @@ public final class TrainService {
 
 	private record LineTicket(long chunk, int radius) {}
 
+	/** What a search for a line depends on besides the plan: the trains wanted and the cells no line may use. */
+	private record Wanted(int regional, boolean colossus, Set<Long> used) {}
+
 	private static Job job;
 	private static long retryAt;
 	private static final Set<LineTicket> releasing = new LinkedHashSet<>();
+	private static final LineSearches<Wanted> searches = new LineSearches<>();
+	private static final Map<UUID, TrainHealth> health = new HashMap<>();
+	/** How often a train had to be replaced on a line, by {@link Lines#key}; the second time the line is skipped. */
+	private static final Map<Long, Integer> lineFailures = new HashMap<>();
 	/** Whether trains wait to be prepared because the level does not tick block entities, to say so once. */
 	private static boolean heldBack;
 	private static final Set<Long> skippedLines = new HashSet<>();
@@ -94,6 +104,9 @@ public final class TrainService {
 	/** A train being prepared: its line is planned, then its track generated, then it is built. */
 	private static final class Job {
 		final int number;
+		final Wanted wanted;
+		/** Whether the search left lines out that failed before, so that finding none says little. */
+		final boolean skippedLines;
 		final CompletableFuture<Lines.Line> planning;
 		Lines.Line line;
 		boolean ticketed;
@@ -106,8 +119,10 @@ public final class TrainService {
 		final Set<Long> ahead = new HashSet<>();
 		int departing;
 
-		Job(int number, CompletableFuture<Lines.Line> planning) {
+		Job(int number, Wanted wanted, boolean skippedLines, CompletableFuture<Lines.Line> planning) {
 			this.number = number;
+			this.wanted = wanted;
+			this.skippedLines = skippedLines;
 			this.planning = planning;
 		}
 
@@ -131,6 +146,7 @@ public final class TrainService {
 		} catch (RuntimeException e) {
 			LOGGER.error("Running the network's trains failed", e);
 			cancel(level);
+			searches.forget();
 			retryAt = level.getGameTime() + RETRY_TICKS;
 		}
 	}
@@ -139,6 +155,9 @@ public final class TrainService {
 		job = null;
 		retryAt = 0;
 		releasing.clear();
+		searches.forget();
+		health.clear();
+		lineFailures.clear();
 		heldBack = false;
 		skippedLines.clear();
 		skippedCells.clear();
@@ -176,8 +195,12 @@ public final class TrainService {
 			}
 
 		boolean awake = RailRuntime.ticksBlockEntities(level);
-		if (awake)
+		if (awake) {
 			heldBack = false;
+			mend(level, records);
+		} else
+			// nothing off the graph comes back while the level sleeps, and no train could be built in its place
+			health.clear();
 
 		if (job != null && (job.colossus() ? !colossus : job.number > regional)) {
 			cancel(level);
@@ -201,6 +224,10 @@ public final class TrainService {
 					holdBack();
 				return;
 			}
+			Wanted wanted = new Wanted(regional, colossus, used(records));
+			// a train gone or another config may have opened a line
+			if (searches.changed(wanted))
+				retryAt = 0;
 			if (level.getGameTime() < retryAt)
 				return;
 			int number = needed(records, regional, colossus);
@@ -212,7 +239,7 @@ public final class TrainService {
 			limits(colossusLimit, regionalLimit);
 			if (number < 0 || regionalLimit != null)
 				return;
-			start(level, plan, records, number);
+			start(level, plan, wanted, number);
 			return;
 		}
 		advance(level, records);
@@ -223,6 +250,57 @@ public final class TrainService {
 			LOGGER.info("Nobody is online, so stations do not tick and cannot join the track graph; the network's "
 				+ "trains are prepared once somebody is");
 		heldBack = true;
+	}
+
+	/**
+	 * Takes away the trains that cannot go on by themselves, for {@link #needed} to have them built again: on the same
+	 * line first, on another once that happened twice. A train whose schedule a player replaced, removed or paused
+	 * is theirs to look after.
+	 */
+	private static void mend(ServerLevel level, TrainRecords records) {
+		List<TrainRecords.Entry> entries = records.entries();
+		health.keySet().removeIf(id -> entries.stream().noneMatch(e -> e.train().equals(id)));
+		for (TrainRecords.Entry e : entries) {
+			Train train = Create.RAILWAYS.trains.get(e.train());
+			Schedule schedule = train == null ? null : train.runtime.getSchedule();
+			if (schedule == null || !train.runtime.isAutoSchedule || train.runtime.paused
+				|| !ours(schedule, e.stops(), e.dwell())) {
+				health.remove(e.train());
+				continue;
+			}
+			boolean offTrack = train.derailed || train.graph == null;
+			String ailment = health.computeIfAbsent(e.train(), id -> new TrainHealth()).ailment(level.getGameTime(),
+				offTrack, offTrack ? null : missingStop(train.graph, e.stops()), train.runtime.currentEntry,
+				e.dwell() * 20);
+			if (ailment == null)
+				continue;
+			LOGGER.warn("{} {}; another takes its place", label(e.number()), ailment);
+			long line = Lines.key(e.cells()[0], e.cells()[e.cells().length - 1]);
+			if (lineFailures.merge(line, 1, Integer::sum) >= 2)
+				skippedLines.add(line);
+			takeAway(records, e);
+			health.remove(e.train());
+		}
+	}
+
+	/** A stop that no station on the graph is called, or null. */
+	private static String missingStop(TrackGraph graph, List<String> stops) {
+		Set<String> names = new HashSet<>();
+		for (GlobalStation station : graph.getPoints(EdgePointType.STATION))
+			names.add(station.name);
+		for (String stop : stops)
+			if (!names.contains(stop))
+				return stop;
+		return null;
+	}
+
+	/** The cells no new line may use: those of the running trains' lines and those no train can run through. */
+	private static Set<Long> used(TrainRecords records) {
+		Set<Long> used = new HashSet<>(skippedCells);
+		for (TrainRecords.Entry e : records.entries())
+			for (long cell : e.cells())
+				used.add(cell);
+		return used;
 	}
 
 	private static void limits(String colossus, String regional) {
@@ -254,19 +332,15 @@ public final class TrainService {
 		return colossusMissing ? 0 : -1;
 	}
 
-	private static void start(ServerLevel level, NetworkPlan plan, TrainRecords records, int number) {
-		Set<Long> used = new HashSet<>();
-		for (TrainRecords.Entry e : records.entries())
-			for (long cell : e.cells())
-				used.add(cell);
-		used.addAll(skippedCells);
+	private static void start(ServerLevel level, NetworkPlan plan, Wanted wanted, int number) {
+		Set<Long> used = wanted.used();
 		Set<Long> skipped = Set.copyOf(skippedLines);
 		BlockPos spawn = level.getSharedSpawnPos();
 		int scx = NetworkPlan.cellOf(spawn.getX());
 		int scz = NetworkPlan.cellOf(spawn.getZ());
 		boolean colossus = number == 0;
-		job = new Job(number, CompletableFuture.supplyAsync(() -> Lines.find(plan, scx, scz, colossus, used, skipped),
-			PlanAhead.executor()));
+		job = new Job(number, wanted, !skipped.isEmpty(), CompletableFuture.supplyAsync(() -> Lines.find(plan, scx,
+			scz, colossus, used, skipped), PlanAhead.executor()));
 	}
 
 	private static void advance(ServerLevel level, TrainRecords records) {
@@ -283,12 +357,13 @@ public final class TrainService {
 			}
 			if (line == null) {
 				problem("No line was found for " + label(j.number) + " within " + Lines.MAX_RING
-					+ " cells of the spawn; looking again in a few minutes");
+					+ " cells of the spawn; looking again from time to time");
 				lastFailed = j.number;
 				job = null;
-				retryAt = level.getGameTime() + RETRY_TICKS;
+				retryAt = level.getGameTime() + searches.foundNone(j.wanted, !j.skippedLines);
 				// what made those lines fail, a player on the track or a busy server, may be gone by then
 				skippedLines.clear();
+				lineFailures.clear();
 				return;
 			}
 			j.line = line;
