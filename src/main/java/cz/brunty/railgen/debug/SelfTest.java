@@ -398,13 +398,23 @@ public final class SelfTest {
 		finish(level, passed);
 	}
 
-	/** Ends a test; a server started only to run it stops, and its process exits with 0 only if the test passed. */
+	/**
+	 * Ends a test; a server started only to run it stops, and its process exits with 0 only if the test passed. With
+	 * {@code -Drailgen.selftest=crash} a test that passed ends as a crash at the worst moment would: the chunks are on
+	 * disk, saying their track has joined Create's graph, and neither the graph nor the record of those chunks is.
+	 * The self test run again on that world has to pass.
+	 */
 	static void finish(ServerLevel level, boolean passed) {
-		if (System.getProperty("railgen.selftest.exit") != null) {
-			exitCode = passed ? 0 : 1;
-			LOGGER.info("Test finished ({}), stopping the server", passed ? "pass" : "fail");
-			level.getServer().halt(false);
+		if (System.getProperty("railgen.selftest.exit") == null)
+			return;
+		exitCode = passed ? 0 : 1;
+		if (passed && "crash".equals(System.getProperty("railgen.selftest"))) {
+			LOGGER.info("Test finished (pass); saving the chunks and killing the server without its other data");
+			level.getChunkSource().save(true);
+			Runtime.getRuntime().halt(0);
 		}
+		LOGGER.info("Test finished ({}), stopping the server", passed ? "pass" : "fail");
+		level.getServer().halt(false);
 	}
 
 	public static int exitCode() {

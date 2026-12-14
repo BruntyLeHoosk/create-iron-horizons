@@ -90,6 +90,7 @@ public final class RailgenCommands {
 					.executes(ctx -> teleport(ctx, StringArgumentType.getString(ctx, "station")))))
 			.then(Commands.literal("trains").executes(RailgenCommands::trains))
 			.then(Commands.literal("stats").requires(s -> s.hasPermission(2)).executes(RailgenCommands::stats))
+			.then(Commands.literal("regraph").requires(s -> s.hasPermission(2)).executes(RailgenCommands::regraph))
 			.then(Commands.literal("selftest").requires(s -> s.hasPermission(2))
 				.executes(ctx -> selftest(ctx, false))
 				.then(Commands.literal("repair").executes(ctx -> selftest(ctx, true)))));
@@ -100,13 +101,14 @@ public final class RailgenCommands {
 	private static final String[][] HELP = { { "map [station]", "map" }, { "nearest", "nearest" },
 		{ "stations [radius]", "stations" }, { "info", "info" }, { "locate <station>", "locate" },
 		{ "route \"<from>\" \"<to>\"", "route" }, { "tp <station>", "tp" }, { "trains", "trains" }, { "stats", "stats" },
-		{ "selftest [repair]", "selftest" } };
+		{ "regraph", "regraph" }, { "selftest [repair]", "selftest" } };
 
 	private static int help(CommandContext<CommandSourceStack> ctx) {
 		CommandSourceStack source = ctx.getSource();
 		MutableComponent text = Chat.title("railgen.help.title");
 		for (String[] entry : HELP) {
-			boolean op = entry[1].equals("tp") || entry[1].equals("stats") || entry[1].equals("selftest");
+			boolean op = entry[1].equals("tp") || entry[1].equals("stats") || entry[1].equals("regraph")
+				|| entry[1].equals("selftest");
 			if (op && !source.hasPermission(2))
 				continue;
 			String usage = "/railgen " + entry[0];
@@ -400,7 +402,7 @@ public final class RailgenCommands {
 		return 1;
 	}
 
-	// ---- stats and selftest ----------------------------------------------------------------------------------------
+	// ---- stats, regraph and selftest -------------------------------------------------------------------------------
 
 	private static int stats(CommandContext<CommandSourceStack> ctx) {
 		CommandSourceStack source = ctx.getSource();
@@ -418,6 +420,13 @@ public final class RailgenCommands {
 		text.append(Component.literal("\n  ")).append(Chat.muted("railgen.chat.stats.terrain",
 			String.format(Locale.ROOT, "%,d", s.terrainColumns())));
 		source.sendSuccess(() -> text, false);
+		return 1;
+	}
+
+	private static int regraph(CommandContext<CommandSourceStack> ctx) {
+		CommandSourceStack source = ctx.getSource();
+		int[] forgotten = RailRuntime.regraph(source.getServer().overworld());
+		source.sendSuccess(() -> Chat.text("railgen.chat.regraph", forgotten[0], forgotten[1]), true);
 		return 1;
 	}
 

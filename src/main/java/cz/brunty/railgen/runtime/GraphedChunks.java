@@ -23,7 +23,7 @@ public final class GraphedChunks extends SavedData {
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
 
 	private final LongOpenHashSet chunks;
-	private final boolean complete;
+	private boolean complete;
 
 	private GraphedChunks(LongOpenHashSet chunks, boolean complete) {
 		this.chunks = chunks;
@@ -66,6 +66,18 @@ public final class GraphedChunks extends SavedData {
 	/** Whether every chunk on the graph is listed, so a chunk that is not listed is certainly not on it. */
 	boolean complete() {
 		return complete;
+	}
+
+	/**
+	 * Empties the record and returns what it listed. Every chunk then counts as off the graph, whatever its saved
+	 * data says, so the record is complete from here on.
+	 */
+	long[] forget() {
+		long[] listed = chunks.toLongArray();
+		chunks.clear();
+		complete = true;
+		setDirty();
+		return listed;
 	}
 
 	/** The number of chunks listed and whether the list is complete, for a status report. */

@@ -36,6 +36,7 @@
   "railgen.help.route": "nejkratší cesta po síti",
   "railgen.help.tp": "teleport na nástupiště stanice",
   "railgen.help.stats": "co právě dělá plánovač",
+  "railgen.help.regraph": "znovu napojí všechny vygenerované koleje na graf Create",
   "railgen.help.selftest": "postaví a zkontroluje síť u spawnu",
   "railgen.help.key": "Mapu otevřeš klávesou N; změnit ji jde v Ovládání.",
 
@@ -73,6 +74,7 @@
   "railgen.chat.stats.threads": "Plánovací vlákna: vytížených %s z %s, čekajících úloh: %s",
   "railgen.chat.stats.graph": "Graf Create: napojených chunků %s, ve frontě %s, čeká na souseda %s, stanic k pojmenování %s",
   "railgen.chat.stats.terrain": "Uložených sloupců terénu: %s",
+  "railgen.chat.regraph": "Chunků s kolejemi, které se už nepočítají za napojené na graf Create: %s. Načtených, které se napojují hned: %s; ostatní se napojí při příštím načtení.",
 
   "railgen.map.title": "Železniční síť",
   "railgen.map.counts": "Stanice: %s · tratě: %s · vlaky: %s",

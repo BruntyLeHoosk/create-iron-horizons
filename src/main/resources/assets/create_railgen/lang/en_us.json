@@ -36,6 +36,7 @@
   "railgen.help.route": "the shortest journey along the network",
   "railgen.help.tp": "teleport to a station's platform",
   "railgen.help.stats": "what the planner is doing",
+  "railgen.help.regraph": "join all generated track to Create's graph again",
   "railgen.help.selftest": "build and check the network near spawn",
   "railgen.help.key": "Press N to open the map; change the key under Controls.",
 
@@ -73,6 +74,7 @@
   "railgen.chat.stats.threads": "Planning threads: %s of %s busy, %s tasks waiting",
   "railgen.chat.stats.graph": "Create graph: %s chunks joined, %s queued, %s waiting for a neighbour, %s stations to name",
   "railgen.chat.stats.terrain": "Terrain columns cached: %s",
+  "railgen.chat.regraph": "Chunks of track no longer counted as joined to Create's graph: %s. Loaded, joining again now: %s; the others join when they are next loaded.",
 
   "railgen.map.title": "Railway network",
   "railgen.map.counts": "Stations: %s · lines: %s · trains: %s",

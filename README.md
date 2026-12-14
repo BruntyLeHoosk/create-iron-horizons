@@ -100,6 +100,9 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 - `/railgen tp <station>` (operator) – teleport to a station's platform.
 - `/railgen trains` – the trains the mod runs, their lines and where they are.
 - `/railgen stats` (operator) – what the planner and the graph builder are doing.
+- `/railgen regraph` (operator) – joins all generated track to Create's graph again, the loaded chunks at once and
+  the others as they load: for a world whose Create track data was lost or reset while the track stayed. The mod does
+  this by itself when it finds no graph at all.
 - `/railgen selftest [repair]` (operator) – generates the station nearest to spawn with its routes, checks every
   track block, the curves, that the stations are connected on Create's graph and named, and writes route maps into
   `railgen-selftest/` in the server directory.
@@ -111,6 +114,7 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 ./gradlew runServer     # dedicated server in run/server
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
+./gradlew runSelftest -PselftestMode=crash    # ends like a crash: chunks saved, Create's graph not; run runSelftest again on that world
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the

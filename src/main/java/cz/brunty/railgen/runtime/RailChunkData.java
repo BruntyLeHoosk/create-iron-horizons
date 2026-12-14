@@ -15,7 +15,8 @@ import net.minecraft.nbt.CompoundTag;
  * @param propagated whether the graph has been built from this chunk's track
  * @param gauge      columns of the cleared loading gauge, see {@link #gaugeColumn}, swept once more when the chunk
  *                   is first loaded because neighbouring chunks may still grow trees into it
- * @param stations   station blocks still waiting for their names
+ * @param stations   station blocks with the names the plan gives them; kept, because Create holds a station's name
+ *                   only in its graph and a station that joins the graph anew has lost it
  * @param track      every track block of the chunk as generated ({@code pos}, {@code state} and the block entity data
  *                   {@code be} where it has some), restored when the chunk is first loaded if a neighbouring chunk's
  *                   features, generated later, built over it
@@ -68,7 +69,7 @@ public record RailChunkData(List<Long> starts, boolean propagated, List<Integer>
 		return new RailChunkData(starts, true, List.of(), stations, List.of());
 	}
 
-	public RailChunkData withStationNamed(long pos) {
+	public RailChunkData withoutStation(long pos) {
 		return new RailChunkData(starts, propagated, gauge, stations.stream().filter(s -> s.pos() != pos).toList(), track);
 	}
 }
