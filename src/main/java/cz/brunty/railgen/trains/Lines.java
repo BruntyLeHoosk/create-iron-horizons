@@ -48,6 +48,15 @@ public final class Lines {
 		public long key() {
 			return Lines.key(stops.getFirst().cell(), stops.getLast().cell());
 		}
+
+		public List<String> names() {
+			return stops.stream().map(Stop::name).toList();
+		}
+
+		/** The cell of every stop, in the order of {@link #names}. */
+		public long[] cells() {
+			return stops.stream().mapToLong(Stop::cell).toArray();
+		}
 	}
 
 	private Lines() {}

@@ -29,12 +29,15 @@ import com.simibubi.create.content.trains.station.GlobalStation;
 import com.simibubi.create.content.trains.station.StationBlockEntity;
 
 import cz.brunty.railgen.RailgenConfig;
+import cz.brunty.railgen.command.Chat;
+import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.runtime.PlanAhead;
 import cz.brunty.railgen.runtime.RailRuntime;
 import cz.brunty.railgen.world.Plans;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
@@ -403,10 +406,9 @@ public final class TrainService {
 		try {
 			Train train = build(level, j, stations);
 			int dwell = RailgenConfig.DWELL_SECONDS.get();
-			List<String> stops = j.line.stops().stream().map(Lines.Stop::name).toList();
+			List<String> stops = j.line.names();
 			train.runtime.setSchedule(schedule(stops, dwell, j.firstEntry), true);
-			long[] cells = j.line.stops().stream().mapToLong(Lines.Stop::cell).toArray();
-			records.add(new TrainRecords.Entry(train.id, j.number, stops, cells, dwell));
+			records.add(new TrainRecords.Entry(train.id, j.number, stops, j.line.cells(), dwell));
 			LOGGER.info("{} runs between {}", label(j.number), names(j.line));
 			lastProblem = null;
 			lastFailed = -1;
@@ -593,8 +595,7 @@ public final class TrainService {
 	}
 
 	public static Component name(int number) {
-		return number == 0 ? Component.translatableWithFallback("railgen.train.colossus", "The Colossus")
-			: Component.translatableWithFallback("railgen.train.regional", "Regional %s", number);
+		return number == 0 ? Chat.tr("railgen.train.colossus") : Chat.tr("railgen.train.regional", number);
 	}
 
 	private static String label(int number) {
@@ -602,7 +603,7 @@ public final class TrainService {
 	}
 
 	private static String names(Lines.Line line) {
-		return String.join(", ", line.stops().stream().map(Lines.Stop::name).toList());
+		return String.join(", ", line.names());
 	}
 
 	private static void takeAway(TrainRecords records, TrainRecords.Entry e) {
@@ -692,29 +693,52 @@ public final class TrainService {
 		return job != null && job.train == null;
 	}
 
-	/** The trains of the mod and the one being prepared, for {@code /railgen trains}. */
+	/** The trains of the mod and the one being prepared, for {@code /railgen trains}; stations link to the map. */
 	public static List<Component> status(ServerLevel level) {
+		NetworkPlan plan = Plans.get(level);
 		List<Component> lines = new ArrayList<>();
 		for (TrainRecords.Entry e : TrainRecords.of(level).entries()) {
 			Train train = Create.RAILWAYS.trains.get(e.train());
-			Component where = train == null ? Component.translatable("railgen.map.train.gone")
-				: train.derailed ? Component.translatable("railgen.map.train.derailed")
-				: train.getCurrentStation() != null
-					? Component.translatable("railgen.map.train.at", train.getCurrentStation().name)
-				: train.navigation.destination != null
-					? Component.translatable("railgen.map.train.to", train.navigation.destination.name)
-				: Component.translatable("railgen.map.train.idle");
-			lines.add(Component.translatable("railgen.chat.trains.train", name(e.number()),
-				String.join(" – ", e.stops()), where));
+			GlobalStation at = train == null ? null : train.getCurrentStation();
+			GlobalStation to = train == null ? null : train.navigation.destination;
+			Component where = train == null ? Chat.tr("railgen.map.train.gone")
+				: train.derailed ? Chat.tr("railgen.map.train.derailed")
+				: at != null ? Chat.tr("railgen.map.train.at", stop(plan, e.stops(), e.cells(), at.name))
+				: to != null ? Chat.tr("railgen.map.train.to", stop(plan, e.stops(), e.cells(), to.name))
+				: Chat.tr("railgen.map.train.idle");
+			lines.add(Chat.tr("railgen.chat.trains.train", name(e.number()), stops(plan, e.stops(), e.cells()), where));
 		}
 		Job j = job;
 		if (j != null && j.train == null)
-			lines.add(j.line == null ? Component.translatable("railgen.chat.trains.looking", name(j.number))
-				: Component.translatable("railgen.chat.trains.preparing", name(j.number), names(j.line), j.ticks / 20));
+			lines.add(j.line == null ? Chat.tr("railgen.chat.trains.looking", name(j.number))
+				: Chat.tr("railgen.chat.trains.preparing", name(j.number), stops(plan, j.line.names(), j.line.cells()),
+					j.ticks / 20));
 		if (limitProblem != null)
 			lines.add(Component.literal(limitProblem));
 		if (lastProblem != null)
 			lines.add(Component.literal(lastProblem));
 		return lines;
+	}
+
+	/** The stops of a line in their order, each a link to its station on the map. */
+	static Component stops(NetworkPlan plan, List<String> names, long[] cells) {
+		MutableComponent line = Component.empty();
+		for (String name : names) {
+			if (!line.getSiblings().isEmpty())
+				line.append(" – ");
+			line.append(stop(plan, names, cells, name));
+		}
+		return line;
+	}
+
+	/**
+	 * The stop called {@code name} as a link to its station on the map; the bare name where the line has no such stop,
+	 * as for a station a player sent the train to, or the plan no station in the stop's cell.
+	 */
+	static Component stop(NetworkPlan plan, List<String> names, long[] cells, String name) {
+		int at = names.indexOf(name);
+		Hub hub = plan == null || at < 0 || at >= cells.length ? null
+			: plan.hub(ChunkPos.getX(cells[at]), ChunkPos.getZ(cells[at]));
+		return hub == null ? Component.literal(name) : Chat.station(hub);
 	}
 }
