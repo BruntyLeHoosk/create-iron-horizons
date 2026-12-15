@@ -232,8 +232,8 @@ final class EarthworkMetrics {
 	}
 
 	/**
-	 * A railing block joined to nothing: alone if no other railing block is near, unjoined if one touches it, even
-	 * only at a corner, and they still did not join.
+	 * A railing block joined to nothing: unjoined if another block of the same railing touches it, even only at a
+	 * corner, and they still did not join; alone otherwise, as where a railing steps up or meets one of another kind.
 	 */
 	private void post(int x, int y, int z) {
 		BlockState state = level.getBlockState(at.set(x, y, z));
@@ -241,7 +241,7 @@ final class EarthworkMetrics {
 			return;
 		for (int dx = -1; dx <= 1; dx++)
 			for (int dz = -1; dz <= 1; dz++)
-				if ((dx != 0 || dz != 0) && railing(level.getBlockState(at.set(x + dx, y, z + dz)))) {
+				if ((dx != 0 || dz != 0) && level.getBlockState(at.set(x + dx, y, z + dz)).is(state.getBlock())) {
 					loosePosts++;
 					if (firstLoosePost == null)
 						firstLoosePost = x + " " + y + " " + z;
