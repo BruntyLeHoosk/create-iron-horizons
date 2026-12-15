@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -40,12 +41,13 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  * A development check of the trains, for a server started with {@code -Drailgen.traintest}: it draws the train
  * designs into {@code railgen-traintest/}, sees that no train is prepared while nobody is online, then keeps the level
  * awake and waits until the trains of the config run and each has gone round its whole schedule back to where it was
- * built, and stops the server with PASS or FAIL in the log.
+ * built, then crashes one and waits until the train that takes its place has called at a second stop, and stops the
+ * server with PASS or FAIL in the log.
  */
 public final class TrainTest {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
-	private static final int TIMEOUT_TICKS = 20 * 60 * 30;
+	private static final int TIMEOUT_TICKS = 20 * 60 * 40;
 	/** This long the test first leaves the server as it starts: with nobody online, no train may be prepared. */
 	private static final int ASLEEP_TICKS = 20 * 40;
 	private static final int REPORT_TICKS = 20 * 30;
@@ -58,6 +60,9 @@ public final class TrainTest {
 	private final Map<UUID, List<String>> calls = new HashMap<>();
 	/** The trains that have been round their line once; they need not be back at the start at the same time. */
 	private final Set<UUID> roundTrips = new HashSet<>();
+	/** The train the test crashed once every train had gone round its line, and its number. */
+	private UUID crashed;
+	private int crashedNumber;
 	private ChunkPos keptAwake;
 	private TickWatchdog watchdog;
 	private int ticks;
@@ -169,7 +174,19 @@ public final class TrainTest {
 		}
 		int expected = !RailgenConfig.TRAINS.get() ? 0
 			: RailgenConfig.REGIONAL_TRAINS.get() + (RailgenConfig.COLOSSUS.get() ? 1 : 0);
-		boolean done = entries.size() == expected && entries.stream().allMatch(e -> roundTrips.contains(e.train()));
+		boolean allRound = entries.size() == expected && entries.stream().allMatch(e -> roundTrips.contains(e
+			.train()));
+		if (allRound && crashed == null && expected > 0) {
+			TrainRecords.Entry last = entries.stream().max(Comparator.comparingInt(TrainRecords.Entry::number))
+				.orElseThrow();
+			crashed = last.train();
+			crashedNumber = last.number();
+			LOGGER.info("Train test: every train has gone round its line; crashing {}, which has to be replaced",
+				TrainService.name(last.number()).getString());
+			Create.RAILWAYS.trains.get(crashed).crash();
+			return;
+		}
+		boolean done = expected == 0 ? entries.isEmpty() : crashed != null && replaced(entries);
 		if (done || ticks > TIMEOUT_TICKS) {
 			for (Component line : TrainService.status(level))
 				LOGGER.info("Train test: {}", line.getString());
@@ -190,6 +207,12 @@ public final class TrainTest {
 			release();
 			SelfTest.finish(level, done && !stalled);
 		}
+	}
+
+	/** The train that took the crashed one's place has left the station it was built at and called at another. */
+	private boolean replaced(List<TrainRecords.Entry> entries) {
+		return entries.stream().anyMatch(e -> e.number() == crashedNumber && !e.train().equals(crashed)
+			&& calls.getOrDefault(e.train(), List.of()).size() > 1);
 	}
 
 	/** The train has called at every stop of its schedule and come back to the station it was built at. */

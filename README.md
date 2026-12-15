@@ -115,7 +115,7 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
 ./gradlew runSelftest -PselftestMode=crash    # ends like a crash: chunks saved, Create's graph not; run runSelftest again on that world
-./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
+./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line and a crashed one is replaced, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the
                         # self test wrote, saving run/screenshots/tour-*.png, then quits
