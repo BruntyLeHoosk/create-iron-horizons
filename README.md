@@ -133,7 +133,9 @@ distances in the overworld.
 - `/railgen stats` (operator) – what the planner and the graph builder are doing.
 - `/railgen regraph` (operator) – joins all generated track to Create's graph again, the loaded chunks at once and
   the others as they load: for a world whose Create track data was lost or reset while the track stayed. The mod does
-  this by itself when it finds no graph at all.
+  this by itself when the world starts with no graph at all, and gives the stations their planned names again. Track
+  that players laid in chunks without generated track joins again only as they place or break it, and a portal joins
+  again on its own.
 - `/railgen selftest [repair]` (operator) – generates the station nearest to spawn with its routes, checks every
   track block, the curves, that the stations are connected on Create's graph and named, and writes route maps into
   `railgen-selftest/` in the server directory.
@@ -145,7 +147,9 @@ distances in the overworld.
 ./gradlew runServer     # dedicated server in run/server
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
-./gradlew runSelftest -PselftestMode=crash    # ends like a crash: chunks saved, Create's graph not; run runSelftest again on that world
+./gradlew runSelftest -PselftestMode=crash    # ends like a crash: chunks saved, Create's graph not, and every second station
+                                              # of a chunk left out of its records as version 0.1.0 did; run runSelftest
+                                              # again on that world
 ./gradlew runSelftest -PselftestMode=survey   # plans 11x11 cells around spawn by every version of the planning rules
                                               # without generating them, and writes tables of what the stations and
                                               # routes are like and what planning costs, with an overview image, into

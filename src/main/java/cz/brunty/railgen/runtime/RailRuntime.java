@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +20,9 @@ import com.simibubi.create.content.trains.track.ITrackBlock;
 import com.simibubi.create.content.trains.track.TrackPropagator;
 
 import cz.brunty.railgen.CreateRailgen;
+import cz.brunty.railgen.plan.HubPlan;
+import cz.brunty.railgen.plan.NetworkPlan;
+import cz.brunty.railgen.world.Plans;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -62,6 +66,9 @@ public final class RailRuntime {
 	private static final Set<Long> queued = new HashSet<>();
 	/** Stations waiting to join the graph, by their position, so that they can be named. */
 	private static final Map<BlockPos, PendingName> naming = new HashMap<>();
+	/** Chunks whose stations are looked up in the plan, as their data does not list them all; once per run. */
+	private static final Set<Long> lookedUp = new HashSet<>();
+	private static final Map<Long, CompletableFuture<List<RailChunkData.Station>>> lookups = new HashMap<>();
 	/** Chunks that must put track back beside a neighbour that is not loaded yet; they are tried again now and then. */
 	private static final Set<Long> waiting = new HashSet<>();
 	/** Chunks whose track waits for the chunks on the graph beside it, which were asked for; tried again with those. */
@@ -121,6 +128,7 @@ public final class RailRuntime {
 			}
 		}
 		PropagationGuard.settle(level);
+		takeLookups(level);
 		nameStations(level);
 	}
 
@@ -128,6 +136,8 @@ public final class RailRuntime {
 		queue.clear();
 		queued.clear();
 		naming.clear();
+		lookedUp.clear();
+		lookups.clear();
 		waiting.clear();
 		asked.clear();
 		graphMaybeLost = false;
@@ -198,8 +208,8 @@ public final class RailRuntime {
 	 * never be loaded.
 	 */
 	public static boolean idle(ServerLevel level) {
-		return queue.isEmpty() && asked.isEmpty() && !PropagationGuard.settling() && (!ticksBlockEntities(level)
-			|| naming.values().stream().noneMatch(p -> level.shouldTickBlocksAt(p.chunk)));
+		return queue.isEmpty() && asked.isEmpty() && lookups.isEmpty() && !PropagationGuard.settling()
+			&& (!ticksBlockEntities(level) || naming.values().stream().noneMatch(p -> level.shouldTickBlocksAt(p.chunk)));
 	}
 
 	/**
@@ -255,6 +265,7 @@ public final class RailRuntime {
 				LOGGER.warn("Connecting the track of chunk {} to Create's graph took {} ms", pos, millis);
 		}
 		queueNames(chunk, data);
+		lookUpStations(level, chunk, data);
 	}
 
 	/**
@@ -364,6 +375,65 @@ public final class RailRuntime {
 				&& !DEFAULT_STATION_NAME.equals(be.getStation().name))
 				continue;
 			naming.putIfAbsent(at, new PendingName(chunk.getPos().toLong(), station.name(), new int[1]));
+		}
+	}
+
+	/**
+	 * Looks up the stations of a chunk in the plan once its data does not list all its stations, as version 0.1.0 left
+	 * it, so that they get their names back after Create lost them. A station somebody built there stays unlisted.
+	 */
+	private static void lookUpStations(ServerLevel level, LevelChunk chunk, RailChunkData data) {
+		long key = chunk.getPos().toLong();
+		NetworkPlan plan = Plans.get(level);
+		if (plan == null || lookedUp.contains(key))
+			return;
+		boolean unlisted = false;
+		for (BlockEntity be : chunk.getBlockEntities().values())
+			if (be instanceof StationBlockEntity && data.stations().stream().noneMatch(s -> s.pos() == be.getBlockPos()
+				.asLong()))
+				unlisted = true;
+		if (!unlisted)
+			return;
+		lookedUp.add(key);
+		ChunkPos pos = chunk.getPos();
+		lookups.put(key, CompletableFuture.supplyAsync(() -> {
+			HubPlan hub = plan.hubPlan(NetworkPlan.cellOf(pos.getMinBlockX()), NetworkPlan.cellOf(pos.getMinBlockZ()));
+			return hub == null ? List.<RailChunkData.Station>of() : RailChunkData.stationsIn(hub, pos.x, pos.z);
+		}, PlanAhead.executor()));
+	}
+
+	/** Adds the stations the plan has for a chunk and that stand there to its data, and has them named. */
+	private static void takeLookups(ServerLevel level) {
+		for (Iterator<Map.Entry<Long, CompletableFuture<List<RailChunkData.Station>>>> it = lookups.entrySet()
+			.iterator(); it.hasNext(); ) {
+			Map.Entry<Long, CompletableFuture<List<RailChunkData.Station>>> entry = it.next();
+			if (!entry.getValue().isDone())
+				continue;
+			it.remove();
+			ChunkPos pos = new ChunkPos(entry.getKey());
+			LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+			RailChunkData data = chunk == null ? null : chunk.getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
+			if (data == null) {
+				lookedUp.remove(entry.getKey());
+				continue;
+			}
+			List<RailChunkData.Station> planned;
+			try {
+				planned = entry.getValue().join();
+			} catch (RuntimeException e) {
+				LOGGER.error("Looking up the stations of chunk {} in the plan failed", pos, e);
+				continue;
+			}
+			// a station somebody took away is not missing
+			RailChunkData with = data.withStations(planned.stream().filter(s -> chunk.getBlockEntity(BlockPos.of(s
+				.pos())) instanceof StationBlockEntity).toList());
+			if (with == data)
+				continue;
+			chunk.setData(CreateRailgen.RAIL_CHUNK, with);
+			chunk.setUnsaved(true);
+			LOGGER.info("Chunk {} did not list {} of its stations; their names come from the plan", pos,
+				with.stations().size() - data.stations().size());
+			queueNames(chunk, with);
 		}
 	}
 

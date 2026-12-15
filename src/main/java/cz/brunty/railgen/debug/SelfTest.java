@@ -30,6 +30,7 @@ import com.simibubi.create.content.trains.track.BezierConnection;
 import com.simibubi.create.content.trains.track.TrackBlock;
 import com.simibubi.create.content.trains.track.TrackBlockEntity;
 
+import cz.brunty.railgen.CreateRailgen;
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.HubPlan;
@@ -37,6 +38,7 @@ import cz.brunty.railgen.plan.Layout;
 import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.plan.Route;
 import cz.brunty.railgen.runtime.GraphedChunks;
+import cz.brunty.railgen.runtime.RailChunkData;
 import cz.brunty.railgen.runtime.RailRuntime;
 import cz.brunty.railgen.trains.TrainRecords;
 import cz.brunty.railgen.world.PathModel;
@@ -416,6 +418,8 @@ public final class SelfTest {
 
 	private void stop(boolean passed) {
 		watchdog.stop();
+		if (passed && crashing())
+			dropNamedStations();
 		for (long c : setup.chunks()) {
 			ChunkPos pos = new ChunkPos(c);
 			level.getChunkSource().removeRegionTicket(ACTIVE, pos, 2, pos, true);
@@ -435,13 +439,37 @@ public final class SelfTest {
 	static void finish(ServerLevel level, boolean passed) {
 		if (System.getProperty("railgen.selftest.exit") == null)
 			return;
-		if (passed && "crash".equals(System.getProperty("railgen.selftest"))) {
+		if (passed && crashing()) {
 			LOGGER.info("Test finished (pass); saving the chunks and killing the server without its other data");
 			crash(level);
 		}
 		exitCode = passed ? 0 : 1;
 		LOGGER.info("Test finished ({}), stopping the server", passed ? "pass" : "fail");
 		level.getServer().halt(false);
+	}
+
+	private static boolean crashing() {
+		return "crash".equals(System.getProperty("railgen.selftest"));
+	}
+
+	/**
+	 * Version 0.1.0 dropped a station from its chunk's data once it had named it. Before a crash the test drops every
+	 * second station of each chunk the same way, so the run after it also has to find names in the plan.
+	 */
+	private void dropNamedStations() {
+		for (long c : setup.chunks()) {
+			LevelChunk chunk = level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c));
+			RailChunkData data = chunk == null ? null : chunk.getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
+			if (data == null)
+				continue;
+			RailChunkData kept = data;
+			for (int i = 1; i < data.stations().size(); i += 2)
+				kept = kept.withoutStation(data.stations().get(i).pos());
+			if (kept != data) {
+				chunk.setData(CreateRailgen.RAIL_CHUNK, kept);
+				chunk.setUnsaved(true);
+			}
+		}
 	}
 
 	/**

@@ -1,10 +1,13 @@
 package cz.brunty.railgen.runtime;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
+import cz.brunty.railgen.plan.HubPlan;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 
 /**
@@ -16,7 +19,8 @@ import net.minecraft.nbt.CompoundTag;
  * @param gauge      columns of the cleared loading gauge, see {@link #gaugeColumn}, swept once more when the chunk
  *                   is first loaded because neighbouring chunks may still grow trees into it
  * @param stations   station blocks with the names the plan gives them; kept, because Create holds a station's name
- *                   only in its graph and a station that joins the graph anew has lost it
+ *                   only in its graph and a station that joins the graph anew has lost it. Version 0.1.0 dropped a
+ *                   station once it was named; such stations are looked up in the plan again
  * @param track      every track block of the chunk as generated ({@code pos}, {@code state} and the block entity data
  *                   {@code be} where it has some), restored when the chunk is first loaded if a neighbouring chunk's
  *                   features, generated later, built over it
@@ -71,5 +75,25 @@ public record RailChunkData(List<Long> starts, boolean propagated, List<Integer>
 
 	public RailChunkData withoutStation(long pos) {
 		return new RailChunkData(starts, propagated, gauge, stations.stream().filter(s -> s.pos() != pos).toList(), track);
+	}
+
+	/** This data with those of {@code more} that it does not list yet; itself if it lists them all. */
+	public RailChunkData withStations(List<Station> more) {
+		List<Station> all = new ArrayList<>(stations);
+		for (Station station : more)
+			if (all.stream().noneMatch(s -> s.pos() == station.pos()))
+				all.add(station);
+		return all.size() == stations.size() ? this
+			: new RailChunkData(starts, propagated, gauge, List.copyOf(all), track);
+	}
+
+	/** The stations of the hub, for trains bound either way, that stand in chunk (chunkX, chunkZ). */
+	public static List<Station> stationsIn(HubPlan hub, int chunkX, int chunkZ) {
+		List<Station> found = new ArrayList<>();
+		for (HubPlan.StationSpot station : hub.stations())
+			for (HubPlan.StationSpot spot : station.bothWays())
+				if (spot.x() >> 4 == chunkX && spot.z() >> 4 == chunkZ)
+					found.add(new Station(BlockPos.asLong(spot.x(), spot.y(), spot.z()), spot.name()));
+		return found;
 	}
 }
