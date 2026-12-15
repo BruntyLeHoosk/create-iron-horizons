@@ -63,6 +63,8 @@ public final class RailRuntime {
 	private static final Map<BlockPos, PendingName> naming = new HashMap<>();
 	/** Chunks that must put track back beside a neighbour that is not loaded yet; they are tried again now and then. */
 	private static final Set<Long> waiting = new HashSet<>();
+	/** Chunks whose track waits for the chunks on the graph beside it, which were asked for; tried again with those. */
+	private static final Set<Long> asked = new HashSet<>();
 	private static final int WAITING_RETRY_TICKS = 40;
 	/**
 	 * Block changes that reach the clients but no neighbour: notifying a neighbour in a chunk that is not loaded yet
@@ -97,12 +99,13 @@ public final class RailRuntime {
 	public static void onLevelTick(LevelTickEvent.Post event) {
 		if (!(event.getLevel() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD)
 			return;
-		if (!waiting.isEmpty() && level.getGameTime() % WAITING_RETRY_TICKS == 0) {
-			for (long key : waiting)
-				if (queued.add(key))
-					queue.add(key);
-			waiting.clear();
-		}
+		if (level.getGameTime() % WAITING_RETRY_TICKS == 0)
+			for (Set<Long> retried : List.of(waiting, asked)) {
+				for (long key : retried)
+					if (queued.add(key))
+						queue.add(key);
+				retried.clear();
+			}
 		long deadline = System.nanoTime() + TICK_BUDGET_NANOS;
 		for (int done = 0; done < CHUNKS_PER_TICK && !queue.isEmpty() && System.nanoTime() < deadline; done++) {
 			long key = queue.poll();
@@ -113,6 +116,7 @@ public final class RailRuntime {
 				LOGGER.error("Failed to connect the generated track in chunk {}", new ChunkPos(key), e);
 			}
 		}
+		PropagationGuard.settle(level);
 		nameStations(level);
 	}
 
@@ -121,7 +125,9 @@ public final class RailRuntime {
 		queued.clear();
 		naming.clear();
 		waiting.clear();
+		asked.clear();
 		recordChecked = false;
+		PropagationGuard.clear();
 	}
 
 	/**
@@ -136,6 +142,18 @@ public final class RailRuntime {
 		LOGGER.warn("Chunk {} counts as joined to Create's track graph, and Create has no graph: its track data was "
 			+ "lost or reset. The generated track joins it again, {} chunks now and the others as they load", joined,
 			forgotten[1]);
+	}
+
+	/**
+	 * A walk cut the chunk's track off where it was joined to its neighbours: the chunk joins again, now if it is
+	 * loaded, else once it is, which it is asked for.
+	 */
+	static void rejoin(ServerLevel level, long chunk) {
+		GraphedChunks.of(level).cut(chunk);
+		if (level.getChunkSource().getChunkNow(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)) == null)
+			PropagationGuard.ask(level, chunk);
+		else if (queued.add(chunk))
+			queue.add(chunk);
 	}
 
 	/**
@@ -162,12 +180,13 @@ public final class RailRuntime {
 	}
 
 	/**
-	 * No chunk is queued to be connected and no station in a ticking chunk is waiting for its name. Chunks waiting
-	 * for a neighbour do not count: that neighbour may never be loaded.
+	 * No chunk is queued to be connected or waits for the chunks it asked for, and no station in a ticking chunk is
+	 * waiting for its name. Chunks waiting for a neighbour to put track back beside do not count: that neighbour may
+	 * never be loaded.
 	 */
 	public static boolean idle(ServerLevel level) {
-		return queue.isEmpty() && (!ticksBlockEntities(level) || naming.values().stream().noneMatch(p -> level
-			.shouldTickBlocksAt(p.chunk)));
+		return queue.isEmpty() && asked.isEmpty() && !PropagationGuard.settling() && (!ticksBlockEntities(level)
+			|| naming.values().stream().noneMatch(p -> level.shouldTickBlocksAt(p.chunk)));
 	}
 
 	/**
@@ -187,7 +206,7 @@ public final class RailRuntime {
 			return;
 		GraphedChunks graphed = GraphedChunks.of(level);
 		// a world from before the record: the chunk's own word is all there is
-		if (!graphed.complete() && data.propagated())
+		if (!graphed.complete() && data.propagated() && !graphed.mustRejoin(pos.toLong()))
 			graphed.add(pos.toLong());
 		if (!recordChecked && graphed.contains(pos.toLong()) && !data.starts().isEmpty()) {
 			recordChecked = true;
@@ -196,6 +215,10 @@ public final class RailRuntime {
 		// a chunk that says it is on the graph but is not recorded was saved after the graph, before a crash; one that
 		// is recorded but does not say so lost its own save: join again
 		if (!graphed.contains(pos.toLong()) || !data.propagated()) {
+			if (!PropagationGuard.neighboursReady(level, pos)) {
+				asked.add(pos.toLong());
+				return;
+			}
 			long started = System.nanoTime();
 			// only before the first join: after it the world is the players', who may have taken track away
 			if (!data.propagated()) {

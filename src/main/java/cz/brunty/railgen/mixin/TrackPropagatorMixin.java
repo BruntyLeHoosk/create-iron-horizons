@@ -31,7 +31,7 @@ public abstract class TrackPropagatorMixin {
 		target = "Lcom/simibubi/create/content/trains/track/ITrackBlock;walkConnectedTracks(Lnet/minecraft/world/level/BlockGetter;Lcom/simibubi/create/content/trains/graph/TrackNodeLocation;Z)Ljava/util/Collection;"))
 	private static Collection<DiscoveredLocation> create_railgen$guardWalk(BlockGetter world,
 		TrackNodeLocation location, boolean linear, Operation<Collection<DiscoveredLocation>> original) {
-		return original.call(PropagationGuard.wrap(world), location, linear);
+		return original.call(PropagationGuard.wrap(world, location), location, linear);
 	}
 
 	@WrapOperation(method = "*", require = 2, allow = 2, at = @At(value = "INVOKE",
@@ -39,7 +39,7 @@ public abstract class TrackPropagatorMixin {
 	private static Collection<DiscoveredLocation> create_railgen$guardEnds(ITrackBlock track, BlockGetter world,
 		BlockPos pos, BlockState state, boolean linear, TrackNodeLocation connectedTo,
 		Operation<Collection<DiscoveredLocation>> original) {
-		return original.call(track, PropagationGuard.wrap(world), pos, state, linear, connectedTo);
+		return original.call(track, PropagationGuard.wrap(world, connectedTo), pos, state, linear, connectedTo);
 	}
 
 	@WrapOperation(method = "onRailAdded", require = 1, allow = 1, at = @At(value = "INVOKE",
