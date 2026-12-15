@@ -8,7 +8,8 @@ import net.minecraft.server.MinecraftServer;
 /**
  * Times the server's ticks while a test runs and logs where the server thread is whenever one takes too long. A tick
  * is timed from the end of the one before it, so it includes the tasks the server runs between ticks; an idle server
- * shows the 50 ms of its tick rate.
+ * shows the 50 ms of its tick rate. Timing starts with the first tick, and a game paused in singleplayer does not
+ * count.
  */
 final class TickWatchdog {
 
@@ -19,13 +20,18 @@ final class TickWatchdog {
 	/** The longest tick a test may see and still pass. */
 	static final long LIMIT_MILLIS = 60_000;
 
+	private final MinecraftServer server;
 	private final Thread serverThread;
 	private final Thread watcher;
-	private volatile long tickStarted = System.nanoTime();
+	/** When the running tick started; 0 before the first. */
+	private volatile long tickStarted;
+	/** Whether the game was seen paused since the running tick started. */
+	private volatile boolean paused;
 	private volatile boolean stopped;
 	private long longestNanos;
 
 	TickWatchdog(MinecraftServer server) {
+		this.server = server;
 		serverThread = server.getRunningThread();
 		watcher = new Thread(this::watch, "railgen-tick-watchdog");
 		watcher.setDaemon(true);
@@ -35,7 +41,9 @@ final class TickWatchdog {
 	/** Called on the server thread at the end of every tick. */
 	void tickEnded() {
 		long now = System.nanoTime();
-		longestNanos = Math.max(longestNanos, now - tickStarted);
+		if (tickStarted != 0 && !paused)
+			longestNanos = Math.max(longestNanos, now - tickStarted);
+		paused = false;
 		tickStarted = now;
 	}
 
@@ -50,7 +58,7 @@ final class TickWatchdog {
 	}
 
 	private void watch() {
-		long watched = tickStarted;
+		long watched = 0;
 		long dumpAfter = DUMP_NANOS;
 		while (!stopped) {
 			try {
@@ -58,7 +66,11 @@ final class TickWatchdog {
 			} catch (InterruptedException e) {
 				return;
 			}
+			if (server.isPaused())
+				paused = true;
 			long started = tickStarted;
+			if (started == 0 || paused)
+				continue;
 			if (started != watched) {
 				watched = started;
 				dumpAfter = DUMP_NANOS;
