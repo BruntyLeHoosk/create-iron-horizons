@@ -1,5 +1,7 @@
 package cz.brunty.railgen.debug;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -33,7 +35,9 @@ import cz.brunty.railgen.plan.HubPlan;
 import cz.brunty.railgen.plan.Layout;
 import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.plan.Route;
+import cz.brunty.railgen.runtime.GraphedChunks;
 import cz.brunty.railgen.runtime.RailRuntime;
+import cz.brunty.railgen.trains.TrainRecords;
 import cz.brunty.railgen.world.PathModel;
 import cz.brunty.railgen.world.Plans;
 import cz.brunty.railgen.world.Structures;
@@ -50,6 +54,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -210,7 +215,7 @@ public final class SelfTest {
 			active.tick();
 	}
 
-	/** Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair}. */
+	/** Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair|crash}. */
 	public static void onServerStarted(ServerStartedEvent event) {
 		String mode = System.getProperty("railgen.selftest");
 		if (mode != null)
@@ -410,11 +415,28 @@ public final class SelfTest {
 		exitCode = passed ? 0 : 1;
 		if (passed && "crash".equals(System.getProperty("railgen.selftest"))) {
 			LOGGER.info("Test finished (pass); saving the chunks and killing the server without its other data");
-			level.getChunkSource().save(true);
-			Runtime.getRuntime().halt(0);
+			crash(level);
 		}
 		LOGGER.info("Test finished ({}), stopping the server", passed ? "pass" : "fail");
 		level.getServer().halt(false);
+	}
+
+	/**
+	 * Saves the level and takes back what a crash loses: Create's track data and the mod's records beside it, which
+	 * are written only every few minutes while chunks are written all the time. The level's clock is not saved either.
+	 * The tickets go first, as the save waits for every chunk that is still being generated.
+	 */
+	private static void crash(ServerLevel level) {
+		level.getChunkSource().removeTicketsOnClosing();
+		level.save(null, true, false);
+		Path data = level.getServer().getWorldPath(LevelResource.ROOT).resolve("data");
+		try {
+			for (String lost : List.of("create_tracks", GraphedChunks.ID, TrainRecords.ID))
+				Files.deleteIfExists(data.resolve(lost + ".dat"));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+		Runtime.getRuntime().halt(0);
 	}
 
 	public static int exitCode() {

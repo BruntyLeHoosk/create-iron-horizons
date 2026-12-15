@@ -15,7 +15,7 @@ import net.minecraft.world.level.saveddata.SavedData;
 /** The trains the mod runs, kept in the overworld's data storage beside Create's own record of all trains. */
 public final class TrainRecords extends SavedData {
 
-	static final String ID = "create_railgen_trains";
+	public static final String ID = "create_railgen_trains";
 
 	/**
 	 * A train of the mod: Create's id for it, {@code number} 0 for the Colossus, the names of the stations it calls
