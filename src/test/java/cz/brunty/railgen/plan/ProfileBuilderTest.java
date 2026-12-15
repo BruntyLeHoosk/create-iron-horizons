@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
@@ -63,6 +65,49 @@ class ProfileBuilderTest {
 		int length = blocks.get(last + 1).x() - blocks.get(first).x();
 		assertTrue(length / ramps >= 10, "ramps average " + length / ramps + " blocks, too short to read as a slope");
 		assertEquals(94, blocks.getLast().y());
+	}
+
+	/**
+	 * A climb that goes sideways in steps asks more of its short diagonals than a ramp on them can give, so the
+	 * track falls behind the heights it should have. Wherever the grade limit lets the ends be joined at all, it must
+	 * catch up again and arrive.
+	 */
+	@Test
+	void aClimbBrokenByShortDiagonalsStillArrives() {
+		int arrived = 0;
+		for (int i = 0; i < 400; i++) {
+			Random random = new Random(i * 0x9E3779B97F4A7C15L);
+			double slope = 0.02 + 0.09 * random.nextDouble();
+			Strip hill = new Strip(x -> 70 + (int) Math.floor(Math.max(0, x) * slope), x -> 70 + (int) Math.floor(Math.max(0,
+				x) * slope));
+			List<Move> moves = new ArrayList<>();
+			moves.add(new Move.Straight(20 + random.nextInt(40)));
+			int jogs = 3 + random.nextInt(8);
+			for (int jog = 0; jog < jogs; jog++) {
+				int side = random.nextBoolean() ? 1 : -1;
+				moves.add(new Move.Turn(side, Move.Radius.LARGE));
+				int diagonal = random.nextInt(12);
+				if (diagonal > 0)
+					moves.add(new Move.Straight(diagonal));
+				moves.add(new Move.Turn(-side, Move.Radius.LARGE));
+				moves.add(new Move.Straight(6 + random.nextInt(22)));
+			}
+			moves.add(new Move.Straight(64));
+			moves = RouteSearch.mergeStraights(moves);
+			Cursor start = new Cursor(0, 0, Dir.E);
+			Cursor end = start;
+			for (Move move : moves)
+				end = end.advance(move);
+			int endY = hill.surface(end.x(), end.z());
+			ProfileBuilder.Result result = ProfileBuilder.build(start, moves, 70, endY, new TerrainCache(hill, 32));
+			if (result.layout() == null)
+				assertTrue(result.failure().startsWith("grade limit"), "climb " + i + ": " + result.failure());
+			else {
+				assertEquals(endY, result.layout().blocks().getLast().y());
+				arrived++;
+			}
+		}
+		assertTrue(arrived > 100, "only " + arrived + " climbs were within the grade limit");
 	}
 
 	@Test

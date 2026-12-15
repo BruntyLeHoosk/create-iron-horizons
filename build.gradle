@@ -76,8 +76,9 @@ neoForge {
             systemProperty 'railgen.selftest.exit', 'true'
             systemProperty 'railgen.debugGuard', 'true'
             // -PselftestMode=survey plans -PsurveyCells=<side of the square> cells around spawn, for the world's seed
-            // or for each of -PsurveySeeds=<seed,seed,...>, on -PsurveyThreads=<n> threads
-            ['Cells', 'Seeds', 'Threads'].each {
+            // or for each of -PsurveySeeds=<seed,seed,...>, by every version of the planning rules or those of
+            // -PsurveyVersions=<n,n,...>, on -PsurveyThreads=<n> threads
+            ['Cells', 'Seeds', 'Versions', 'Threads'].each {
                 if (project.hasProperty("survey${it}"))
                     systemProperty "railgen.survey.${it.toLowerCase()}", project.property("survey${it}").toString()
             }
