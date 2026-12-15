@@ -46,7 +46,6 @@ import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -259,9 +258,10 @@ public final class SelfTest {
 			if (ticks % 200 == 0)
 				say(source, "Self test: " + (setup.chunks().size() - missing) + "/" + setup.chunks().size()
 					+ " chunks loaded");
-			if (missing == 0)
+			if (missing == 0) {
 				loading = false;
-			else if (ticks > LOAD_TIMEOUT_TICKS) {
+				postProcess();
+			} else if (ticks > LOAD_TIMEOUT_TICKS) {
 				say(source, "RAILGEN SELFTEST FAIL: " + missing + " chunks never loaded");
 				stop(false);
 			}
@@ -414,10 +414,11 @@ public final class SelfTest {
 			Hub[] ends = setup.routeEnds().get(i);
 			String name = ends[0].name() + " -> " + ends[1].name();
 			checkBlocks(route.layout(), name, problems);
-			describe(route, name);
+			checkEarthworks(route, name, problems);
 			try {
 				MapImages.write(level, route, ends, dir.resolve("route-" + i));
 				MapImages.writeSections(level, route, dir.resolve("route-" + i));
+				CrossSections.write(level, route, dir.resolve("route-" + i));
 			} catch (Exception e) {
 				problems.add("cannot write images for " + name + ": " + e);
 			}
@@ -656,8 +657,21 @@ public final class SelfTest {
 		return null;
 	}
 
-	private void describe(Route route, String name) {
-		List<Layout.Block> blocks = route.layout().blocks();
+	/**
+	 * Blocks placed during generation that take their shape or state from their neighbours (railings, girders, the
+	 * leaves beside felled trees) get it when their chunk starts ticking. Chunks at the edge of the test never do,
+	 * so it is done here, before anything is measured or drawn.
+	 */
+	private void postProcess() {
+		for (long c : setup.chunks()) {
+			LevelChunk chunk = level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c));
+			if (chunk != null)
+				chunk.postProcessGeneration();
+		}
+	}
+
+	/** Says how the route is built and how it sits in the terrain, and fails what must not occur at all. */
+	private void checkEarthworks(Route route, String name, List<String> problems) {
 		int turns = 0;
 		int ramps = 0;
 		for (Layout.Link link : route.layout().links()) {
@@ -666,19 +680,12 @@ public final class SelfTest {
 			if (link == Layout.Link.RAMP)
 				ramps++;
 		}
-		int bridge = 0;
-		int tunnel = 0;
-		for (Layout.Block b : blocks) {
-			BlockState below = level.getBlockState(new BlockPos(b.x(), b.y() - 2, b.z()));
-			BlockState roof = level.getBlockState(new BlockPos(b.x(), b.y() + 6, b.z()));
-			if (below.isAir() || !below.getFluidState().isEmpty() || below.is(Blocks.STONE_BRICKS))
-				bridge++;
-			if (roof.is(Blocks.STONE_BRICKS))
-				tunnel++;
-		}
-		say(source, "Self test: " + name + ": " + blocks.size() + " track blocks, " + turns + " curves, " + ramps
-			+ " ramps, " + route.huts().size() + " huts, " + bridge + " on bridges, " + tunnel + " in tunnels, height "
-			+ route.layout().minY() + ".." + route.layout().maxY());
+		say(source, "Self test: " + name + ": " + route.layout().blocks().size() + " track blocks, " + turns
+			+ " curves, " + ramps + " ramps, " + route.huts().size() + " huts, height " + route.layout().minY() + ".."
+			+ route.layout().maxY());
+		EarthworkMetrics metrics = EarthworkMetrics.of(level, route.layout());
+		say(source, "Self test: EARTHWORK " + name + ": " + metrics.summary());
+		metrics.problems(name, problems);
 	}
 
 	private static void say(CommandSourceStack source, String message) {
