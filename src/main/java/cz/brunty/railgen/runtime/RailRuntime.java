@@ -189,7 +189,7 @@ public final class RailRuntime {
 		// a world from before the record: the chunk's own word is all there is
 		if (!graphed.complete() && data.propagated())
 			graphed.add(pos.toLong());
-		if (!recordChecked && graphed.contains(pos.toLong())) {
+		if (!recordChecked && graphed.contains(pos.toLong()) && !data.starts().isEmpty()) {
 			recordChecked = true;
 			checkRecord(level, pos);
 		}
@@ -197,11 +197,14 @@ public final class RailRuntime {
 		// is recorded but does not say so lost its own save: join again
 		if (!graphed.contains(pos.toLong()) || !data.propagated()) {
 			long started = System.nanoTime();
-			if (!restoreTrack(level, chunk, data)) {
-				waiting.add(pos.toLong());
-				return;
+			// only before the first join: after it the world is the players', who may have taken track away
+			if (!data.propagated()) {
+				if (!restoreTrack(level, chunk, data)) {
+					waiting.add(pos.toLong());
+					return;
+				}
+				sweepGauge(level, chunk, data);
 			}
-			sweepGauge(level, chunk, data);
 			PropagationGuard.run(level, () -> {
 				for (long start : data.starts())
 					addRail(level, BlockPos.of(start));
