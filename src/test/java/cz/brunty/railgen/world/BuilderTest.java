@@ -65,6 +65,20 @@ class BuilderTest {
 			}
 	}
 
+	/** A verge or an eave outside the walls stands or falls with the gable or the roof edge over the wall. */
+	@Test
+	void whatHangsOutsideTheWallsGoesWithWhatIsOverThem() {
+		for (long seed = 0; seed < 50; seed++) {
+			Collapse collapse = Collapse.of(seed, 0, 0, 20, 10, 64, 70, 0.6);
+			for (int x = -1; x <= 21; x++)
+				for (int z = -1; z <= 11; z++)
+					if (x < 0 || x > 20 || z < 0 || z > 10)
+						for (int y = 71; y <= 76; y++)
+							assertEquals(collapse.gone(Math.clamp(x, 0, 20), y, Math.clamp(z, 0, 10)),
+								collapse.gone(x, y, z), "seed " + seed + " at " + x + ", " + y + ", " + z);
+		}
+	}
+
 	@Test
 	void theSameSeedAndPlaceGiveTheSameCollapse() {
 		assertEquals(Collapse.of(5, 10, 20, 30, 40, 64, 72, 0.5), Collapse.of(5, 10, 20, 30, 40, 64, 72, 0.5));

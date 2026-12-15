@@ -38,18 +38,20 @@ record Collapse(long seed, int x0, int z0, int x1, int z1, int floor, int top, i
 	boolean gone(int x, int y, int z) {
 		if (y <= floor)
 			return false;
-		if (y > top) {
-			// an eave hangs on the wall under it
-			int wx = Math.clamp(x, x0, x1), wz = Math.clamp(z, z0, z1);
-			boolean overRoom = wx > x0 && wx < x1 && wz > z0 && wz < z1;
-			if (keep(wx, wz) < 1 || overRoom && fallenBeside(wx, wz))
-				return true;
-		} else {
+		if (y <= top) {
 			double keep = keep(x, z);
 			if (keep < 1)
 				return y > floor + keep * (top - floor);
+			return y == top && inHole(x, z);
 		}
-		return y >= top && Math.hypot(x - holeX, z - holeZ) <= holeRadius;
+		// an eave or a verge hangs on the wall under it and goes with it, through the hole too
+		int wx = Math.clamp(x, x0, x1), wz = Math.clamp(z, z0, z1);
+		boolean overRoom = wx > x0 && wx < x1 && wz > z0 && wz < z1;
+		return keep(wx, wz) < 1 || overRoom && fallenBeside(wx, wz) || inHole(wx, wz);
+	}
+
+	private boolean inHole(int x, int z) {
+		return Math.hypot(x - holeX, z - holeZ) <= holeRadius;
 	}
 
 	/** Whether a column next to this one, diagonals too, has lost some of its walls. */
