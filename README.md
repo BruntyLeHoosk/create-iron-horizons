@@ -25,11 +25,14 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
 - **Routes** connect every station to the stations of the cells east, west, north and south of it. They follow
   valleys and avoid lakes where they can (A* over the generator's terrain), climb with gentle ramps, and turn with 45°
   curves.
-- **Engineering** around the track: ballast on embankments, cuttings, and five kinds of bridge picked per
-  route: steel trestles of Create girders with andesite railings, through truss bridges with cross bracing on
-  casing piers, masonry viaducts, tall viaducts of round arches, and timber trestles. Tunnels are vaulted, with
-  portals, lined in the route's masonry and lit on some routes. Water and sand next to the cleared gauge are sealed off, and trees
-  along the line are felled.
+- **Engineering** around the track: a ballast bed with a cess beside it, on embankments with sloped sides and in
+  cuttings open to the sky whose sides slope up to the ground, steeper in rock. The slopes are covered again with
+  the ground they were made in (grass, sand, snow, terracotta), soil that would stand too high gets a retaining
+  wall of the route's masonry, and a cave under the bed is crossed on a small masonry bridge. Five kinds of bridge
+  are picked per route: steel trestles of Create girders with andesite railings, through truss bridges with cross
+  bracing on casing piers, masonry viaducts, tall viaducts of round arches, and timber trestles. Tunnels are
+  vaulted, with portals, lined in the route's masonry and lit on some routes. Water and lava the works would let
+  out are walled off, and trees along the line are felled.
 - **Along the line**: lineman's huts, signal cabins and tool sheds in the style of the biome they stand in,
   ruined houses and warehouses, and derelict sidings with wrecked wagons, with loot.
 - The track is ordinary Create track. It joins Create's train graph as chunks load, so trains can run on it right
@@ -140,8 +143,10 @@ distances in the overworld.
   that players laid in chunks without generated track joins again only as they place or break it, and a portal joins
   again on its own.
 - `/railgen selftest [repair]` (operator) – generates the station nearest to spawn with its routes, checks every
-  track block, the curves, that the stations are connected on Create's graph and named, and writes route maps into
-  `railgen-selftest/` in the server directory.
+  track block, the curves, that the stations are connected on Create's graph and named, and how each route sits
+  in the terrain: nothing in the loading gauge, no hill left hanging over open track, no raw face beside the cess,
+  no girder standing dry in water; it counts railing posts left unjoined. It writes route maps and sheets of
+  cross-sections into `railgen-selftest/` in the server directory.
 
 ## Development
 

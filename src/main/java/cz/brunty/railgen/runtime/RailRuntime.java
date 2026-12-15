@@ -25,6 +25,7 @@ import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.world.Plans;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
@@ -34,6 +35,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -80,6 +82,8 @@ public final class RailRuntime {
 	 * generated.
 	 */
 	private static final int LOCAL_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+	/** Leaves measure their distance to a trunk again this many ticks after a neighbour changed, as vanilla's do. */
+	private static final int LEAVES_DELAY = 1;
 
 	private record PendingName(long chunk, String name, int[] attempts) {}
 
@@ -341,21 +345,43 @@ public final class RailRuntime {
 			int y = RailChunkData.gaugeY(column);
 			for (int yy = y; yy <= y + RailChunkData.gaugeHeight(column); yy++) {
 				BlockState state = chunk.getBlockState(at.set(x, yy, z));
-				if (overgrowth(state))
-					level.setBlock(at, state.getFluidState().createLegacyBlock(), LOCAL_UPDATE);
+				if (!overgrowth(state))
+					continue;
+				level.setBlock(at, state.getFluidState().createLegacyBlock(), LOCAL_UPDATE);
+				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS))
+					wakeLeaves(level, at.immutable());
 			}
 		}
 	}
 
 	/**
-	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots and the moss
-	 * on them, huge mushrooms, dripstone, and plants. Water they stood in stays.
+	 * Has the leaves beside a removed block of a tree measure their distance to a trunk again, which the local update
+	 * does not ask of them: a block tick each, which runs when their chunk ticks and so loads nothing. Ticks can only
+	 * be scheduled into loaded chunks.
 	 */
-	static boolean overgrowth(BlockState state) {
-		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE)
+	private static void wakeLeaves(ServerLevel level, BlockPos removed) {
+		for (Direction direction : Direction.values()) {
+			BlockPos pos = removed.relative(direction);
+			if (level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
+				SectionPos.blockToSectionCoord(pos.getZ())) == null)
+				continue;
+			BlockState state = level.getBlockState(pos);
+			if (state.getBlock() instanceof LeavesBlock)
+				level.scheduleTick(pos, state.getBlock(), LEAVES_DELAY);
+		}
+	}
+
+	/**
+	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots, cocoa pods
+	 * and the moss on them, huge mushrooms, forest rocks, ice spikes and icebergs, dripstone, and plants. Water they
+	 * stood in stays.
+	 */
+	public static boolean overgrowth(BlockState state) {
+		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE) || state.is(Blocks.COCOA)
 			|| state.is(Blocks.MANGROVE_ROOTS) || state.is(Blocks.MUDDY_MANGROVE_ROOTS) || state.is(Blocks.MOSS_CARPET)
 			|| state.is(Blocks.RED_MUSHROOM_BLOCK) || state.is(Blocks.BROWN_MUSHROOM_BLOCK)
-			|| state.is(Blocks.MUSHROOM_STEM)
+			|| state.is(Blocks.MUSHROOM_STEM) || state.is(Blocks.MOSSY_COBBLESTONE) || state.is(Blocks.PACKED_ICE)
+			|| state.is(Blocks.BLUE_ICE)
 			|| state.is(Blocks.DRIPSTONE_BLOCK) || state.is(Blocks.POINTED_DRIPSTONE)
 			|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir();
 	}
