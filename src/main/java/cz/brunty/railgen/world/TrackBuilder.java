@@ -270,8 +270,10 @@ final class TrackBuilder {
 			lowest = y + Grading.cutLevel(dist[i], false);
 		else
 			lowest = y - 1 + Grading.fillLevel(dist[i]) - Grading.MAX_FILL;
-		int yy = Math.min(out.top(Heightmap.Types.OCEAN_FLOOR, x, z),
-			out.top(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z));
+		int surface = out.top(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+		// the scan below starts on the floor of a pool, so lava is looked for at the surface too
+		lava[i] = surface < y && out.get(x, surface, z).getFluidState().is(FluidTags.LAVA);
+		int yy = Math.min(out.top(Heightmap.Types.OCEAN_FLOOR, x, z), surface);
 		for (; yy >= Math.max(lowest, out.minY); yy--) {
 			BlockState state = out.get(x, yy, z);
 			if (!LineMaterials.ground(state)) {
