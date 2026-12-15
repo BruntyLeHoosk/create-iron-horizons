@@ -1,5 +1,7 @@
 package cz.brunty.railgen.debug;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -28,13 +30,17 @@ import com.simibubi.create.content.trains.track.BezierConnection;
 import com.simibubi.create.content.trains.track.TrackBlock;
 import com.simibubi.create.content.trains.track.TrackBlockEntity;
 
+import cz.brunty.railgen.CreateRailgen;
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.HubPlan;
 import cz.brunty.railgen.plan.Layout;
 import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.plan.Route;
+import cz.brunty.railgen.runtime.GraphedChunks;
+import cz.brunty.railgen.runtime.RailChunkData;
 import cz.brunty.railgen.runtime.RailRuntime;
+import cz.brunty.railgen.trains.TrainRecords;
 import cz.brunty.railgen.world.PathModel;
 import cz.brunty.railgen.world.Plans;
 import cz.brunty.railgen.world.Structures;
@@ -52,6 +58,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -82,6 +89,8 @@ public final class SelfTest {
 		Comparator.comparingLong(ChunkPos::toLong));
 
 	private static SelfTest active;
+	/** What a server started only to run a test exits with: 0 once the test has passed. */
+	private static volatile int exitCode = 1;
 
 	/** Hubs joined by the tested routes, and further hubs nearby so that every kind of station gets built. */
 	private record Setup(List<HubPlan> hubs, List<Route> routes, List<Hub[]> routeEnds, Set<Long> chunks, Hub hub,
@@ -101,9 +110,11 @@ public final class SelfTest {
 	private int settled;
 	/** The chunk this test forces so the level keeps ticking block entities without players, if it forced one. */
 	private ChunkPos keptAwake;
+	private final TickWatchdog watchdog;
 
 	private SelfTest(ServerLevel level, CommandSourceStack source, CompletableFuture<Setup> planning,
 		boolean repair) {
+		this.watchdog = new TickWatchdog(level.getServer());
 		this.level = level;
 		this.source = source;
 		this.planning = planning;
@@ -212,8 +223,8 @@ public final class SelfTest {
 	}
 
 	/**
-	 * Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair}, or the
-	 * {@link Survey} with {@code survey}.
+	 * Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair|crash}, or
+	 * the {@link Survey} with {@code survey}.
 	 */
 	public static void onServerStarted(ServerStartedEvent event) {
 		String mode = System.getProperty("railgen.selftest");
@@ -224,6 +235,7 @@ public final class SelfTest {
 	}
 
 	private void tick() {
+		watchdog.tickEnded();
 		if (setup == null) {
 			if (!planning.isDone())
 				return;
@@ -232,12 +244,14 @@ public final class SelfTest {
 			} catch (RuntimeException e) {
 				LOGGER.error("Self test planning crashed", e);
 				say(source, "RAILGEN SELFTEST FAIL: planning crashed");
+				watchdog.stop();
 				active = null;
 				finish(level, false);
 				return;
 			}
 			if (setup == null) {
 				say(source, "RAILGEN SELFTEST FAIL: no hub with a route near spawn");
+				watchdog.stop();
 				active = null;
 				finish(level, false);
 				return;
@@ -364,15 +378,28 @@ public final class SelfTest {
 
 	/**
 	 * Without players a level stops ticking block entities 300 ticks after the last one left unless a chunk is
-	 * forced, and stations only join the graph from their block entity's tick. Forcing the spawn chunk, which is
-	 * loaded anyway, keeps the level awake.
+	 * forced, and stations only join the graph from their block entity's tick.
 	 */
 	private void keepAwake() {
+		keptAwake = forceSpawnChunk(level);
+	}
+
+	/**
+	 * Forces the spawn chunk, which is loaded anyway, so that the level keeps ticking block entities; returns it, or
+	 * null if it was forced already or is not loaded. Forcing a chunk that is not loaded loads it on the spot, with
+	 * the whole server waiting.
+	 */
+	static ChunkPos forceSpawnChunk(ServerLevel level) {
 		ChunkPos spawn = new ChunkPos(level.getSharedSpawnPos());
 		if (level.getForcedChunks().contains(spawn.toLong()))
-			return;
+			return null;
+		if (level.getChunkSource().getChunkNow(spawn.x, spawn.z) == null) {
+			LOGGER.warn("The spawn chunk is not loaded, so it is not forced; without players the level does not tick "
+				+ "block entities, and the test fails");
+			return null;
+		}
 		level.setChunkForced(spawn.x, spawn.z, true);
-		keptAwake = spawn;
+		return spawn;
 	}
 
 	/**
@@ -382,11 +409,17 @@ public final class SelfTest {
 	public static void onServerStopping(ServerStoppingEvent event) {
 		SelfTest test = active;
 		active = null;
-		if (test != null && test.keptAwake != null)
+		if (test == null)
+			return;
+		test.watchdog.stop();
+		if (test.keptAwake != null)
 			test.level.setChunkForced(test.keptAwake.x, test.keptAwake.z, false);
 	}
 
 	private void stop(boolean passed) {
+		watchdog.stop();
+		if (passed && crashing())
+			dropNamedStations();
 		for (long c : setup.chunks()) {
 			ChunkPos pos = new ChunkPos(c);
 			level.getChunkSource().removeRegionTicket(ACTIVE, pos, 2, pos, true);
@@ -397,15 +430,77 @@ public final class SelfTest {
 		finish(level, passed);
 	}
 
-	private static void finish(ServerLevel level, boolean passed) {
-		if (System.getProperty("railgen.selftest.exit") != null) {
-			LOGGER.info("Self test finished ({}), stopping the server", passed ? "pass" : "fail");
-			level.getServer().halt(false);
+	/**
+	 * Ends a test; a server started only to run it stops, and its process exits with 0 only if the test passed. With
+	 * {@code -Drailgen.selftest=crash} a test that passed ends as a crash at the worst moment would: the chunks are on
+	 * disk, saying their track has joined Create's graph, and neither the graph nor the record of those chunks is.
+	 * The self test run again on that world has to pass.
+	 */
+	static void finish(ServerLevel level, boolean passed) {
+		if (System.getProperty("railgen.selftest.exit") == null)
+			return;
+		if (passed && crashing()) {
+			LOGGER.info("Test finished (pass); saving the chunks and killing the server without its other data");
+			crash(level);
 		}
+		exitCode = passed ? 0 : 1;
+		LOGGER.info("Test finished ({}), stopping the server", passed ? "pass" : "fail");
+		level.getServer().halt(false);
+	}
+
+	private static boolean crashing() {
+		return "crash".equals(System.getProperty("railgen.selftest"));
+	}
+
+	/**
+	 * Version 0.1.0 dropped a station from its chunk's data once it had named it. Before a crash the test drops every
+	 * second station of each chunk the same way, so the run after it also has to find names in the plan.
+	 */
+	private void dropNamedStations() {
+		for (long c : setup.chunks()) {
+			LevelChunk chunk = level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c));
+			RailChunkData data = chunk == null ? null : chunk.getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
+			if (data == null)
+				continue;
+			RailChunkData kept = data;
+			for (int i = 1; i < data.stations().size(); i += 2)
+				kept = kept.withoutStation(data.stations().get(i).pos());
+			if (kept != data) {
+				chunk.setData(CreateRailgen.RAIL_CHUNK, kept);
+				chunk.setUnsaved(true);
+			}
+		}
+	}
+
+	/**
+	 * Saves the level and takes back what a crash loses: Create's track data and the mod's records beside it, which
+	 * are written only every few minutes while chunks are written all the time. The level's clock is not saved either.
+	 * The tickets go first, as the save waits for every chunk that is still being generated. The process exits with 0
+	 * only once all that is done.
+	 */
+	private static void crash(ServerLevel level) {
+		level.getChunkSource().removeTicketsOnClosing();
+		level.save(null, true, false);
+		Path data = level.getServer().getWorldPath(LevelResource.ROOT).resolve("data");
+		try {
+			for (String lost : List.of("create_tracks", GraphedChunks.ID, TrainRecords.ID))
+				Files.deleteIfExists(data.resolve(lost + ".dat"));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+		Runtime.getRuntime().halt(0);
+	}
+
+	public static int exitCode() {
+		return exitCode;
 	}
 
 	private boolean check() {
 		List<String> problems = new ArrayList<>();
+		long longestTick = watchdog.stop();
+		if (longestTick > TickWatchdog.LIMIT_MILLIS)
+			problems.add("a server tick took " + longestTick + " ms, more than the " + TickWatchdog.LIMIT_MILLIS
+				+ " ms allowed");
 		List<HubPlan> hubs = setup.hubs();
 		List<Route> routes = setup.routes();
 		List<HubPlan> allHubs = new ArrayList<>(hubs);
@@ -457,10 +552,10 @@ public final class SelfTest {
 		int nodes = Create.RAILWAYS.trackNetworks.values().stream().mapToInt(g -> g.getNodes().size()).sum();
 		say(source, "Self test: " + graphs + " track graphs with " + nodes + " nodes; images in " + dir);
 		if (problems.isEmpty()) {
-			say(source, "RAILGEN SELFTEST PASS");
+			say(source, "RAILGEN SELFTEST PASS, longest tick " + longestTick + " ms");
 			return true;
 		}
-		say(source, "RAILGEN SELFTEST FAIL: " + problems.size() + " problems");
+		say(source, "RAILGEN SELFTEST FAIL: " + problems.size() + " problems, longest tick " + longestTick + " ms");
 		for (String p : problems.subList(0, Math.min(problems.size(), MAX_LISTED_PROBLEMS)))
 			say(source, " - " + p);
 		reportDeadEnds();

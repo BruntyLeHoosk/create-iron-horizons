@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
  * Builds a {@link TrainDesign} on the track in front of a station and has Create assemble it, as a player would with
@@ -44,14 +45,27 @@ public final class TrainAssembler {
 
 	private TrainAssembler() {}
 
-	/** The station block entity at {@code pos} once it has joined the track graph, or null. */
-	public static StationBlockEntity station(ServerLevel level, BlockPos pos) {
-		if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof StationBlockEntity sbe))
-			return null;
-		return sbe.getStation() == null || !sbe.edgePoint.hasValidTrack() ? null : sbe;
+	/**
+	 * The chunk of {@code pos} if it is loaded. Reading a block through the level instead waits for a chunk that has
+	 * a ticket but is still being generated, with the whole server, for as long as that takes.
+	 */
+	static LevelChunk loadedChunk(ServerLevel level, BlockPos pos) {
+		return level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
 	}
 
-	/** Blocks of straight track that follow the station's own track block in its assembly direction. */
+	/** The station block entity at {@code pos} once it has joined the track graph, or null. */
+	public static StationBlockEntity station(ServerLevel level, BlockPos pos) {
+		LevelChunk chunk = loadedChunk(level, pos);
+		if (chunk == null || !(chunk.getBlockEntity(pos) instanceof StationBlockEntity sbe))
+			return null;
+		return sbe.getStation() == null || loadedChunk(level, sbe.edgePoint.getGlobalPosition()) == null
+			|| !sbe.edgePoint.hasValidTrack() ? null : sbe;
+	}
+
+	/**
+	 * Blocks of straight track that follow the station's own track block in its assembly direction, as far as the
+	 * chunks are loaded and Create's longest train reaches.
+	 */
 	public static int straight(ServerLevel level, StationBlockEntity sbe) {
 		BlockPos track = sbe.edgePoint.getGlobalPosition();
 		BlockState trackState = sbe.edgePoint.getTrackBlockState();
@@ -61,11 +75,25 @@ public final class TrainAssembler {
 		int max = maxLength() - 1;
 		while (n < max) {
 			BlockPos next = track.relative(dir, n + 1);
-			if (!level.isLoaded(next) || !block.trackEquals(trackState, level.getBlockState(next)))
+			LevelChunk chunk = loadedChunk(level, next);
+			if (chunk == null || !block.trackEquals(trackState, chunk.getBlockState(next)))
 				break;
 			n++;
 		}
 		return n;
+	}
+
+	/**
+	 * The first chunk Create would read when it assembles a train at the station that is not loaded, or null. Create
+	 * looks for the train's bogeys along all the straight track ahead of the station, as far as its longest train
+	 * reaches, and reads through the level, which waits for such a chunk with the whole server.
+	 */
+	static ChunkPos unloadedAhead(ServerLevel level, StationBlockEntity sbe) {
+		int straight = straight(level, sbe);
+		if (straight == maxLength() - 1)
+			return null;
+		BlockPos beyond = sbe.edgePoint.getGlobalPosition().relative(sbe.getAssemblyDirection(), straight + 1);
+		return loadedChunk(level, beyond) == null ? new ChunkPos(beyond) : null;
 	}
 
 	/** Builds and assembles the train; it stands at the station, named and coloured, without a schedule yet. */
@@ -90,7 +118,16 @@ public final class TrainAssembler {
 		List<BlockPos> placed = new ArrayList<>();
 		for (TrainDesign.Part part : design.parts()) {
 			BlockPos pos = at(track, dir, part.a(), part.h(), part.s());
-			BlockState there = level.getBlockState(pos);
+			// Create reads the blocks beside every part as it gathers the train
+			for (Direction side : Direction.Plane.HORIZONTAL)
+				if (loadedChunk(level, pos.relative(side)) == null)
+					throw new Failure("the chunk at " + pos.relative(side).toShortString() + " beside the track at "
+						+ station.name + " is not loaded");
+			LevelChunk chunk = loadedChunk(level, pos);
+			if (chunk == null)
+				throw new Failure("the chunk at " + pos.toShortString() + " beside the track at " + station.name
+					+ " is not loaded");
+			BlockState there = chunk.getBlockState(pos);
 			if (!there.canBeReplaced() || !there.getFluidState().isEmpty())
 				throw new Failure("the track at " + station.name + " is blocked by " + there.getBlock().getName()
 					.getString() + " at " + pos.toShortString());

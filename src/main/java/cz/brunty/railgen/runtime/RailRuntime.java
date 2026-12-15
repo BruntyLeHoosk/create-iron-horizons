@@ -2,20 +2,27 @@ package cz.brunty.railgen.runtime;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.simibubi.create.Create;
 import com.simibubi.create.content.trains.station.GlobalStation;
 import com.simibubi.create.content.trains.station.StationBlockEntity;
 import com.simibubi.create.content.trains.track.ITrackBlock;
 import com.simibubi.create.content.trains.track.TrackPropagator;
 
 import cz.brunty.railgen.CreateRailgen;
+import cz.brunty.railgen.plan.HubPlan;
+import cz.brunty.railgen.plan.NetworkPlan;
+import cz.brunty.railgen.world.Plans;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -34,6 +41,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
@@ -56,9 +64,15 @@ public final class RailRuntime {
 
 	private static final ArrayDeque<Long> queue = new ArrayDeque<>();
 	private static final Set<Long> queued = new HashSet<>();
-	private static final List<PendingName> naming = new ArrayList<>();
+	/** Stations waiting to join the graph, by their position, so that they can be named. */
+	private static final Map<BlockPos, PendingName> naming = new HashMap<>();
+	/** Chunks whose stations are looked up in the plan, as their data does not list them all; once per run. */
+	private static final Set<Long> lookedUp = new HashSet<>();
+	private static final Map<Long, CompletableFuture<List<RailChunkData.Station>>> lookups = new HashMap<>();
 	/** Chunks that must put track back beside a neighbour that is not loaded yet; they are tried again now and then. */
 	private static final Set<Long> waiting = new HashSet<>();
+	/** Chunks whose track waits for the chunks on the graph beside it, which were asked for; tried again with those. */
+	private static final Set<Long> asked = new HashSet<>();
 	private static final int WAITING_RETRY_TICKS = 40;
 	/**
 	 * Block changes that reach the clients but no neighbour: notifying a neighbour in a chunk that is not loaded yet
@@ -67,7 +81,13 @@ public final class RailRuntime {
 	 */
 	private static final int LOCAL_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
-	private record PendingName(long chunk, BlockPos pos, String name, int[] attempts) {}
+	private record PendingName(long chunk, String name, int[] attempts) {}
+
+	/**
+	 * Create had no graph when the server started, in a world whose record cannot tell whether any track had joined
+	 * one: the first chunk that says it had decides.
+	 */
+	private static boolean graphMaybeLost;
 
 	private RailRuntime() {}
 
@@ -90,12 +110,13 @@ public final class RailRuntime {
 	public static void onLevelTick(LevelTickEvent.Post event) {
 		if (!(event.getLevel() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD)
 			return;
-		if (!waiting.isEmpty() && level.getGameTime() % WAITING_RETRY_TICKS == 0) {
-			for (long key : waiting)
-				if (queued.add(key))
-					queue.add(key);
-			waiting.clear();
-		}
+		if (level.getGameTime() % WAITING_RETRY_TICKS == 0)
+			for (Set<Long> retried : List.of(waiting, asked)) {
+				for (long key : retried)
+					if (queued.add(key))
+						queue.add(key);
+				retried.clear();
+			}
 		long deadline = System.nanoTime() + TICK_BUDGET_NANOS;
 		for (int done = 0; done < CHUNKS_PER_TICK && !queue.isEmpty() && System.nanoTime() < deadline; done++) {
 			long key = queue.poll();
@@ -106,6 +127,8 @@ public final class RailRuntime {
 				LOGGER.error("Failed to connect the generated track in chunk {}", new ChunkPos(key), e);
 			}
 		}
+		PropagationGuard.settle(level);
+		takeLookups(level);
 		nameStations(level);
 	}
 
@@ -113,7 +136,65 @@ public final class RailRuntime {
 		queue.clear();
 		queued.clear();
 		naming.clear();
+		lookedUp.clear();
+		lookups.clear();
 		waiting.clear();
+		asked.clear();
+		graphMaybeLost = false;
+		PropagationGuard.clear();
+	}
+
+	/**
+	 * Create's track data can be lost on its own, deleted or reset while this mod's word that chunks have joined the
+	 * graph survives; their track would then never join again. Before the first tick, Create's graphs are what it
+	 * saved: if it has none while chunks count as joined, it lost them. Where the record is older than the world's
+	 * track, the first chunk that says it has joined decides.
+	 */
+	public static void onServerStarted(ServerStartedEvent event) {
+		ServerLevel level = event.getServer().overworld();
+		if (!Create.RAILWAYS.trackNetworks.isEmpty())
+			return;
+		GraphedChunks graphed = GraphedChunks.of(level);
+		if (graphed.listsAny())
+			graphLost(level, "Chunks count");
+		else
+			graphMaybeLost = !graphed.complete();
+	}
+
+	private static void graphLost(ServerLevel level, String joined) {
+		int[] forgotten = regraph(level);
+		LOGGER.warn("{} as joined to Create's track graph, and Create has no graph: its track data was lost or reset. "
+			+ "The generated track joins it again, {} chunks now and the others as they load", joined, forgotten[1]);
+	}
+
+	/**
+	 * A walk cut the chunk's track off where it was joined to its neighbours: the chunk joins again, now if it is
+	 * loaded, else once it is, which it is asked for.
+	 */
+	static void rejoin(ServerLevel level, long chunk) {
+		GraphedChunks.of(level).cut(chunk);
+		if (level.getChunkSource().getChunkNow(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)) == null)
+			PropagationGuard.ask(level, chunk);
+		else if (queued.add(chunk))
+			queue.add(chunk);
+	}
+
+	/**
+	 * Forgets which chunks have joined Create's graph, so that all generated track joins it again: the chunks loaded
+	 * now within the next ticks, the others when they are next loaded. Where the track is on the graph already, Create
+	 * takes its nodes out and puts them back: a train there loses the track and a station its place on the graph, and
+	 * both find them again within seconds. Returns how many chunks were forgotten and how many of them are loaded.
+	 */
+	public static int[] regraph(ServerLevel level) {
+		long[] forgotten = GraphedChunks.of(level).forget();
+		int loaded = 0;
+		for (long key : forgotten)
+			if (level.getChunkSource().getChunkNow(ChunkPos.getX(key), ChunkPos.getZ(key)) != null) {
+				loaded++;
+				if (queued.add(key))
+					queue.add(key);
+			}
+		return new int[] { forgotten.length, loaded };
 	}
 
 	/** Chunks queued to join the graph, chunks waiting for a neighbour, and stations waiting for their names. */
@@ -122,19 +203,21 @@ public final class RailRuntime {
 	}
 
 	/**
-	 * No chunk is queued to be connected and no station in a ticking chunk is waiting for its name. Chunks waiting
-	 * for a neighbour do not count: that neighbour may never be loaded.
+	 * No chunk is queued to be connected or waits for the chunks it asked for, and no station in a ticking chunk is
+	 * waiting for its name. Chunks waiting for a neighbour to put track back beside do not count: that neighbour may
+	 * never be loaded.
 	 */
 	public static boolean idle(ServerLevel level) {
-		return queue.isEmpty() && (!ticksBlockEntities(level) || naming.stream().noneMatch(p -> level
-			.shouldTickBlocksAt(p.chunk)));
+		return queue.isEmpty() && asked.isEmpty() && lookups.isEmpty() && !PropagationGuard.settling()
+			&& (!ticksBlockEntities(level) || naming.values().stream().noneMatch(p -> level
+				.shouldTickBlocksAt(p.chunk)));
 	}
 
 	/**
 	 * Whether the level ticks block entities: without players it stops 300 ticks after the last one left, unless a
 	 * chunk is forced. This errs on the side of waiting during those 300 ticks.
 	 */
-	private static boolean ticksBlockEntities(ServerLevel level) {
+	public static boolean ticksBlockEntities(ServerLevel level) {
 		return !level.players().isEmpty() || ForcedChunkManager.hasForcedChunks(level);
 	}
 
@@ -146,17 +229,29 @@ public final class RailRuntime {
 		if (data == null)
 			return;
 		GraphedChunks graphed = GraphedChunks.of(level);
+		if (graphMaybeLost && data.propagated() && !data.starts().isEmpty() && !graphed.contains(pos.toLong())) {
+			graphMaybeLost = false;
+			graphLost(level, "Chunk " + pos + " counts");
+		}
 		// a world from before the record: the chunk's own word is all there is
-		if (!graphed.complete() && data.propagated())
+		if (!graphed.complete() && data.propagated() && !graphed.mustRejoin(pos.toLong()))
 			graphed.add(pos.toLong());
-		// a chunk that says it is on the graph but is not recorded was saved after the graph, before a crash: join again
-		if (!graphed.contains(pos.toLong())) {
-			long started = System.nanoTime();
-			if (!restoreTrack(level, chunk, data)) {
-				waiting.add(pos.toLong());
+		// a chunk that says it is on the graph but is not recorded was saved after the graph, before a crash; one that
+		// is recorded but does not say so lost its own save: join again
+		if (!graphed.contains(pos.toLong()) || !data.propagated()) {
+			if (!PropagationGuard.neighboursReady(level, pos)) {
+				asked.add(pos.toLong());
 				return;
 			}
-			sweepGauge(level, chunk, data);
+			long started = System.nanoTime();
+			// only before the first join: after it the world is the players', who may have taken track away
+			if (!data.propagated()) {
+				if (!restoreTrack(level, chunk, data)) {
+					waiting.add(pos.toLong());
+					return;
+				}
+				sweepGauge(level, chunk, data);
+			}
 			PropagationGuard.run(level, () -> {
 				for (long start : data.starts())
 					addRail(level, BlockPos.of(start));
@@ -170,7 +265,8 @@ public final class RailRuntime {
 			if (millis > SLOW_MILLIS)
 				LOGGER.warn("Connecting the track of chunk {} to Create's graph took {} ms", pos, millis);
 		}
-		queueNames(pos, data);
+		queueNames(chunk, data);
+		lookUpStations(level, chunk, data);
 	}
 
 	/**
@@ -233,8 +329,9 @@ public final class RailRuntime {
 	}
 
 	/**
-	 * Neighbouring chunks finish their own features after this chunk built its track, and their trees can reach into
-	 * the cleared gauge; by the time a chunk is loaded all of them are done, so plants are cleared once more.
+	 * Neighbouring chunks finish their own features after this chunk built its track, and their trees and cave
+	 * decorations can reach into the cleared gauge; by the time a chunk is loaded all of them are done, so what they
+	 * put there is cleared once more. This happens before the track first joins the graph, so nobody has built there.
 	 */
 	private static void sweepGauge(ServerLevel level, LevelChunk chunk, RailChunkData data) {
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
@@ -244,11 +341,23 @@ public final class RailRuntime {
 			int y = RailChunkData.gaugeY(column);
 			for (int yy = y; yy <= y + RailChunkData.gaugeHeight(column); yy++) {
 				BlockState state = chunk.getBlockState(at.set(x, yy, z));
-				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE)
-					|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir())
-					level.setBlock(at, Blocks.AIR.defaultBlockState(), LOCAL_UPDATE);
+				if (overgrowth(state))
+					level.setBlock(at, state.getFluidState().createLegacyBlock(), LOCAL_UPDATE);
 			}
 		}
+	}
+
+	/**
+	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots and the moss
+	 * on them, huge mushrooms, dripstone, and plants. Water they stood in stays.
+	 */
+	static boolean overgrowth(BlockState state) {
+		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE)
+			|| state.is(Blocks.MANGROVE_ROOTS) || state.is(Blocks.MUDDY_MANGROVE_ROOTS) || state.is(Blocks.MOSS_CARPET)
+			|| state.is(Blocks.RED_MUSHROOM_BLOCK) || state.is(Blocks.BROWN_MUSHROOM_BLOCK)
+			|| state.is(Blocks.MUSHROOM_STEM)
+			|| state.is(Blocks.DRIPSTONE_BLOCK) || state.is(Blocks.POINTED_DRIPSTONE)
+			|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir();
 	}
 
 	private static void addRail(ServerLevel level, BlockPos at) {
@@ -257,11 +366,77 @@ public final class RailRuntime {
 			TrackPropagator.onRailAdded(level, at, state);
 	}
 
-	private static void queueNames(ChunkPos pos, RailChunkData data) {
+	/**
+	 * Has the chunk's stations named, every time the chunk is loaded: Create keeps a station's name only in its graph,
+	 * and a station that joins the graph anew, after a crash lost the graph's last minutes or after {@link #regraph},
+	 * is back to the default name. A station that has a name of its own by now needs nothing.
+	 */
+	private static void queueNames(LevelChunk chunk, RailChunkData data) {
 		for (RailChunkData.Station station : data.stations()) {
 			BlockPos at = BlockPos.of(station.pos());
-			if (naming.stream().noneMatch(p -> p.pos.equals(at)))
-				naming.add(new PendingName(pos.toLong(), at, station.name(), new int[1]));
+			if (chunk.getBlockEntity(at) instanceof StationBlockEntity be && be.getStation() != null
+				&& !DEFAULT_STATION_NAME.equals(be.getStation().name))
+				continue;
+			naming.putIfAbsent(at, new PendingName(chunk.getPos().toLong(), station.name(), new int[1]));
+		}
+	}
+
+	/**
+	 * Looks up the stations of a chunk in the plan once its data does not list all its stations, as version 0.1.0 left
+	 * it, so that they get their names back after Create lost them. A station somebody built there stays unlisted.
+	 */
+	private static void lookUpStations(ServerLevel level, LevelChunk chunk, RailChunkData data) {
+		long key = chunk.getPos().toLong();
+		NetworkPlan plan = Plans.get(level);
+		if (plan == null || lookedUp.contains(key))
+			return;
+		boolean unlisted = false;
+		for (BlockEntity be : chunk.getBlockEntities().values())
+			if (be instanceof StationBlockEntity && data.stations().stream().noneMatch(s -> s.pos() == be.getBlockPos()
+				.asLong()))
+				unlisted = true;
+		if (!unlisted)
+			return;
+		lookedUp.add(key);
+		ChunkPos pos = chunk.getPos();
+		lookups.put(key, CompletableFuture.supplyAsync(() -> {
+			HubPlan hub = plan.hubPlan(NetworkPlan.cellOf(pos.getMinBlockX()), NetworkPlan.cellOf(pos.getMinBlockZ()));
+			return hub == null ? List.<RailChunkData.Station>of() : RailChunkData.stationsIn(hub, pos.x, pos.z);
+		}, PlanAhead.executor()));
+	}
+
+	/** Adds the stations the plan has for a chunk and that stand there to its data, and has them named. */
+	private static void takeLookups(ServerLevel level) {
+		for (Iterator<Map.Entry<Long, CompletableFuture<List<RailChunkData.Station>>>> it = lookups.entrySet()
+			.iterator(); it.hasNext(); ) {
+			Map.Entry<Long, CompletableFuture<List<RailChunkData.Station>>> entry = it.next();
+			if (!entry.getValue().isDone())
+				continue;
+			it.remove();
+			ChunkPos pos = new ChunkPos(entry.getKey());
+			LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+			RailChunkData data = chunk == null ? null : chunk.getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
+			if (data == null) {
+				lookedUp.remove(entry.getKey());
+				continue;
+			}
+			List<RailChunkData.Station> planned;
+			try {
+				planned = entry.getValue().join();
+			} catch (RuntimeException e) {
+				LOGGER.error("Looking up the stations of chunk {} in the plan failed", pos, e);
+				continue;
+			}
+			// a station somebody took away is not missing
+			RailChunkData with = data.withStations(planned.stream().filter(s -> chunk.getBlockEntity(BlockPos.of(s
+				.pos())) instanceof StationBlockEntity).toList());
+			if (with == data)
+				continue;
+			chunk.setData(CreateRailgen.RAIL_CHUNK, with);
+			chunk.setUnsaved(true);
+			LOGGER.info("Chunk {} did not list {} of its stations; their names come from the plan", pos,
+				with.stations().size() - data.stations().size());
+			queueNames(chunk, with);
 		}
 	}
 
@@ -269,8 +444,10 @@ public final class RailRuntime {
 	private static void nameStations(ServerLevel level) {
 		if (naming.isEmpty() || !ticksBlockEntities(level))
 			return;
-		for (Iterator<PendingName> it = naming.iterator(); it.hasNext(); ) {
-			PendingName pending = it.next();
+		for (Iterator<Map.Entry<BlockPos, PendingName>> it = naming.entrySet().iterator(); it.hasNext(); ) {
+			Map.Entry<BlockPos, PendingName> entry = it.next();
+			BlockPos pos = entry.getKey();
+			PendingName pending = entry.getValue();
 			ChunkPos cp = new ChunkPos(pending.chunk);
 			LevelChunk chunk = level.getChunkSource().getChunkNow(cp.x, cp.z);
 			if (chunk == null) {
@@ -281,12 +458,19 @@ public final class RailRuntime {
 			if (!level.shouldTickBlocksAt(cp.toLong()))
 				continue;
 			if (++pending.attempts[0] > NAMING_ATTEMPTS) {
-				LOGGER.warn("Station at {} did not join the track graph; it keeps Create's default name", pending.pos);
+				LOGGER.warn("Station at {} has not joined the track graph and has no name yet; it is tried again when "
+					+ "its chunk is next loaded", pos);
 				it.remove();
 				continue;
 			}
-			if (!(level.getBlockEntity(pending.pos) instanceof StationBlockEntity station)) {
-				LOGGER.warn("Expected a station at {} but found {}", pending.pos, level.getBlockState(pending.pos));
+			if (!(chunk.getBlockEntity(pos) instanceof StationBlockEntity station)) {
+				LOGGER.warn("Expected a station at {} but found {}; it is no longer named", pos,
+					chunk.getBlockState(pos));
+				RailChunkData data = chunk.getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
+				if (data != null) {
+					chunk.setData(CreateRailgen.RAIL_CHUNK, data.withoutStation(pos.asLong()));
+					chunk.setUnsaved(true);
+				}
 				it.remove();
 				continue;
 			}
@@ -296,11 +480,6 @@ public final class RailRuntime {
 			// a station somebody already renamed keeps its name
 			if (DEFAULT_STATION_NAME.equals(global.name) && !station.updateName(pending.name))
 				continue;
-			RailChunkData data = chunk.getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
-			if (data != null) {
-				chunk.setData(CreateRailgen.RAIL_CHUNK, data.withStationNamed(pending.pos.asLong()));
-				chunk.setUnsaved(true);
-			}
 			it.remove();
 		}
 	}
