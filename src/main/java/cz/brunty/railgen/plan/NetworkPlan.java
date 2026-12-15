@@ -1,7 +1,6 @@
 package cz.brunty.railgen.plan;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
@@ -24,9 +23,6 @@ public final class NetworkPlan {
 	public static final int CELL = 1024;
 	static final int HUB_MIN = 384;
 	static final int HUB_RANGE = 257;
-	static final int HUB_CANDIDATES = 12;
-	static final double HUB_MAX_ROUGHNESS = 24;
-	static final int HUB_MAX_WATER_SAMPLES = 1;
 	static final int SECTOR_RADIUS = 480;
 	static final int SECTOR_MARGIN = 12;
 	static final int BAND_MARGIN = 160;
@@ -44,20 +40,27 @@ public final class NetworkPlan {
 	static final int SPUR_OFFSET = 6;
 	/** Arc length kept free between two trackside structures. */
 	static final int TRACKSIDE_GAP = 48;
+	/** Trackside structures stand on the ground: none is looked for where the track is further than this from it. */
+	static final int TRACKSIDE_MAX_EARTHWORK = 8;
 
 	private final long seed;
 	private final Terrain terrain;
 	private final PlanRules rules;
-	private final TerrainCache terrainCache;
+	private final Lattice lattice;
 	private final Memo<Long, Optional<Hub>> hubs = new Memo<>(4096);
 	private final Memo<Long, Attempt> edges = new Memo<>(1024);
 	private final Memo<Long, Optional<HubPlan>> hubPlans = new Memo<>(1024);
 
 	public NetworkPlan(long seed, Terrain terrain, PlanRules rules) {
+		this(seed, terrain, rules, Lattice.MAX_TILES);
+	}
+
+	/** A plan that keeps only {@code latticeTiles} tiles of terrain, to test that forgetting them changes nothing. */
+	NetworkPlan(long seed, Terrain terrain, PlanRules rules, int latticeTiles) {
 		this.seed = seed;
 		this.terrain = terrain;
 		this.rules = rules;
-		this.terrainCache = new TerrainCache(terrain, LATTICE);
+		this.lattice = new Lattice(terrain, LATTICE, latticeTiles);
 	}
 
 	public Terrain terrain() {
@@ -68,16 +71,34 @@ public final class NetworkPlan {
 		return rules;
 	}
 
-	/** What planning a route came to: the route, or why the two hubs are not joined. */
-	public record Attempt(Route route, String failure) {
+	/**
+	 * What planning a route came to: the route, or why the two cells are not joined and the words for it.
+	 */
+	public record Attempt(Route route, Missing reason, String failure) {
 
 		public static Attempt of(Route route) {
-			return new Attempt(route, null);
+			return new Attempt(route, null, null);
 		}
 
-		public static Attempt failed(String failure) {
-			return new Attempt(null, failure);
+		public static Attempt failed(Missing reason, String failure) {
+			return new Attempt(null, reason, failure);
 		}
+	}
+
+	/** Why two neighbouring cells have no line between them. */
+	public enum Missing {
+		/** One of the cells has no station: there is nothing to join. */
+		NO_STATION,
+		/** The line's ends lie outside the area it may run in. */
+		NO_ROOM,
+		/** The search found no way from one station to the other. */
+		NO_WAY,
+		/** No profile within the limits of the track joins the stations' heights along the way found. */
+		NO_PROFILE,
+		/** The line would bridge more open water than a line may. */
+		OPEN_WATER,
+		/** Planning it crashed; the log has the cause. */
+		CRASHED
 	}
 
 	public static int cellOf(int blockCoord) {
@@ -107,17 +128,13 @@ public final class NetworkPlan {
 		return attempt(cx, cz, dir).route();
 	}
 
-	/** Why cell (cx, cz) has no route to its neighbour in direction {@code dir} (E or S); null if it has one. */
-	public String routeFailure(int cx, int cz, Dir dir) {
-		return attempt(cx, cz, dir).failure();
-	}
-
-	private Attempt attempt(int cx, int cz, Dir dir) {
+	/** What planning the route from cell (cx, cz) to its neighbour in direction {@code dir} (E or S) came to. */
+	public Attempt attempt(int cx, int cz, Dir dir) {
 		if (dir != Dir.E && dir != Dir.S)
 			throw new IllegalArgumentException("routes are keyed by their west or north end: " + dir);
 		return edges.get(key(cx, cz, dir == Dir.E ? 1 : 2),
 			k -> safely("route from cell " + cx + "," + cz + " " + dir, () -> computeRoute(cx, cz, dir))
-				.orElseGet(() -> Attempt.failed("planning it failed")));
+				.orElseGet(() -> Attempt.failed(Missing.CRASHED, "planning it failed")));
 	}
 
 	/**
@@ -159,14 +176,22 @@ public final class NetworkPlan {
 		return null;
 	}
 
-	/** How much of the network is planned so far: what a status report shows. */
+	/**
+	 * How much of the network is planned so far: what a status report shows. Missing routes are those between two
+	 * stations that could not be planned; next to a cell without a station there was never a route to miss.
+	 */
 	public record Stats(int hubs, int emptyCells, int routes, int missingRoutes, int terrainColumns) {}
 
 	public Stats stats() {
 		int[] counts = new int[4];
 		hubs.forEachDone(hub -> counts[hub.isPresent() ? 0 : 1]++);
-		edges.forEachDone(attempt -> counts[attempt.route() != null ? 2 : 3]++);
-		return new Stats(counts[0], counts[1], counts[2], counts[3], terrainCache.size());
+		edges.forEachDone(attempt -> {
+			if (attempt.route() != null)
+				counts[2]++;
+			else if (attempt.reason() != Missing.NO_STATION)
+				counts[3]++;
+		});
+		return new Stats(counts[0], counts[1], counts[2], counts[3], lattice.size());
 	}
 
 	public HubPlan hubPlan(int cx, int cz) {
@@ -176,7 +201,7 @@ public final class NetworkPlan {
 				return null;
 			boolean north = route(cx, cz - 1, Dir.S) != null;
 			boolean south = route(cx, cz, Dir.S) != null;
-			return HubPlan.of(hub, north, south).withGround(terrainCache);
+			return HubPlan.of(hub, north, south).withGround(new TerrainCache(lattice));
 		})).orElse(null);
 	}
 
@@ -189,8 +214,11 @@ public final class NetworkPlan {
 		int reach = 24;
 		Hub hub = hub(cx, cz);
 		if (hub != null && hub.x() - hub.halfX() - reach <= maxX && hub.x() + hub.halfX() + reach >= minX
-			&& hub.z() - hub.halfZ() - reach <= maxZ && hub.z() + hub.halfZ() + reach >= minZ)
-			hubsNear.add(hubPlan(cx, cz));
+			&& hub.z() - hub.halfZ() - reach <= maxZ && hub.z() + hub.halfZ() + reach >= minZ) {
+			HubPlan hubPlan = hubPlan(cx, cz);
+			if (hubPlan != null)
+				hubsNear.add(hubPlan);
+		}
 		int[][] keys = { { cx - 1, cz, 0 }, { cx, cz, 0 }, { cx, cz - 1, 1 }, { cx, cz, 1 } };
 		for (int[] k : keys) {
 			if (!mayContain(k[0], k[1], k[2] == 0 ? Dir.E : Dir.S, minX, minZ, maxX, maxZ, reach))
@@ -229,64 +257,28 @@ public final class NetworkPlan {
 	}
 
 	private Hub computeHub(int cx, int cz) {
+		TerrainCache cache = new TerrainCache(lattice);
 		if (rules.frozen() != null)
-			return rules.frozen().hub(seed, cx, cz, terrainCache);
-		Random random = new Random(mix(cx, cz, 0x48554221L));
-		Hub.Kind kind = Hub.Kind.pick(random);
-		TerrainCache cache = terrainCache;
-		int bestX = 0;
-		int bestZ = 0;
-		int bestY = 0;
-		double bestScore = Double.MAX_VALUE;
-		int reach = kind == Hub.Kind.MEGA ? 96 : 64;
-		int[] offsets = { -reach, 0, reach };
-		int[] heights = new int[offsets.length * offsets.length];
-		for (int k = 0; k < HUB_CANDIDATES; k++) {
-			int x = cx * CELL + HUB_MIN + random.nextInt(HUB_RANGE);
-			int z = cz * CELL + HUB_MIN + random.nextInt(HUB_RANGE);
-			int water = 0;
-			int i = 0;
-			double sum = 0;
-			for (int ox : offsets)
-				for (int oz : offsets) {
-					int[] col = cache.column(x + ox, z + oz);
-					heights[i++] = col[0];
-					sum += col[0];
-					if (col[0] > col[1])
-						water++;
-				}
-			if (water > HUB_MAX_WATER_SAMPLES)
-				continue;
-			double mean = sum / heights.length;
-			double var = 0;
-			for (int h : heights)
-				var += (h - mean) * (h - mean);
-			double roughness = Math.sqrt(var / heights.length);
-			int[] sorted = heights.clone();
-			Arrays.sort(sorted);
-			int median = sorted[sorted.length / 2];
-			if (median <= terrain.seaLevel() || roughness > HUB_MAX_ROUGHNESS)
-				continue;
-			if (roughness < bestScore) {
-				bestScore = roughness;
-				bestX = x;
-				bestZ = z;
-				bestY = median;
-			}
+			return rules.frozen().hub(seed, cx, cz, cache);
+		Hub.Kind kind = Hub.Kind.pick(new Random(mix(cx, cz, 0x48554221L)));
+		int[] site = HubSiting.site(cx * CELL + HUB_MIN, cz * CELL + HUB_MIN, HUB_RANGE - 1, kind, cache, LATTICE);
+		// a terminal needs far more ground than any other station: a cell without room for one gets a central station
+		if (site == null && kind == Hub.Kind.MEGA) {
+			kind = Hub.Kind.GRAND;
+			site = HubSiting.site(cx * CELL + HUB_MIN, cz * CELL + HUB_MIN, HUB_RANGE - 1, kind, cache, LATTICE);
 		}
-		if (bestScore == Double.MAX_VALUE)
-			return null;
-		int y = Math.max(terrain.seaLevel() + 1, Math.min(terrain.maxY() - 48, bestY));
-		return new Hub(cx, cz, bestX, y, bestZ, StationNames.name(seed, cx, cz, kind), kind);
+		return site == null ? null : new Hub(cx, cz, site[0], site[1], site[2], StationNames.name(seed, cx, cz, kind),
+			kind);
 	}
 
 	private Attempt computeRoute(int cx, int cz, Dir dir) {
 		Hub a = hub(cx, cz);
 		Hub b = dir == Dir.E ? hub(cx + 1, cz) : hub(cx, cz + 1);
 		if (a == null || b == null)
-			return Attempt.failed("one of its cells has no station");
+			return Attempt.failed(Missing.NO_STATION, "one of its cells has no station");
+		TerrainCache cache = new TerrainCache(lattice);
 		if (rules.frozen() != null)
-			return rules.frozen().route(seed, cx, cz, dir, a, b, terrainCache);
+			return rules.frozen().route(seed, cx, cz, dir, a, b, cache);
 		long started = System.nanoTime();
 		Cursor start = a.port(dir);
 		Cursor goalPort = b.port(dir.opposite());
@@ -297,12 +289,11 @@ public final class NetworkPlan {
 		String name = "route " + a.name() + " -> " + b.name() + " (cell " + cx + "," + cz + " " + dir + ")";
 		if (!region.allows(searchStart.x() + 0.5, searchStart.z() + 0.5) || !region.allows(target.x() + 0.5,
 			target.z() + 0.5))
-			return skipped(name, "its ends lie outside the allowed area");
+			return skipped(name, Missing.NO_ROOM, "its ends lie outside the allowed area");
 
-		TerrainCache cache = terrainCache;
 		RouteSearch.Result search = RouteSearch.find(searchStart, target, region, cache);
 		if (search.moves() == null)
-			return skipped(name, "no route found (" + search.describe() + ")");
+			return skipped(name, Missing.NO_WAY, "no route found (" + search.describe() + ")");
 		List<Move> found = search.moves();
 		List<Move> moves = new ArrayList<>();
 		moves.add(new Move.Straight(APPROACH));
@@ -312,12 +303,12 @@ public final class NetworkPlan {
 
 		ProfileBuilder.Result profile = ProfileBuilder.build(start, moves, a.y(), b.y(), cache);
 		if (profile.layout() == null)
-			return skipped(name, profile.failure());
+			return skipped(name, Missing.NO_PROFILE, profile.failure());
 		Layout layout = profile.layout();
 		if (profile.waterBlocks() > MAX_WATER_BLOCKS) {
 			String failure = profile.waterBlocks() + " blocks of it would cross open water";
 			LOGGER.info("Skipping {}: {}", name, failure);
-			return Attempt.failed(failure);
+			return Attempt.failed(Missing.OPEN_WATER, failure);
 		}
 		Route route = trackside(layout, a, b, region, cache, mix(cx, cz, dir.ordinal() + 0x485554L));
 		LOGGER.debug("Planned {}: {} blocks, {} huts, {} ruins, {} spurs, {} search expansions, {} ms", name,
@@ -326,9 +317,9 @@ public final class NetworkPlan {
 		return Attempt.of(route);
 	}
 
-	private static Attempt skipped(String name, String failure) {
+	private static Attempt skipped(String name, Missing reason, String failure) {
 		LOGGER.warn("Skipping {}: {}", name, failure);
-		return Attempt.failed(failure);
+		return Attempt.failed(reason, failure);
 	}
 
 	Region region(int cx, int cz, Dir dir, Hub a, Hub b) {
@@ -383,13 +374,15 @@ public final class NetworkPlan {
 				continue;
 			int side = random.nextBoolean() ? 1 : -1;
 			Dir away = cur.dir().rotate(2 * side);
+			// over water and on high bridges or in deep cuttings nothing fits: do not ask the generator there
+			boolean atGrade = layout.water(i) == 0 && Math.abs(layout.ground(i) - cur.y()) <= TRACKSIDE_MAX_EARTHWORK;
 
 			if (arc >= nextSpur && straightAround(blocks, links, i, 4, SPUR_LENGTH + 4)) {
 				int sx = cur.x() + away.dx * SPUR_OFFSET;
 				int sz = cur.z() + away.dz * SPUR_OFFSET;
 				int ex = sx + cur.dir().dx * (SPUR_LENGTH - 1);
 				int ez = sz + cur.dir().dz * (SPUR_LENGTH - 1);
-				boolean flat = inside(region, sx, sz, ex, ez, 2);
+				boolean flat = atGrade && inside(region, sx, sz, ex, ez, 2);
 				for (int k = 0; k < SPUR_LENGTH && flat; k += 4)
 					flat = ground(cache, sx + cur.dir().dx * k, sz + cur.dir().dz * k, cur.y() - 1, cur.y() + 1);
 				if (flat) {
@@ -405,7 +398,7 @@ public final class NetworkPlan {
 				Route.Ruin ruin = new Route.Ruin(cur.x() + away.dx * offset, cur.y(), cur.z() + away.dz * offset,
 					away.opposite(), large);
 				int half = Math.max(ruin.halfAlong(), ruin.halfAcross());
-				if (inside(region, ruin.x() - half, ruin.z() - half, ruin.x() + half, ruin.z() + half, 1)
+				if (atGrade && inside(region, ruin.x() - half, ruin.z() - half, ruin.x() + half, ruin.z() + half, 1)
 					&& fits(cache, ruin.x(), ruin.z(), half, cur.y() - 3, cur.y() + 3)) {
 					ruins.add(ruin);
 					nextRuin = arc + RUIN_SPACING + random.nextInt(RUIN_SPACING / 2);
@@ -417,7 +410,7 @@ public final class NetworkPlan {
 				int hx = cur.x() + away.dx * HUT_OFFSET;
 				int hz = cur.z() + away.dz * HUT_OFFSET;
 				int half = Route.Hut.HALF;
-				if (inside(region, hx - half, hz - half, hx + half, hz + half, 1)
+				if (atGrade && inside(region, hx - half, hz - half, hx + half, hz + half, 1)
 					&& fits(cache, hx, hz, half, cur.y() - 2, cur.y() + 3)) {
 					huts.add(new Route.Hut(hx, cur.y(), hz, away.opposite()));
 					nextHut = arc + HUT_SPACING + random.nextInt(HUT_SPACING / 2);

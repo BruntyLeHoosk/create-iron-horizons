@@ -1,10 +1,15 @@
 package cz.brunty.railgen.world;
 
+import java.util.OptionalInt;
+import java.util.function.Predicate;
+
+import cz.brunty.railgen.mixin.NoiseColumnInvoker;
 import cz.brunty.railgen.plan.Terrain;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
@@ -30,6 +35,44 @@ public record McTerrain(ChunkGenerator generator, RandomState randomState, Level
 	/** Where the game starts looking for the spawn point of a world with this terrain. */
 	public BlockPos spawnTarget() {
 		return randomState.sampler().findSpawnPosition();
+	}
+
+	/**
+	 * Both heights from one walk down the column where the generator is the game's own: every walk first sets up the
+	 * noise of the column's cell, which costs far more than the walk. Any other generator is asked twice.
+	 */
+	@Override
+	public int[] column(int x, int z) {
+		if (generator.getClass() != NoiseBasedChunkGenerator.class)
+			return Terrain.super.column(x, z);
+		Walk walk = new Walk();
+		OptionalInt floor = ((NoiseColumnInvoker) generator).create_railgen$iterateNoiseColumn(heights, randomState, x, z, null,
+			walk);
+		if (floor.isEmpty())
+			return Terrain.super.column(x, z);
+		int surface = floor.getAsInt() + walk.tested - 1 - walk.firstNotAir;
+		return new int[] { surface, surface > seaLevel() ? surface : floor.getAsInt() };
+	}
+
+	/**
+	 * Stops a walk down a column at the block that {@link #floor} stops at and notes on the way which block
+	 * {@link #surface} would have stopped at.
+	 */
+	private static final class Walk implements Predicate<BlockState> {
+
+		private static final Predicate<BlockState> SURFACE = Heightmap.Types.WORLD_SURFACE_WG.isOpaque();
+		private static final Predicate<BlockState> FLOOR = Heightmap.Types.OCEAN_FLOOR_WG.isOpaque();
+
+		private int tested;
+		private int firstNotAir = -1;
+
+		@Override
+		public boolean test(BlockState state) {
+			if (firstNotAir < 0 && SURFACE.test(state))
+				firstNotAir = tested;
+			tested++;
+			return FLOOR.test(state);
+		}
 	}
 
 	@Override

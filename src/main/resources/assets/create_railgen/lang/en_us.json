@@ -70,7 +70,7 @@
   "railgen.chat.route.total": "%s · legs: %s",
   "railgen.chat.tp.done": "Teleported to %s",
   "railgen.chat.stats.title": "Railgen status",
-  "railgen.chat.stats.plan": "Planned: %s stations (%s empty cells), %s lines (%s cannot be built)",
+  "railgen.chat.stats.plan": "Planned: %s stations (%s empty cells), %s lines, %s more could not be routed",
   "railgen.chat.stats.threads": "Planning threads: %s of %s busy, %s tasks waiting",
   "railgen.chat.stats.graph": "Create graph: %s chunks joined, %s queued, %s waiting for a neighbour, %s stations to name",
   "railgen.chat.stats.terrain": "Terrain columns cached: %s",
