@@ -37,6 +37,7 @@ import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
@@ -75,8 +76,11 @@ public final class RailRuntime {
 
 	private record PendingName(long chunk, String name, int[] attempts) {}
 
-	/** Whether the record of graphed chunks has been held against Create's graphs since the server started. */
-	private static boolean recordChecked;
+	/**
+	 * Create had no graph when the server started, in a world whose record cannot tell whether any track had joined
+	 * one: the first chunk that says it had decides.
+	 */
+	private static boolean graphMaybeLost;
 
 	private RailRuntime() {}
 
@@ -126,22 +130,31 @@ public final class RailRuntime {
 		naming.clear();
 		waiting.clear();
 		asked.clear();
-		recordChecked = false;
+		graphMaybeLost = false;
 		PropagationGuard.clear();
 	}
 
 	/**
 	 * Create's track data can be lost on its own, deleted or reset while this mod's word that chunks have joined the
-	 * graph survives; their track would then never join again. The first chunk that counts as joined after the server
-	 * started tells: its track must be on some graph, so Create must have one.
+	 * graph survives; their track would then never join again. Before the first tick, Create's graphs are what it
+	 * saved: if it has none while chunks count as joined, it lost them. Where the record is older than the world's
+	 * track, the first chunk that says it has joined decides.
 	 */
-	private static void checkRecord(ServerLevel level, ChunkPos joined) {
+	public static void onServerStarted(ServerStartedEvent event) {
+		ServerLevel level = event.getServer().overworld();
 		if (!Create.RAILWAYS.trackNetworks.isEmpty())
 			return;
+		GraphedChunks graphed = GraphedChunks.of(level);
+		if (graphed.listsAny())
+			graphLost(level, "Chunks count");
+		else
+			graphMaybeLost = !graphed.complete();
+	}
+
+	private static void graphLost(ServerLevel level, String joined) {
 		int[] forgotten = regraph(level);
-		LOGGER.warn("Chunk {} counts as joined to Create's track graph, and Create has no graph: its track data was "
-			+ "lost or reset. The generated track joins it again, {} chunks now and the others as they load", joined,
-			forgotten[1]);
+		LOGGER.warn("{} as joined to Create's track graph, and Create has no graph: its track data was lost or reset. "
+			+ "The generated track joins it again, {} chunks now and the others as they load", joined, forgotten[1]);
 	}
 
 	/**
@@ -205,13 +218,13 @@ public final class RailRuntime {
 		if (data == null)
 			return;
 		GraphedChunks graphed = GraphedChunks.of(level);
+		if (graphMaybeLost && data.propagated() && !data.starts().isEmpty() && !graphed.contains(pos.toLong())) {
+			graphMaybeLost = false;
+			graphLost(level, "Chunk " + pos + " counts");
+		}
 		// a world from before the record: the chunk's own word is all there is
 		if (!graphed.complete() && data.propagated() && !graphed.mustRejoin(pos.toLong()))
 			graphed.add(pos.toLong());
-		if (!recordChecked && graphed.contains(pos.toLong()) && !data.starts().isEmpty()) {
-			recordChecked = true;
-			checkRecord(level, pos);
-		}
 		// a chunk that says it is on the graph but is not recorded was saved after the graph, before a crash; one that
 		// is recorded but does not say so lost its own save: join again
 		if (!graphed.contains(pos.toLong()) || !data.propagated()) {
