@@ -1102,10 +1102,13 @@ abstract class Builder {
 					out.set(x, floor + 1, z, pick(x, floor, z, 62, rubble));
 					if (keep < 0.5 && chance(x, floor, z, 63, 0.3) && isFree(x, floor + 2, z))
 						out.set(x, floor + 2, z, slab(st.walls().step()));
-				} else if (keep < 1 && !dry && chance(x, floor, z, 64, 0.35))
-					out.set(x, floor + 1, z, (chance(x, floor, z, 65, 0.6) ? Blocks.MOSS_CARPET : Blocks.SHORT_GRASS)
-						.defaultBlockState());
-				else if (inside && keep >= 1 && (x == x0 + 1 || x == x1 - 1) && (z == z0 + 1 || z == z1 - 1))
+				} else if (keep < 1 && !dry && chance(x, floor, z, 64, 0.35)) {
+					BlockState weed = (chance(x, floor, z, 65, 0.6) ? Blocks.MOSS_CARPET : Blocks.SHORT_GRASS)
+						.defaultBlockState();
+					// moss grows on any floor, grass only on soil
+					if (weed.canSurvive(out.level, new BlockPos(x, floor + 1, z)))
+						out.set(x, floor + 1, z, weed);
+				} else if (inside && keep >= 1 && (x == x0 + 1 || x == x1 - 1) && (z == z0 + 1 || z == z1 - 1))
 					out.set(x, top - 1 > floor + 1 && isFree(x, top - 1, z) ? top - 1 : floor + 1, z, Blocks.COBWEB
 						.defaultBlockState());
 			}
