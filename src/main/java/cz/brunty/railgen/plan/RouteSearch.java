@@ -2,9 +2,7 @@ package cz.brunty.railgen.plan;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.PriorityQueue;
 
 /**
@@ -26,6 +24,16 @@ public final class RouteSearch {
 		new Move.Turn(1, Move.Radius.SMALL), new Move.Turn(-1, Move.Radius.SMALL),
 		new Move.Turn(1, Move.Radius.MEDIUM), new Move.Turn(-1, Move.Radius.MEDIUM),
 		new Move.Turn(1, Move.Radius.LARGE), new Move.Turn(-1, Move.Radius.LARGE),
+	};
+
+	private static final Move[] MACRO_MOVES = {
+		new Move.Straight(16), new Move.Straight(8),
+		new Move.Turn(1, Move.Radius.LARGE), new Move.Turn(-1, Move.Radius.LARGE)
+	};
+	/** Diagonal steps are longer: these cover about the same distance. */
+	private static final Move[] DIAGONAL_MACRO_MOVES = {
+		new Move.Straight(11), new Move.Straight(6),
+		new Move.Turn(1, Move.Radius.LARGE), new Move.Turn(-1, Move.Radius.LARGE)
 	};
 
 	private RouteSearch() {}
@@ -60,17 +68,16 @@ public final class RouteSearch {
 
 	static Result find(Cursor start, Cursor goal, Region region, TerrainCache terrain, Weights w) {
 		PriorityQueue<Node> open = new PriorityQueue<>((a, b) -> Double.compare(a.f, b.f));
-		Map<Long, Double> best = new HashMap<>();
+		CostMap best = new CostMap();
 		open.add(new Node(start, 0, w.heuristic() * heuristic(start, goal), null, null));
-		best.put(coarseKey(start), 0d);
+		best.put(coarseKey(start), 0);
 		int expansions = 0;
 		int finishAttempts = 0;
 		double closest = Double.MAX_VALUE;
 
 		while (!open.isEmpty() && expansions < MAX_EXPANSIONS) {
 			Node node = open.poll();
-			Double known = best.get(coarseKey(node.cursor));
-			if (known != null && known < node.g)
+			if (best.get(coarseKey(node.cursor)) < node.g)
 				continue;
 			expansions++;
 
@@ -85,32 +92,24 @@ public final class RouteSearch {
 					moves.addAll(tail);
 					return new Result(mergeStraights(moves), expansions, finishAttempts, 0);
 				}
+				if (finishAttempts == MAX_FINISH_ATTEMPTS)
+					break;
 			}
 
-			for (Move move : macroMoves(c.dir())) {
+			for (Move move : c.dir().diagonal() ? DIAGONAL_MACRO_MOVES : MACRO_MOVES) {
 				double cost = evaluate(c, move, region, terrain, w);
 				if (cost < 0)
 					continue;
 				Cursor next = c.advance(move);
 				double g = node.g + cost;
 				long key = coarseKey(next);
-				Double prev = best.get(key);
-				if (prev != null && prev <= g)
+				if (best.get(key) <= g)
 					continue;
 				best.put(key, g);
 				open.add(new Node(next, g, g + w.heuristic() * heuristic(next, goal), node, move));
 			}
 		}
 		return new Result(null, expansions, finishAttempts, closest);
-	}
-
-	private static Move[] macroMoves(Dir dir) {
-		int longSteps = dir.diagonal() ? 11 : 16;
-		int shortSteps = dir.diagonal() ? 6 : 8;
-		return new Move[] {
-			new Move.Straight(longSteps), new Move.Straight(shortSteps),
-			new Move.Turn(1, Move.Radius.LARGE), new Move.Turn(-1, Move.Radius.LARGE)
-		};
 	}
 
 	private static double heuristic(Cursor c, Cursor goal) {
@@ -163,15 +162,14 @@ public final class RouteSearch {
 		int maxZ = Math.max(from.z(), goal.z()) + FINISH_WINDOW;
 
 		PriorityQueue<FinishNode> open = new PriorityQueue<>((a, b) -> Double.compare(a.g, b.g));
-		Map<Long, Double> best = new HashMap<>();
+		CostMap best = new CostMap();
 		open.add(new FinishNode(from, 0, null, null));
-		best.put(exactKey(from.x(), from.z(), from.dir()), 0d);
+		best.put(exactKey(from.x(), from.z(), from.dir()), 0);
 
 		while (!open.isEmpty()) {
 			FinishNode node = open.poll();
 			Cursor c = node.cursor;
-			Double known = best.get(exactKey(c.x(), c.z(), c.dir()));
-			if (known != null && known < node.g)
+			if (best.get(exactKey(c.x(), c.z(), c.dir())) < node.g)
 				continue;
 			if (c.equals(goal)) {
 				List<Move> moves = new ArrayList<>();
@@ -191,8 +189,7 @@ public final class RouteSearch {
 					continue;
 				double g = node.g + Geometry.length(c, move) + (move instanceof Move.Turn ? FINISH_TURN_COST : 0);
 				long key = exactKey(next.x(), next.z(), next.dir());
-				Double prev = best.get(key);
-				if (prev != null && prev <= g)
+				if (best.get(key) <= g)
 					continue;
 				best.put(key, g);
 				open.add(new FinishNode(next, g, node, move));

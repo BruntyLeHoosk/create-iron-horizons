@@ -71,16 +71,14 @@ public final class PlannerV1 implements FrozenPlanner {
 			int x = cx * CELL + HUB_MIN + random.nextInt(HUB_RANGE);
 			int z = cz * CELL + HUB_MIN + random.nextInt(HUB_RANGE);
 			int water = 0;
-			int i = 0;
 			double sum = 0;
-			for (int ox : offsets)
-				for (int oz : offsets) {
-					int[] col = cache.column(x + ox, z + oz);
-					heights[i++] = col[0];
-					sum += col[0];
-					if (col[0] > col[1])
-						water++;
-				}
+			for (int i = 0; i < heights.length && water <= HUB_MAX_WATER_SAMPLES; i++) {
+				int[] col = cache.column(x + offsets[i / offsets.length], z + offsets[i % offsets.length]);
+				heights[i] = col[0];
+				sum += col[0];
+				if (col[0] > col[1])
+					water++;
+			}
 			if (water > HUB_MAX_WATER_SAMPLES)
 				continue;
 			double mean = sum / heights.length;

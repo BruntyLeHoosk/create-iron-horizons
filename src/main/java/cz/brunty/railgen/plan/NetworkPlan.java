@@ -48,16 +48,21 @@ public final class NetworkPlan {
 	private final long seed;
 	private final Terrain terrain;
 	private final PlanRules rules;
-	private final TerrainCache terrainCache;
+	private final Lattice lattice;
 	private final Memo<Long, Optional<Hub>> hubs = new Memo<>(4096);
 	private final Memo<Long, Attempt> edges = new Memo<>(1024);
 	private final Memo<Long, Optional<HubPlan>> hubPlans = new Memo<>(1024);
 
 	public NetworkPlan(long seed, Terrain terrain, PlanRules rules) {
+		this(seed, terrain, rules, Lattice.MAX_TILES);
+	}
+
+	/** A plan that keeps only {@code latticeTiles} tiles of terrain, to test that forgetting them changes nothing. */
+	NetworkPlan(long seed, Terrain terrain, PlanRules rules, int latticeTiles) {
 		this.seed = seed;
 		this.terrain = terrain;
 		this.rules = rules;
-		this.terrainCache = new TerrainCache(terrain, LATTICE);
+		this.lattice = new Lattice(terrain, LATTICE, latticeTiles);
 	}
 
 	public Terrain terrain() {
@@ -166,7 +171,7 @@ public final class NetworkPlan {
 		int[] counts = new int[4];
 		hubs.forEachDone(hub -> counts[hub.isPresent() ? 0 : 1]++);
 		edges.forEachDone(attempt -> counts[attempt.route() != null ? 2 : 3]++);
-		return new Stats(counts[0], counts[1], counts[2], counts[3], terrainCache.size());
+		return new Stats(counts[0], counts[1], counts[2], counts[3], lattice.size());
 	}
 
 	public HubPlan hubPlan(int cx, int cz) {
@@ -176,7 +181,7 @@ public final class NetworkPlan {
 				return null;
 			boolean north = route(cx, cz - 1, Dir.S) != null;
 			boolean south = route(cx, cz, Dir.S) != null;
-			return HubPlan.of(hub, north, south).withGround(terrainCache);
+			return HubPlan.of(hub, north, south).withGround(new TerrainCache(lattice));
 		})).orElse(null);
 	}
 
@@ -189,8 +194,11 @@ public final class NetworkPlan {
 		int reach = 24;
 		Hub hub = hub(cx, cz);
 		if (hub != null && hub.x() - hub.halfX() - reach <= maxX && hub.x() + hub.halfX() + reach >= minX
-			&& hub.z() - hub.halfZ() - reach <= maxZ && hub.z() + hub.halfZ() + reach >= minZ)
-			hubsNear.add(hubPlan(cx, cz));
+			&& hub.z() - hub.halfZ() - reach <= maxZ && hub.z() + hub.halfZ() + reach >= minZ) {
+			HubPlan hubPlan = hubPlan(cx, cz);
+			if (hubPlan != null)
+				hubsNear.add(hubPlan);
+		}
 		int[][] keys = { { cx - 1, cz, 0 }, { cx, cz, 0 }, { cx, cz - 1, 1 }, { cx, cz, 1 } };
 		for (int[] k : keys) {
 			if (!mayContain(k[0], k[1], k[2] == 0 ? Dir.E : Dir.S, minX, minZ, maxX, maxZ, reach))
@@ -229,11 +237,11 @@ public final class NetworkPlan {
 	}
 
 	private Hub computeHub(int cx, int cz) {
+		TerrainCache cache = new TerrainCache(lattice);
 		if (rules.frozen() != null)
-			return rules.frozen().hub(seed, cx, cz, terrainCache);
+			return rules.frozen().hub(seed, cx, cz, cache);
 		Random random = new Random(mix(cx, cz, 0x48554221L));
 		Hub.Kind kind = Hub.Kind.pick(random);
-		TerrainCache cache = terrainCache;
 		int bestX = 0;
 		int bestZ = 0;
 		int bestY = 0;
@@ -285,8 +293,9 @@ public final class NetworkPlan {
 		Hub b = dir == Dir.E ? hub(cx + 1, cz) : hub(cx, cz + 1);
 		if (a == null || b == null)
 			return Attempt.failed("one of its cells has no station");
+		TerrainCache cache = new TerrainCache(lattice);
 		if (rules.frozen() != null)
-			return rules.frozen().route(seed, cx, cz, dir, a, b, terrainCache);
+			return rules.frozen().route(seed, cx, cz, dir, a, b, cache);
 		long started = System.nanoTime();
 		Cursor start = a.port(dir);
 		Cursor goalPort = b.port(dir.opposite());
@@ -299,7 +308,6 @@ public final class NetworkPlan {
 			target.z() + 0.5))
 			return skipped(name, "its ends lie outside the allowed area");
 
-		TerrainCache cache = terrainCache;
 		RouteSearch.Result search = RouteSearch.find(searchStart, target, region, cache);
 		if (search.moves() == null)
 			return skipped(name, "no route found (" + search.describe() + ")");

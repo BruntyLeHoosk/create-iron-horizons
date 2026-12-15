@@ -145,10 +145,47 @@ public final class Survey {
 			return y;
 		}
 
+		@Override
+		public int[] column(int x, int z) {
+			long started = THREADS.getCurrentThreadCpuTime();
+			int[] column = terrain.column(x, z);
+			count(started);
+			return column;
+		}
+
 		private void count(long started) {
 			long[] t = tally.get();
 			t[0]++;
 			t[1] += THREADS.getCurrentThreadCpuTime() - started;
+		}
+
+		@Override
+		public int seaLevel() {
+			return terrain.seaLevel();
+		}
+
+		@Override
+		public int minY() {
+			return terrain.minY();
+		}
+
+		@Override
+		public int maxY() {
+			return terrain.maxY();
+		}
+	}
+
+	/** Asks for a column's two heights one by one, as a terrain does that has no faster way. */
+	private record OneByOne(Terrain terrain) implements Terrain {
+
+		@Override
+		public int surface(int x, int z) {
+			return terrain.surface(x, z);
+		}
+
+		@Override
+		public int floor(int x, int z) {
+			return terrain.floor(x, z);
 		}
 
 		@Override
@@ -244,7 +281,7 @@ public final class Survey {
 		report.add("Survey of " + side + "x" + side + " cells around cell " + scx + "," + scz + ", seed " + seed
 			+ (seed == level.getSeed() ? " (this world's)" : ""));
 		LOGGER.info("Survey: seed {}, sampling the terrain of {}x{} cells", seed, side, side);
-		int[][] lattice = lattice(terrain, scx, scz);
+		int[][] lattice = lattice(terrain, scx, scz, report);
 		List<Planned> plans = new ArrayList<>();
 		for (PlanRules rules : PlanRules.all()) {
 			LOGGER.info("Survey: seed {}, planning by version {}", seed, rules.version());
@@ -273,27 +310,55 @@ public final class Survey {
 		Files.write(dir.resolve("survey-" + seed + ".txt"), report);
 	}
 
-	/** {surface, floor} of every lattice node of the square, row by row from its north-west corner. */
-	private int[][] lattice(Terrain terrain, int scx, int scz) throws InterruptedException, ExecutionException {
+	/**
+	 * {surface, floor} of every lattice node of the square, row by row from its north-west corner. Every eighth node
+	 * is also asked for its heights one by one, to report what the terrain's own {@link Terrain#column} saves and to
+	 * check that it answers the same.
+	 */
+	private int[][] lattice(Terrain terrain, int scx, int scz, List<String> report) throws InterruptedException,
+		ExecutionException {
 		int n = (2 * radius + 1) * NetworkPlan.CELL / LATTICE + 1;
 		int x0 = (scx - radius) * NetworkPlan.CELL;
 		int z0 = (scz - radius) * NetworkPlan.CELL;
 		int[][] nodes = new int[2][n * n];
-		List<Callable<Void>> rows = new ArrayList<>();
+		Terrain oneByOne = new OneByOne(terrain);
+		List<Callable<long[]>> rows = new ArrayList<>();
 		for (int row = 0; row < n; row++) {
 			int j = row;
 			rows.add(() -> {
+				// columns compared, of them under water, CPU time of column(), CPU time one by one, differences
+				long[] tally = new long[5];
 				for (int i = 0; i < n; i++) {
-					int surface = terrain.surface(x0 + i * LATTICE, z0 + j * LATTICE);
-					nodes[0][j * n + i] = surface;
-					nodes[1][j * n + i] = surface > terrain.seaLevel() ? surface : terrain.floor(x0 + i * LATTICE, z0 + j
-						* LATTICE);
+					int x = x0 + i * LATTICE, z = z0 + j * LATTICE;
+					long started = THREADS.getCurrentThreadCpuTime();
+					int[] column = terrain.column(x, z);
+					long between = THREADS.getCurrentThreadCpuTime();
+					nodes[0][j * n + i] = column[0];
+					nodes[1][j * n + i] = column[1];
+					if ((i + 3 * j) % 8 != 0)
+						continue;
+					int[] slow = oneByOne.column(x, z);
+					tally[0]++;
+					tally[1] += column[0] > column[1] ? 1 : 0;
+					tally[2] += between - started;
+					tally[3] += THREADS.getCurrentThreadCpuTime() - between;
+					tally[4] += Arrays.equals(column, slow) ? 0 : 1;
 				}
-				return null;
+				return tally;
 			});
 		}
-		for (Future<Void> future : pool.invokeAll(rows))
-			future.get();
+		long[] sum = new long[5];
+		for (Future<long[]> future : pool.invokeAll(rows)) {
+			long[] tally = future.get();
+			for (int k = 0; k < sum.length; k++)
+				sum[k] += tally[k];
+		}
+		report.add(String.format(Locale.ROOT, "terrain: %d lattice columns, %d %% of them under water; a column's two"
+			+ " heights take %.2f ms of CPU, asked for one by one %.2f ms (%d columns compared, %d differ)", n * n, sum[0]
+				== 0 ? 0 : 100 * sum[1] / sum[0], sum[2] / 1e6 / Math.max(1, sum[0]), sum[3] / 1e6 / Math.max(1, sum[0]),
+			sum[0], sum[4]));
+		if (sum[4] > 0)
+			throw new IllegalStateException(sum[4] + " columns have other heights when asked for both at once");
 		return nodes;
 	}
 
@@ -470,12 +535,12 @@ public final class Survey {
 		int columns = 0, wet = 0, above = 0, below = 0;
 		for (int x = hub.x() - hub.halfX(); x <= hub.x() + hub.halfX(); x += FOOTPRINT_GRID)
 			for (int z = hub.z() - hub.halfZ(); z <= hub.z() + hub.halfZ(); z += FOOTPRINT_GRID) {
-				int surface = terrain.surface(x, z);
+				int[] column = terrain.column(x, z);
 				columns++;
-				if (surface <= terrain.seaLevel() && terrain.floor(x, z) < surface)
+				if (column[0] > column[1])
 					wet++;
-				above = Math.max(above, surface - hub.y());
-				below = Math.max(below, hub.y() - surface);
+				above = Math.max(above, column[0] - hub.y());
+				below = Math.max(below, hub.y() - column[0]);
 			}
 		return new double[] { (double) wet / columns, above, below };
 	}
