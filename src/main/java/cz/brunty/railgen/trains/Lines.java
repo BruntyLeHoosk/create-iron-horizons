@@ -65,9 +65,12 @@ public final class Lines {
 		return ChunkPos.asLong(cx, cz);
 	}
 
-	/** Names a line apart from every other: the cell of its first stop and the cell of its last. */
+	/**
+	 * Names a line apart from every other by the cells of its first stop and its last, whichever way it runs: found
+	 * from its other end it is the same line.
+	 */
 	public static long key(long firstCell, long lastCell) {
-		return firstCell * 31 + lastCell;
+		return Math.min(firstCell, lastCell) * 31 + Math.max(firstCell, lastCell);
 	}
 
 	/**

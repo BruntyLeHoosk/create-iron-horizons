@@ -87,6 +87,10 @@ public final class TrainService {
 	private record Wanted(int regional, boolean colossus, Set<Long> used) {}
 
 	private static Job job;
+	/** The last search for a line; the next begins only once it has ended, even if its train is no longer wanted. */
+	private static CompletableFuture<Lines.Line> searching;
+	/** The search running or waiting to run is no longer wanted; one that has not begun finds nothing. */
+	private static volatile boolean abandoned;
 	private static long retryAt;
 	private static final Set<LineTicket> releasing = new LinkedHashSet<>();
 	private static final LineSearches<Wanted> searches = new LineSearches<>();
@@ -108,8 +112,6 @@ public final class TrainService {
 	private static final class Job {
 		final int number;
 		final Wanted wanted;
-		/** Whether the search left lines out that failed before, so that finding none says little. */
-		final boolean skippedLines;
 		final CompletableFuture<Lines.Line> planning;
 		Lines.Line line;
 		boolean ticketed;
@@ -124,10 +126,9 @@ public final class TrainService {
 		int firstEntry;
 		int departing;
 
-		Job(int number, Wanted wanted, boolean skippedLines, CompletableFuture<Lines.Line> planning) {
+		Job(int number, Wanted wanted, CompletableFuture<Lines.Line> planning) {
 			this.number = number;
 			this.wanted = wanted;
-			this.skippedLines = skippedLines;
 			this.planning = planning;
 		}
 
@@ -158,6 +159,7 @@ public final class TrainService {
 
 	public static void onServerStopped(ServerStoppedEvent event) {
 		job = null;
+		searching = null;
 		retryAt = 0;
 		releasing.clear();
 		searches.forget();
@@ -243,6 +245,9 @@ public final class TrainService {
 			String regionalLimit = number > 0 ? TrainAssembler.beyondLimits(TrainDesign.regional(number)) : null;
 			limits(colossusLimit, regionalLimit);
 			if (number < 0 || regionalLimit != null)
+				return;
+			// a search that was given up still runs; two would only compete for the planning threads
+			if (searching != null && !searching.isDone())
 				return;
 			start(level, plan, wanted, number);
 			return;
@@ -344,8 +349,10 @@ public final class TrainService {
 		int scx = NetworkPlan.cellOf(spawn.getX());
 		int scz = NetworkPlan.cellOf(spawn.getZ());
 		boolean colossus = number == 0;
-		job = new Job(number, wanted, !skipped.isEmpty(), CompletableFuture.supplyAsync(() -> Lines.find(plan, scx,
-			scz, colossus, used, skipped), PlanAhead.executor()));
+		abandoned = false;
+		searching = CompletableFuture.supplyAsync(() -> abandoned ? null : Lines.find(plan, scx, scz, colossus, used,
+			skipped), PlanAhead.executor());
+		job = new Job(number, wanted, searching);
 	}
 
 	private static void advance(ServerLevel level, TrainRecords records) {
@@ -365,7 +372,7 @@ public final class TrainService {
 					+ " cells of the spawn; looking again from time to time");
 				lastFailed = j.number;
 				job = null;
-				retryAt = level.getGameTime() + searches.foundNone(j.wanted, !j.skippedLines);
+				retryAt = level.getGameTime() + searches.foundNone(j.wanted);
 				// what made those lines fail, a player on the track or a busy server, may be gone by then
 				skippedLines.clear();
 				lineFailures.clear();
@@ -629,6 +636,7 @@ public final class TrainService {
 	private static void cancel(ServerLevel level) {
 		Job j = job;
 		job = null;
+		abandoned = true;
 		if (j != null && j.line != null && j.ticketed)
 			releasing.addAll(lineTickets(j.line));
 		if (j != null)

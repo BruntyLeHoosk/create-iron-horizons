@@ -99,6 +99,18 @@ class LinesTest {
 	}
 
 	@Test
+	void aLineLeftOutIsNotFoundAgainFromItsOtherEnd() {
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
+		Lines.Line line = Lines.find(plan, 0, 0, false, Set.of(), Set.of());
+		long first = line.stops().getFirst().cell();
+		long last = line.stops().getLast().cell();
+		assertEquals(Lines.key(first, last), Lines.key(last, first));
+		Lines.Line other = Lines.find(plan, 0, 0, false, Set.of(), Set.of(line.key()));
+		assertNotNull(other, "no other regional line");
+		assertNotEquals(Set.of(first, last), Set.of(other.stops().getFirst().cell(), other.stops().getLast().cell()));
+	}
+
+	@Test
 	void theColossusSetsOffAnyWayButSouth() {
 		List<Lines.Stop> east = stops(new int[][] { { 0, 0 }, { 1, 0 }, { 2, 0 } });
 		assertEquals(1, Lines.departure(east, 0));

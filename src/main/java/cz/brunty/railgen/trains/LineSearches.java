@@ -1,9 +1,9 @@
 package cz.brunty.railgen.trains;
 
 /**
- * Spaces out the searches for a line once they stop finding one. A search that had left out lines which failed before
- * is worth repeating soon, as the next one leaves none out. One that had left none out finds the same again until what
- * it looked for changes, so the wait doubles each time, up to an hour.
+ * Spaces out the searches for a line once they stop finding one. A search finds the same again until what it looked
+ * for changes, and one that had left out the lines which failed before is followed by one that tries them again, to
+ * fail the same way once more: the wait after each search that found none doubles, up to an hour.
  *
  * @param <W> what a search looks for
  */
@@ -15,10 +15,10 @@ final class LineSearches<W> {
 	private W fruitlessFor;
 	private int fruitless;
 
-	/** A search for {@code wanted} found no line, {@code thorough} if it left none out; returns the ticks to wait. */
-	int foundNone(W wanted, boolean thorough) {
+	/** A search for {@code wanted} found no line; returns the ticks to wait. */
+	int foundNone(W wanted) {
 		fruitlessFor = wanted;
-		fruitless = thorough ? fruitless + 1 : 0;
+		fruitless++;
 		return Math.min(LONGEST_WAIT_TICKS, FIRST_WAIT_TICKS << Math.clamp(fruitless - 1, 0, 4));
 	}
 
