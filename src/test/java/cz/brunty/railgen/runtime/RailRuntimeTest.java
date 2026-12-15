@@ -13,9 +13,10 @@ class RailRuntimeTest {
 
 	/** Leaves and logs are told by their tags, which the unit tests do not load. */
 	@Test
-	void whatNeighbouringTreesAndCavesGrowIntoTheGaugeIsSweptAway() {
+	void whatNeighbouringChunksGrowIntoTheGaugeIsSweptAway() {
 		for (Block block : new Block[] { Blocks.VINE, Blocks.COCOA, Blocks.MANGROVE_ROOTS, Blocks.MUDDY_MANGROVE_ROOTS,
 			Blocks.MOSS_CARPET, Blocks.RED_MUSHROOM_BLOCK, Blocks.BROWN_MUSHROOM_BLOCK, Blocks.MUSHROOM_STEM,
+			Blocks.MOSSY_COBBLESTONE, Blocks.PACKED_ICE, Blocks.BLUE_ICE,
 			Blocks.DRIPSTONE_BLOCK, Blocks.POINTED_DRIPSTONE, Blocks.SHORT_GRASS })
 			assertTrue(RailRuntime.overgrowth(block.defaultBlockState()), block.toString());
 		assertTrue(RailRuntime.overgrowth(Blocks.MANGROVE_ROOTS.defaultBlockState().setValue(
@@ -24,8 +25,8 @@ class RailRuntimeTest {
 
 	@Test
 	void groundWaterAndAirStay() {
-		for (Block block : new Block[] { Blocks.AIR, Blocks.WATER, Blocks.STONE,
-			Blocks.MUD, Blocks.GRAVEL, Blocks.SEAGRASS, Blocks.RAIL })
+		for (Block block : new Block[] { Blocks.AIR, Blocks.WATER, Blocks.STONE, Blocks.COBBLESTONE, Blocks.ICE,
+			Blocks.SNOW_BLOCK, Blocks.MUD, Blocks.GRAVEL, Blocks.SEAGRASS, Blocks.RAIL })
 			assertFalse(RailRuntime.overgrowth(block.defaultBlockState()), block.toString());
 	}
 }
