@@ -56,6 +56,9 @@ public final class RailgenCommands {
 	/** Cells around the asker whose stations are offered when completing a name. */
 	private static final int SUGGEST_RADIUS = 2;
 	private static final int MAX_LISTED = 30;
+	/** Stops a journey lists in full; a longer one lists this many at each end and the rest on hover. */
+	static final int MAX_STOPS = 8;
+	static final int STOPS_AROUND_GAP = 3;
 
 	private static final SuggestionProvider<CommandSourceStack> STATIONS = (ctx, b) -> suggest(ctx.getSource(), b, false);
 	private static final SuggestionProvider<CommandSourceStack> QUOTED = (ctx, b) -> suggest(ctx.getSource(), b, true);
@@ -68,9 +71,9 @@ public final class RailgenCommands {
 			.executes(RailgenCommands::help)
 			.then(Commands.literal("help").executes(RailgenCommands::help))
 			.then(Commands.literal("map")
-				.executes(ctx -> map(ctx, null))
+				.executes(ctx -> map(ctx, null, null))
 				.then(Commands.argument("station", StringArgumentType.greedyString()).suggests(STATIONS)
-					.executes(ctx -> map(ctx, StringArgumentType.getString(ctx, "station")))))
+					.executes(ctx -> map(ctx, StringArgumentType.getString(ctx, "station"), overworld(ctx.getSource())))))
 			.then(Commands.literal("nearest").executes(RailgenCommands::nearest))
 			.then(Commands.literal("stations")
 				.executes(ctx -> stations(ctx, 2))
@@ -87,12 +90,28 @@ public final class RailgenCommands {
 							StringArgumentType.getString(ctx, "to"))))))
 			.then(Commands.literal("tp").requires(s -> s.hasPermission(2))
 				.then(Commands.argument("station", StringArgumentType.greedyString()).suggests(STATIONS)
-					.executes(ctx -> teleport(ctx, StringArgumentType.getString(ctx, "station")))))
+					.executes(ctx -> teleport(ctx, StringArgumentType.getString(ctx, "station"),
+						overworld(ctx.getSource())))))
 			.then(Commands.literal("trains").executes(RailgenCommands::trains))
 			.then(Commands.literal("stats").requires(s -> s.hasPermission(2)).executes(RailgenCommands::stats))
 			.then(Commands.literal("selftest").requires(s -> s.hasPermission(2))
 				.executes(ctx -> selftest(ctx, false))
 				.then(Commands.literal("repair").executes(ctx -> selftest(ctx, true)))));
+		// what the links in chat and on the map run: the station of that name nearest to x, z, not to the player
+		dispatcher.register(Commands.literal("railgen").then(Commands.literal("at")
+			.then(Commands.argument("x", IntegerArgumentType.integer())
+				.then(Commands.argument("z", IntegerArgumentType.integer())
+					.then(Commands.literal("map").then(Commands.argument("station", StringArgumentType.greedyString())
+						.executes(ctx -> map(ctx, StringArgumentType.getString(ctx, "station"), at(ctx)))))
+					.then(Commands.literal("tp").requires(s -> s.hasPermission(2))
+						.then(Commands.argument("station", StringArgumentType.greedyString())
+							.executes(ctx -> teleport(ctx, StringArgumentType.getString(ctx, "station"), at(ctx)))))))));
+	}
+
+	/** The overworld x and z of {@code /railgen at}. */
+	private static Vec3 at(CommandContext<CommandSourceStack> ctx) {
+		return new Vec3(IntegerArgumentType.getInteger(ctx, "x") + 0.5, 0,
+			IntegerArgumentType.getInteger(ctx, "z") + 0.5);
 	}
 
 	// ---- help ------------------------------------------------------------------------------------------------------
@@ -114,36 +133,47 @@ public final class RailgenCommands {
 			text.append(Component.literal("\n  ")).append(Component.literal(usage).withStyle(s -> s.withColor(Chat.LINK)
 				.withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, typed))
 				.withHoverEvent(new net.minecraft.network.chat.HoverEvent(
-					net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT, Component.translatable("railgen.hover.suggest")))))
+					net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT, Chat.tr("railgen.hover.suggest")))))
 				.append(Component.literal("  ")).append(Chat.muted("railgen.help." + entry[1]));
 		}
-		text.append(Component.literal("\n  ")).append(Chat.muted("railgen.help.key"));
+		// a game without the mod has neither the map nor its key, which it would show as the key's name
+		ServerPlayer player = source.getPlayer();
+		if (player != null)
+			text.append(Component.literal("\n  ")).append(hasMap(player)
+				? Chat.muted("railgen.help.key", Component.keybind("key.create_railgen.map"))
+				: Chat.muted("railgen.chat.map_needs_mod"));
 		source.sendSuccess(() -> text, false);
 		return 1;
 	}
 
 	// ---- map -------------------------------------------------------------------------------------------------------
 
-	private static int map(CommandContext<CommandSourceStack> ctx, String station) throws CommandSyntaxException {
+	/** Opens the map where the player is, or at the station called {@code station} nearest to {@code near}. */
+	private static int map(CommandContext<CommandSourceStack> ctx, String station, Vec3 near)
+		throws CommandSyntaxException {
 		CommandSourceStack source = ctx.getSource();
 		ServerPlayer player = source.getPlayerOrException();
+		Vec3 at = overworld(source);
 		if (station == null) {
-			double scale = player.level().dimensionType().coordinateScale();
-			if (!MapService.open(player, new OpenMap((int) Math.floor(player.getX() * scale),
-				(int) Math.floor(player.getZ() * scale), "")))
+			if (!MapService.open(player, new OpenMap((int) Math.floor(at.x), (int) Math.floor(at.z), "")))
 				source.sendFailure(Chat.bad("railgen.chat.map_needs_mod"));
 			return 1;
 		}
-		NetworkPlan plan = plan(source);
-		Vec3 at = source.getPosition();
-		later(source, NetworkQueries.locate(plan, station, at.x, at.z), hub -> {
+		later(source, NetworkQueries.locate(plan(source), station, near.x, near.z), hub -> {
 			if (hub == null) {
 				source.sendFailure(Chat.bad("railgen.chat.unknown_station", station));
 				return;
 			}
-			// a game without the mod has no map; it is told where the station is instead
-			if (!MapService.open(player, new OpenMap(hub.x(), hub.z(), hub.name())))
-				source.sendSuccess(() -> located(hub, at, source), false);
+			// the map loads nothing beyond its reach, and a game without the mod has no map: both are told where the
+			// station is instead
+			boolean inReach = Math.max(Math.abs(hub.cellX() - NetworkPlan.cellOf((int) Math.floor(at.x))),
+				Math.abs(hub.cellZ() - NetworkPlan.cellOf((int) Math.floor(at.z)))) <= MapService.MAX_CELLS_AWAY;
+			if (inReach && MapService.open(player, new OpenMap(hub.x(), hub.z(), hub.name())))
+				return;
+			if (!inReach && hasMap(player))
+				source.sendFailure(Chat.bad("railgen.chat.map_too_far",
+					Chat.distance(MapService.MAX_CELLS_AWAY * NetworkPlan.CELL)));
+			source.sendSuccess(() -> located(hub, at, source), false);
 		});
 		return 1;
 	}
@@ -152,9 +182,7 @@ public final class RailgenCommands {
 
 	private static int nearest(CommandContext<CommandSourceStack> ctx) {
 		CommandSourceStack source = ctx.getSource();
-		if (!inOverworld(source))
-			return 0;
-		Vec3 at = source.getPosition();
+		Vec3 at = overworld(source);
 		later(source, NetworkQueries.stationsAround(plan(source), at.x, at.z, 1), hubs -> {
 			if (hubs.isEmpty()) {
 				source.sendFailure(Chat.bad("railgen.chat.no_station_nearby"));
@@ -169,9 +197,7 @@ public final class RailgenCommands {
 
 	private static int stations(CommandContext<CommandSourceStack> ctx, int radius) {
 		CommandSourceStack source = ctx.getSource();
-		if (!inOverworld(source))
-			return 0;
-		Vec3 at = source.getPosition();
+		Vec3 at = overworld(source);
 		later(source, NetworkQueries.stationsAround(plan(source), at.x, at.z, radius), hubs -> {
 			if (hubs.isEmpty()) {
 				source.sendFailure(Chat.bad("railgen.chat.no_station_nearby"));
@@ -316,7 +342,7 @@ public final class RailgenCommands {
 
 	private static int locate(CommandContext<CommandSourceStack> ctx, String name) {
 		CommandSourceStack source = ctx.getSource();
-		Vec3 at = source.getPosition();
+		Vec3 at = overworld(source);
 		later(source, NetworkQueries.locate(plan(source), name, at.x, at.z), hub -> {
 			if (hub == null) {
 				source.sendFailure(Chat.bad("railgen.chat.unknown_station", name));
@@ -336,7 +362,7 @@ public final class RailgenCommands {
 	private static int route(CommandContext<CommandSourceStack> ctx, String fromName, String toName) {
 		CommandSourceStack source = ctx.getSource();
 		NetworkPlan plan = plan(source);
-		Vec3 at = source.getPosition();
+		Vec3 at = overworld(source);
 		CompletableFuture<Hub> from = NetworkQueries.locate(plan, fromName, at.x, at.z);
 		CompletableFuture<Hub> to = NetworkQueries.locate(plan, toName, at.x, at.z);
 		later(source, from.thenCombine(to, (a, b) -> new Hub[] { a, b }), ends -> {
@@ -367,28 +393,49 @@ public final class RailgenCommands {
 		return 1;
 	}
 
-	private static MutableComponent describe(Journeys.Journey journey, CommandSourceStack source) {
+	/**
+	 * A journey one stop a line, each with the length of the leg that reaches it. A long one shows its first and last
+	 * stops and the rest on hover, so the listing fits the chat as it shows while closed.
+	 */
+	static MutableComponent describe(Journeys.Journey journey, CommandSourceStack source) {
 		List<Hub> stops = journey.stops();
 		MutableComponent text = Chat.title("railgen.chat.route.title", Chat.station(stops.getFirst()),
 			Chat.station(stops.getLast()));
 		text.append(Component.literal("\n  ")).append(Chat.text("railgen.chat.route.total",
 			Chat.distance(journey.length()), stops.size() - 1));
+		boolean gap = stops.size() > MAX_STOPS;
+		int gapEnd = stops.size() - STOPS_AROUND_GAP;
 		for (int i = 0; i < stops.size(); i++) {
+			if (gap && i == STOPS_AROUND_GAP) {
+				MutableComponent hidden = Component.empty();
+				for (int j = i; j < gapEnd; j++)
+					hidden.append(Component.literal(j == i ? "" : "\n")).append(Chat.station(stops.get(j)))
+						.append(leg(journey, j));
+				text.append(Component.literal("\n  ")).append(Component.literal("┆ ").withColor(Chat.MUTED))
+					.append(Chat.muted("railgen.chat.more", gapEnd - i).withStyle(s -> s.withHoverEvent(
+						new net.minecraft.network.chat.HoverEvent(net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT,
+							hidden))));
+				i = gapEnd - 1;
+				continue;
+			}
 			Hub hub = stops.get(i);
 			text.append(Component.literal("\n  ")).append(Component.literal("● ").withColor(Chat.color(hub.kind())))
-				.append(Chat.station(hub)).append(Chat.buttons(hub, source));
-			if (i < journey.legs().size())
-				text.append(Component.literal("\n  ")).append(Component.literal("│ ").withColor(Chat.MUTED))
-					.append(Chat.distance(journey.legs().get(i)).withColor(Chat.MUTED));
+				.append(Chat.station(hub)).append(leg(journey, i)).append(Chat.buttons(hub, source));
 		}
 		return text;
 	}
 
-	private static int teleport(CommandContext<CommandSourceStack> ctx, String name) throws CommandSyntaxException {
+	/** "  +1.2 km": the length of the leg that reaches stop {@code i} of a journey; nothing for its first stop. */
+	private static Component leg(Journeys.Journey journey, int i) {
+		return i == 0 ? Component.empty()
+			: Component.literal("  +").append(Chat.distance(journey.legs().get(i - 1))).withColor(Chat.MUTED);
+	}
+
+	private static int teleport(CommandContext<CommandSourceStack> ctx, String name, Vec3 near)
+		throws CommandSyntaxException {
 		CommandSourceStack source = ctx.getSource();
 		ServerPlayer player = source.getPlayerOrException();
-		Vec3 at = source.getPosition();
-		later(source, NetworkQueries.locate(plan(source), name, at.x, at.z), hub -> {
+		later(source, NetworkQueries.locate(plan(source), name, near.x, near.z), hub -> {
 			if (hub == null) {
 				source.sendFailure(Chat.bad("railgen.chat.unknown_station", name));
 				return;
@@ -415,8 +462,7 @@ public final class RailgenCommands {
 			planner[1]));
 		text.append(Component.literal("\n  ")).append(Chat.text("railgen.chat.stats.graph",
 			GraphedChunks.describe(overworld), runtime[0], runtime[1], runtime[2]));
-		text.append(Component.literal("\n  ")).append(Chat.muted("railgen.chat.stats.terrain",
-			String.format(Locale.ROOT, "%,d", s.terrainColumns())));
+		text.append(Component.literal("\n  ")).append(Chat.muted("railgen.chat.stats.terrain", s.terrainColumns()));
 		source.sendSuccess(() -> text, false);
 		return 1;
 	}
@@ -444,6 +490,21 @@ public final class RailgenCommands {
 		return Plans.get(source.getServer().overworld());
 	}
 
+	/**
+	 * Where the source is in the overworld, where the network is: from the Nether, where it would come out, as the map
+	 * looks at it too.
+	 */
+	private static Vec3 overworld(CommandSourceStack source) {
+		double scale = source.getLevel().dimensionType().coordinateScale();
+		Vec3 at = source.getPosition();
+		return new Vec3(at.x * scale, at.y, at.z * scale);
+	}
+
+	/** Whether the player's game has the mod, and with it the map. */
+	private static boolean hasMap(ServerPlayer player) {
+		return player.connection.hasChannel(OpenMap.TYPE);
+	}
+
 	private static boolean inOverworld(CommandSourceStack source) {
 		if (source.getLevel().dimension() == net.minecraft.world.level.Level.OVERWORLD)
 			return true;
@@ -468,7 +529,7 @@ public final class RailgenCommands {
 
 	private static CompletableFuture<Suggestions> suggest(CommandSourceStack source, SuggestionsBuilder builder,
 		boolean quoted) {
-		Vec3 at = source.getPosition();
+		Vec3 at = overworld(source);
 		String typed = builder.getRemaining().replace("\"", "").toLowerCase(Locale.ROOT);
 		return NetworkQueries.namesAround(plan(source), at.x, at.z, SUGGEST_RADIUS).thenApply(names -> {
 			for (String name : names)

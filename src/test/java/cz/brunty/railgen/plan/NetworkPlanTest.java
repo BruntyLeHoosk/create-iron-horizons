@@ -16,7 +16,7 @@ class NetworkPlanTest {
 
 	@Test
 	void routesJoinHubPortsAndKeepTheirDistance() {
-		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
 		List<Layout> all = new ArrayList<>();
 		List<Object> owners = new ArrayList<>();
 		int routes = 0;
@@ -98,8 +98,8 @@ class NetworkPlanTest {
 
 	@Test
 	void planIsDeterministic() {
-		NetworkPlan a = new NetworkPlan(99L, new SyntheticTerrain(18));
-		NetworkPlan b = new NetworkPlan(99L, new SyntheticTerrain(18));
+		NetworkPlan a = new NetworkPlan(99L, new SyntheticTerrain(18), PlanRules.NEWEST);
+		NetworkPlan b = new NetworkPlan(99L, new SyntheticTerrain(18), PlanRules.NEWEST);
 		Route ra = a.route(0, 0, Dir.E);
 		Route rb = b.route(0, 0, Dir.E);
 		assertNotNull(ra);
@@ -110,7 +110,7 @@ class NetworkPlanTest {
 
 	@Test
 	void profileStaysWithinGradeOnSteepTerrain() {
-		NetworkPlan plan = new NetworkPlan(7L, new SyntheticTerrain(40));
+		NetworkPlan plan = new NetworkPlan(7L, new SyntheticTerrain(40), PlanRules.NEWEST);
 		int checked = 0;
 		for (int cx = 0; cx < 2; cx++)
 			for (int cz = 0; cz < 2; cz++)

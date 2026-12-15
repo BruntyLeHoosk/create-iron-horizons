@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -16,16 +17,20 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
+import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 
 import cz.brunty.railgen.plan.Hub;
+import net.neoforged.neoforge.common.ModConfigSpec;
 
 /** The language files: every language has the keys and placeholders of English, and the code names only those keys. */
 class LangTest {
@@ -40,6 +45,8 @@ class LangTest {
 	private static final Pattern PROPERTY = Pattern.compile("System\\.getProperty\\(\\s*\"([^\"]+)\"");
 	/** Keys NeoForge's config screen looks up from the config's names, not named in the code. */
 	private static final String CONFIG = "create_railgen.configuration.";
+	/** The config files as the config screen names them: create_railgen-common.toml and create_railgen-client.toml. */
+	private static final List<String> CONFIG_FILES = List.of("create.railgen.common.toml", "create.railgen.client.toml");
 
 	@Test
 	void everyLanguageHasTheKeysAndArgumentsOfEnglish() throws IOException {
@@ -83,11 +90,68 @@ class LangTest {
 				key + " is not used by the code");
 	}
 
+	/**
+	 * NeoForge's config screen names a setting or a section {@code create_railgen.configuration.<name>} and shows
+	 * {@code <name>.tooltip} over it; where that is missing it shows the comment of the file, which no translation
+	 * reaches. Every setting has both, the English tooltip is the comment, and no other config key is left over.
+	 */
+	@Test
+	void everySettingHasANameAndATooltipOnTheConfigScreen() throws IOException, ReflectiveOperationException {
+		Map<String, String> en = read(LANG.resolve("en_us.json"));
+		Set<String> keys = new TreeSet<>();
+		keys.add(CONFIG + "title");
+		for (String file : CONFIG_FILES) {
+			keys.add(CONFIG + "section." + file);
+			keys.add(CONFIG + "section." + file + ".title");
+		}
+		for (ModConfigSpec spec : List.of(RailgenConfig.SPEC, clientSpec()))
+			settings(spec, spec.getSpec(), List.of(), (key, comment) -> {
+				keys.add(key);
+				keys.add(key + ".tooltip");
+				assertEquals(withoutDefaultAndRange(comment), en.get(key + ".tooltip"), key + ".tooltip");
+			});
+		assertEquals(keys, en.keySet().stream().filter(k -> k.startsWith(CONFIG))
+			.collect(Collectors.toCollection(TreeSet::new)));
+	}
+
 	@Test
 	void everyKindOfStationHasAName() throws IOException {
 		Map<String, String> en = read(LANG.resolve("en_us.json"));
 		for (Hub.Kind kind : Hub.Kind.values())
 			assertTrue(en.containsKey("railgen.kind." + kind.name().toLowerCase(Locale.ROOT)), kind.toString());
+	}
+
+	/** The map's settings, kept by the client package to itself. */
+	private static ModConfigSpec clientSpec() throws ReflectiveOperationException {
+		Field spec = Class.forName("cz.brunty.railgen.client.MapConfig").getDeclaredField("SPEC");
+		spec.setAccessible(true);
+		return (ModConfigSpec) spec.get(null);
+	}
+
+	/** Every setting and section of {@code level} and below, with its key on the config screen and its comment. */
+	private static void settings(ModConfigSpec spec, UnmodifiableConfig level, List<String> path,
+		BiConsumer<String, String> each) {
+		for (UnmodifiableConfig.Entry e : level.entrySet()) {
+			List<String> at = new ArrayList<>(path);
+			at.add(e.getKey());
+			Object entry = e.getRawValue();
+			if (entry instanceof ModConfigSpec.ValueSpec value) {
+				each.accept(screenKey(value.getTranslationKey(), e.getKey()), value.getComment());
+			} else {
+				each.accept(screenKey(spec.getLevelTranslationKey(at), e.getKey()), spec.getLevelComment(at));
+				settings(spec, (UnmodifiableConfig) entry, at, each);
+			}
+		}
+	}
+
+	private static String screenKey(String translationKey, String name) {
+		return translationKey != null ? translationKey : CONFIG + name;
+	}
+
+	/** A comment as written in the code: NeoForge adds the default and the range of a number to it. */
+	private static String withoutDefaultAndRange(String comment) {
+		return comment.lines().filter(l -> !l.startsWith(" Default: ") && !l.startsWith(" Range: "))
+			.collect(Collectors.joining(" "));
 	}
 
 	private static List<Path> languages() throws IOException {

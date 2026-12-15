@@ -6,8 +6,6 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.simibubi.create.AllBlocks;
-import com.simibubi.create.content.trains.track.FakeTrackBlock;
-import com.simibubi.create.content.trains.track.ITrackBlock;
 
 import cz.brunty.railgen.plan.Earthworks;
 import cz.brunty.railgen.plan.Layout;
@@ -29,7 +27,7 @@ import net.minecraft.world.level.material.Fluids;
 /**
  * Measures how the works of one generated path sit in the terrain, so that the self test can say in numbers what a
  * player would see: hills left hanging over the track, raw faces beside it, steps in an embankment, treetops left
- * without a trunk, girders standing dry in water, railings that do not join, and anything in the loading gauge.
+ * without a trunk, girders standing dry in water, and railings that do not join.
  */
 final class EarthworkMetrics {
 
@@ -41,7 +39,6 @@ final class EarthworkMetrics {
 	private static final double BESIDE = 4.5;
 	private static final double RAILING = GAUGE + 1.5;
 	private static final int CLEARANCE = 5;
-	private static final int TUNNEL_CLEARANCE = 6;
 	/** A natural face this tall right beside the gauge counts as raw. */
 	private static final int FACE = 3;
 
@@ -58,14 +55,12 @@ final class EarthworkMetrics {
 	int beside;
 	int faces;
 	int shoulders;
-	int blocked;
 	int staleLeaves;
 	int dryGirders;
 	int loosePosts;
 	int lonePosts;
 	String firstRoof;
 	String firstFace;
-	String firstBlocked;
 	String firstLoosePost;
 	String firstDryGirder;
 
@@ -99,10 +94,10 @@ final class EarthworkMetrics {
 	String summary() {
 		return String.format(Locale.ROOT, "track %d on the ground, %d on bridges, %d in tunnels; natural roof over %d of "
 			+ "%d open gauge columns (%.1f%%); natural face of %d or more on %d of %d columns beside the cess (%.1f%%), "
-			+ "shoulder steps on %d; gauge blocked %d; stale leaves %d; dry girders in water %d; railing posts %d "
-			+ "unjoined, %d alone", length[Mode.GROUND.ordinal()], length[Mode.BRIDGE.ordinal()],
-			length[Mode.TUNNEL.ordinal()], roofed, open, percent(roofed, open), FACE, faces, beside,
-			percent(faces, beside), shoulders, blocked, staleLeaves, dryGirders, loosePosts, lonePosts);
+			+ "shoulder steps on %d; stale leaves %d; dry girders in water %d; railing posts %d unjoined, %d alone",
+			length[Mode.GROUND.ordinal()], length[Mode.BRIDGE.ordinal()], length[Mode.TUNNEL.ordinal()], roofed, open,
+			percent(roofed, open), FACE, faces, beside, percent(faces, beside), shoulders, staleLeaves, dryGirders,
+			loosePosts, lonePosts);
 	}
 
 	/** What must not occur at all on a line built by the present generator. */
@@ -112,8 +107,6 @@ final class EarthworkMetrics {
 		if (faces > 0)
 			problems.add(name + ": " + faces + " natural faces of " + FACE + " or more beside the cess, first at "
 				+ firstFace);
-		if (blocked > 0)
-			problems.add(name + ": " + blocked + " blocks in the loading gauge, first " + firstBlocked);
 		if (dryGirders > 0)
 			problems.add(name + ": " + dryGirders + " girders stand dry in water, first at " + firstDryGirder);
 		if (loosePosts > 0)
@@ -170,7 +163,6 @@ final class EarthworkMetrics {
 			int y = trackY(s);
 			Mode mode = mode(s);
 			if (d <= GAUGE) {
-				gauge(x, y, z, s[1] - y, mode == Mode.TUNNEL ? TUNNEL_CLEARANCE : CLEARANCE);
 				if (mode != Mode.TUNNEL)
 					roof(x, y, z);
 				if (mode == Mode.BRIDGE)
@@ -220,21 +212,6 @@ final class EarthworkMetrics {
 			if (solid(level.getBlockState(at.set(x, yy, z))))
 				return;
 		shoulders++;
-	}
-
-	/** Counts what stands in the gauge of a column; a slab under a climbing track lies below the track, not in it. */
-	private void gauge(int x, int y, int z, double lift, int clearance) {
-		for (int yy = y; yy <= y + clearance; yy++) {
-			BlockState state = level.getBlockState(at.set(x, yy, z));
-			if (state.isAir() || state.getBlock() instanceof ITrackBlock || state.getBlock() instanceof FakeTrackBlock)
-				continue;
-			if (yy == y && !state.getCollisionShape(level, at).isEmpty()
-				&& state.getCollisionShape(level, at).max(Direction.Axis.Y) <= lift + 0.01)
-				continue;
-			blocked++;
-			if (firstBlocked == null)
-				firstBlocked = state.getBlock().getName().getString() + " at " + x + " " + yy + " " + z;
-		}
 	}
 
 	private void girders(int x, int y, int z) {

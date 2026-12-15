@@ -1,6 +1,15 @@
 package cz.brunty.railgen.command;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
+
+import com.google.gson.JsonParser;
 
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
@@ -13,7 +22,8 @@ import net.minecraft.network.chat.MutableComponent;
 
 /**
  * The look of the network's chat messages: one palette shared with the map screen, station names in the colour of
- * their kind with details on hover, and small bracketed buttons that open the map, teleport or copy coordinates.
+ * their kind with details on hover, and small bracketed buttons that open the map, teleport or copy coordinates. Every
+ * text carries its English as a fallback, which a game without the mod shows instead of the key.
  */
 public final class Chat {
 
@@ -26,8 +36,31 @@ public final class Chat {
 
 	private static final String[] ARROWS = { "↑", "", "→", "", "↓", "", "←", "" };
 	private static final String[] COMPASS = { "n", "ne", "e", "se", "s", "sw", "w", "nw" };
+	private static final String ENGLISH_FILE = "/assets/create_railgen/lang/en_us.json";
+	private static final Map<String, String> ENGLISH = english();
 
 	private Chat() {}
+
+	private static Map<String, String> english() {
+		try (InputStream in = Chat.class.getResourceAsStream(ENGLISH_FILE)) {
+			if (in == null)
+				throw new IllegalStateException(ENGLISH_FILE + " is missing");
+			Map<String, String> texts = new HashMap<>();
+			JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject().entrySet()
+				.forEach(e -> texts.put(e.getKey(), e.getValue().getAsString()));
+			return Map.copyOf(texts);
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** The text of {@code key} in the reader's language, or in English where their game lacks the mod. */
+	public static MutableComponent tr(String key, Object... args) {
+		String english = ENGLISH.get(key);
+		if (english == null)
+			throw new IllegalArgumentException("No English text for " + key);
+		return Component.translatableWithFallback(key, english, args);
+	}
 
 	public static int color(Hub.Kind kind) {
 		return switch (kind) {
@@ -42,50 +75,66 @@ public final class Chat {
 	/** A heading: a gold diamond and the title in bold. */
 	public static MutableComponent title(String key, Object... args) {
 		return Component.literal("◆ ").withColor(ACCENT)
-			.append(Component.translatable(key, args).withStyle(s -> s.withColor(TEXT).withBold(true)));
+			.append(tr(key, args).withStyle(s -> s.withColor(TEXT).withBold(true)));
 	}
 
 	public static MutableComponent muted(String key, Object... args) {
-		return Component.translatable(key, args).withColor(MUTED);
+		return tr(key, args).withColor(MUTED);
 	}
 
 	public static MutableComponent text(String key, Object... args) {
-		return Component.translatable(key, args).withColor(TEXT);
+		return tr(key, args).withColor(TEXT);
 	}
 
 	public static MutableComponent bad(String key, Object... args) {
-		return Component.translatable(key, args).withColor(BAD);
+		return tr(key, args).withColor(BAD);
 	}
 
 	public static MutableComponent kind(Hub.Kind kind) {
-		return Component.translatable("railgen.kind." + kind.name().toLowerCase(Locale.ROOT));
+		return tr("railgen.kind." + kind.name().toLowerCase(Locale.ROOT));
+	}
+
+	/**
+	 * The command a link runs on the station {@code hub}, such as {@code railgen at 1200 -340 map Kingsdale}: names
+	 * repeat across the world, so it names the station where it stands, not the one nearest to whoever clicks.
+	 */
+	public static String command(String action, Hub hub) {
+		return command(action, hub.x(), hub.z(), hub.name());
+	}
+
+	/** {@link #command(String, Hub)} for a station known by its centre and name, as the map knows it. */
+	public static String command(String action, int x, int z, String name) {
+		return "railgen at " + x + " " + z + " " + action + " " + name;
 	}
 
 	/** A station's name in its kind's colour; hover shows what it is and where, click shows it on the map. */
 	public static MutableComponent station(Hub hub) {
 		Component hover = Component.literal(hub.name()).withColor(color(hub.kind()))
 			.append(Component.literal("\n")).append(kind(hub.kind()).withColor(MUTED))
-			.append(Component.literal("\n")).append(Component.translatable("railgen.chat.position", hub.x(), hub.y(),
-				hub.z()).withColor(TEXT))
-			.append(Component.literal("\n")).append(Component.translatable("railgen.chat.tracks", hub.kind().tracks())
-				.withColor(TEXT))
+			.append(Component.literal("\n")).append(text("railgen.chat.position", hub.x(), hub.y(), hub.z()))
+			.append(Component.literal("\n")).append(text("railgen.chat.tracks", hub.kind().tracks()))
 			.append(Component.literal("\n")).append(muted("railgen.chat.click_map"));
 		return Component.literal(hub.name()).withStyle(s -> s.withColor(color(hub.kind()))
 			.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hover))
-			.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/railgen map " + hub.name())));
+			.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/" + command("map", hub))));
 	}
 
-	/** "640 m" or "1.2 km". */
+	/**
+	 * "640 m" or "1.2 km", whichever the length rounds to. The kilometres and their tenth are separate arguments, as
+	 * languages write the decimal point differently.
+	 */
 	public static MutableComponent distance(double blocks) {
-		if (blocks >= 1000)
-			return Component.translatable("railgen.unit.km", String.format(Locale.ROOT, "%.1f", blocks / 1000));
-		return Component.translatable("railgen.unit.m", Math.round(blocks));
+		long metres = Math.round(blocks);
+		if (metres < 1000)
+			return tr("railgen.unit.m", metres);
+		long tenths = Math.round(blocks / 100);
+		return tr("railgen.unit.km", tenths / 10, tenths % 10);
 	}
 
 	/** The compass point towards (dx, dz), north being -z: "NE". */
 	public static MutableComponent direction(double dx, double dz) {
 		int i = Math.floorMod((int) Math.round(Math.toDegrees(Math.atan2(dx, -dz)) / 45), 8);
-		return Component.translatable("railgen.direction." + COMPASS[i]);
+		return tr("railgen.direction." + COMPASS[i]);
 	}
 
 	/**
@@ -100,7 +149,7 @@ public final class Chat {
 		case W -> 6;
 		default -> throw new IllegalArgumentException(String.valueOf(side));
 		};
-		return Component.literal(ARROWS[i] + " ").append(Component.translatable("railgen.direction." + COMPASS[i]));
+		return Component.literal(ARROWS[i] + " ").append(tr("railgen.direction." + COMPASS[i]));
 	}
 
 	/** How far a station is from (x, z) and which way: "1.2 km NE". */
@@ -113,10 +162,10 @@ public final class Chat {
 	public static MutableComponent buttons(Hub hub, CommandSourceStack source) {
 		MutableComponent buttons = Component.empty();
 		buttons.append(button("railgen.button.map", "railgen.hover.map", ClickEvent.Action.RUN_COMMAND,
-			"/railgen map " + hub.name()));
+			"/" + command("map", hub)));
 		if (source.hasPermission(2))
 			buttons.append(button("railgen.button.tp", "railgen.hover.tp", ClickEvent.Action.RUN_COMMAND,
-				"/railgen tp " + hub.name()));
+				"/" + command("tp", hub)));
 		double[] p = NetworkQueries.platform(hub);
 		buttons.append(button("railgen.button.copy", "railgen.hover.copy", ClickEvent.Action.COPY_TO_CLIPBOARD,
 			(int) Math.floor(p[0]) + " " + (int) p[1] + " " + (int) Math.floor(p[2])));
@@ -124,9 +173,9 @@ public final class Chat {
 	}
 
 	public static MutableComponent button(String label, String hover, ClickEvent.Action action, String value) {
-		return Component.literal(" ").append(Component.literal("[").append(Component.translatable(label))
+		return Component.literal(" ").append(Component.literal("[").append(tr(label))
 			.append(Component.literal("]")).withStyle(s -> s.withColor(LINK)
-				.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.translatable(hover)))
+				.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, tr(hover)))
 				.withClickEvent(new ClickEvent(action, value))));
 	}
 

@@ -39,6 +39,12 @@ final class ChunkWriter {
 		return contains(x, z) && y >= minY && y <= maxY;
 	}
 
+	/** Whether the box spanned by two corners reaches into this chunk. */
+	boolean overlaps(int x0, int z0, int x1, int z1) {
+		return x0 <= chunk.getMaxBlockX() && x1 >= chunk.getMinBlockX() && z0 <= chunk.getMaxBlockZ()
+			&& z1 >= chunk.getMinBlockZ();
+	}
+
 	BlockState get(int x, int y, int z) {
 		if (y < minY || y > maxY)
 			return Blocks.AIR.defaultBlockState();

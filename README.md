@@ -2,7 +2,8 @@
 
 NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway network while the world generates.
 
-- **Stations** sit near the middle of every 1024×1024 cell, in five kinds; the big ones are rare:
+- **Stations** sit near the middle of 1024×1024 cells, one to a cell, in five kinds; the big ones are rare. A cell
+  whose middle is sea, lake or rough ground has none:
   - *halts* (most common): a platform under a canopy with seats, bins, plants, lamps and name boards, and a
     station house with a ticket office: a cottage, or a two-storey house with a waiting shelter; some have a
     water tower;
@@ -17,9 +18,10 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
     and a collapsing warehouse.
   Each station is built in a style picked from its biome and seed: brick and copper, slate, industrial
   andesite, timber, dark gothic, or sandstone in deserts and badlands. Every platform track has a named Create
-  station; names are unique and say what kind of station it is.
-- **Routes** connect every station to its neighbours east, west, north and south. They follow valleys and avoid
-  lakes where they can (A* over the generator's terrain), climb with gentle ramps, and turn with 45° curves.
+  station; names say what kind of station it is and repeat only 48 cells apart east to west and 36 north to south.
+- **Routes** connect every station to the stations of the cells east, west, north and south of it. They follow
+  valleys and avoid lakes where they can (A* over the generator's terrain), climb with gentle ramps, and turn with 45°
+  curves.
 - **Engineering** around the track: a ballast bed with a cess beside it, on embankments with sloped sides and in
   cuttings open to the sky whose sides slope up to the ground, steeper in rock. The slopes are covered again with
   the ground they were made in (grass, sand, snow, terracotta), soil that would stand too high gets a retaining
@@ -42,9 +44,11 @@ The mod needs Minecraft 1.21.1, NeoForge 21.1.219 or newer and Create 6.0.10 or 
 from the [releases](https://github.com/BruntyLeHoosk/create-railgen/releases) (not the `-sources` one) into the `mods`
 folder next to Create, on the server and on every player's client.
 
-The network is planned from the world seed by the mod's code, so another version of the mod can plan it differently.
-In a world that already has track, chunks generated after changing the version may then get track that does not meet
-the track generated before. Where that matters, keep a world on the version it was started with.
+The network is planned from the world seed by rules that have versions, and a world keeps the version it was begun
+with: after an update of the mod, newly generated chunks still get track that meets the track generated before. Better
+stations and routes of newer rules appear only in worlds begun with them, or in a world the mod is added to. A world
+cannot be opened with a version of the mod older than its rules; the mod stops the server then instead of cutting the
+lines.
 
 ## Trains
 
@@ -76,31 +80,58 @@ Changes apply while the game runs. `/railgen trains` lists the trains and where 
 
 ## Railway map
 
-Press **N** (rebindable under Controls) or run `/railgen map` to open the map of the planned network around you: drag
-to move, scroll to zoom, click a station for its details, its lines and their lengths. Lines show bridges in blue and
-tunnels dashed; lines still being planned are dashed grey. Pick *Journey from here* on one station and click another
-for the shortest journey, highlighted with every stop and leg. Search finds stations by name. Operators can teleport
-to a station's platform from its panel. The map shows the plan, so it covers track that is not generated yet; the
-server plans what the map needs on all cores, up to 32 km from the player.
+Press **N** (rebindable under Options → Controls → Key Binds) or run `/railgen map` to open the map of the planned
+network around you: drag to move, scroll to zoom, click a station for its details, its lines and their lengths. Lines
+show bridges in blue and tunnels dashed; lines still being planned are dotted in gold. The grid marks the cells, and a
+bar in the corner shows the scale. Pick *Journey from here* on one station and click another for the shortest journey,
+highlighted with every stop and leg. Search finds the stations on the map by name; its last row searches the whole
+network for the station of that name nearest to you. Operators can teleport to a station's platform from its panel
+(*TP*), and anyone can copy its coordinates (*XYZ*). The map shows the plan, so it covers track that is not generated
+yet; the server plans what the map needs on half its cores, leaving the rest to world generation, up to 32 cells
+(about 33 km) from the player. From the Nether the map shows where you would come out.
+
+On the map, **Space** or **Home** centres it on you, **+** and **−** zoom, **WASD** or the arrows move it, **F** or
+**/** searches (**Enter** takes the first station found, or searches the network), **L** shows the legend, **T** the
+land, **Delete** clears the journey, a right click cancels a journey being picked, then the journey, then the selected
+station, a double click centres a station, and **N** or **Esc** closes the map.
 
 Under the network lies a sketch of the land you have seen, coloured like a vanilla map; **T** or the *Land* button
 hides it. It is kept per world in `create_railgen/terrain/` of the game folder. Trains move on the map in their colours;
 hover one for where it is heading, click it to follow it.
 
+The map's settings, also under Mods → Create Railgen → Config in game, in `config/create_railgen-client.toml` of each
+player's game:
+
+| Setting | Default | |
+|---|---|---|
+| `map.showLand` | `true` | show the sketch of the land; **T** on the map switches it |
+| `map.recordLand` | `true` | sketch the land around you while you play; off, the map shows only what was sketched before |
+| `map.zoom` | `2600` | blocks across the map when it is first opened in a game, 300–20000; then it opens as it was left |
+
+The map needs the mod in the player's game as well as on the server; everything else needs it on the server only.
+Players with Create alone can join a server that runs the mod: the track, the stations and the trains are Create's and
+vanilla blocks, and they can use the commands, where a station's *Map* button tells them where the station is.
+
 ## Commands
 
-Names of stations complete with Tab. Station names in chat show their kind on hover and open the map on click.
+Names of stations complete with Tab. Station names in chat show their kind on hover and open the map on click. In the
+Nether the commands other than `info` look at the overworld where you would come out, x and z times 8, and give
+distances in the overworld.
 
 - `/railgen` or `/railgen help` – the commands you may use; click one to type it.
-- `/railgen map [station]` – the railway map, centred on a station if one is named.
+- `/railgen map [station]` – the railway map, centred on a station if one is named. For a station beyond the map's
+  reach, or in a game without the mod, it says where the station is instead.
 - `/railgen nearest` – the closest station.
 - `/railgen stations [radius]` – the stations around you, nearest first, with buttons to show them on the map, copy
   their coordinates and (operators) teleport.
 - `/railgen info` – the cell you stand in, its station, the lines from it with their lengths, bridges, tunnels and
   heights, and the nearest track.
 - `/railgen locate <station>` – where a station is.
-- `/railgen route "<from>" "<to>"` – the shortest journey along the network, stop by stop.
+- `/railgen route "<from>" "<to>"` – the shortest journey along the network, a stop a line with the length of the leg
+  to it; a long journey keeps its middle stops on hover.
 - `/railgen tp <station>` (operator) – teleport to a station's platform.
+- `/railgen at <x> <z> map|tp <station>` – the same for the station of that name nearest to x, z in the overworld.
+  Names repeat across the world, so the links in chat and on the map use it to act on the station they show.
 - `/railgen trains` – the trains the mod runs, their lines and where they are.
 - `/railgen stats` (operator) – what the planner and the graph builder are doing.
 - `/railgen selftest [repair]` (operator) – generates the station nearest to spawn with its routes, checks every
@@ -116,6 +147,11 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 ./gradlew runServer     # dedicated server in run/server
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
+./gradlew runSelftest -PselftestMode=survey   # plans 11x11 cells around spawn by every version of the planning rules
+                                              # without generating them, and writes tables of what the stations and
+                                              # routes are like and what planning costs, with an overview image, into
+                                              # run/selftest/railgen-selftest/survey-*
+./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7   # for other seeds, a smaller square
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the
@@ -123,8 +159,9 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 ./gradlew runTour -PtourFile=<path>                 # another tour: lines of "name x y z yaw pitch"
 ./gradlew runClient
 ./gradlew runClient -PquickPlay=<world>             # straight into a single player world in run/saves
-./gradlew runClient -PquickPlay=<world> -PdevShots  # walks through the map and the commands, saving
-                                                    # screenshots into run/screenshots, then quits
+./gradlew runClient -PquickPlay=<world> -PdevShots  # walks through the map and the commands, the commands and
+                                                    # the station panel again in Czech, saving screenshots into
+                                                    # run/screenshots, then quits
 ./gradlew build         # tests, then the jar and the sources jar in build/libs; also copies the jar into the
                         # CurseForge instance "Create Railgen Test", if it exists
 ./gradlew build -PtestInstance=<instance folder>   # another instance
