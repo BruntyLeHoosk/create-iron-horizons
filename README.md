@@ -117,7 +117,8 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
                                               # without generating them, and writes tables of what the stations and
                                               # routes are like and what planning costs, with an overview image, into
                                               # run/selftest/railgen-selftest/survey-*
-./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7   # for other seeds, a smaller square
+./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7 -PsurveyVersions=2
+                                              # for other seeds, a smaller square, one version of the rules only
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the

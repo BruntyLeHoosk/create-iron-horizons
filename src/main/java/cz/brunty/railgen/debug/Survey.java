@@ -49,8 +49,9 @@ import net.minecraft.server.level.ServerLevel;
  * generator and without generating a chunk, and reports what the stations and routes are like and what planning them
  * costs: a table per seed and an overview image per seed and version, in {@code railgen-selftest/} of the server
  * directory. Started with {@code -Drailgen.selftest=survey}; {@code railgen.survey.cells} sets the side of the
- * square (11), {@code railgen.survey.seeds} a list of seeds to plan instead of the world's own and
- * {@code railgen.survey.threads} the planning threads (4).
+ * square (11), {@code railgen.survey.seeds} a list of seeds to plan instead of the world's own,
+ * {@code railgen.survey.versions} a list of versions to plan by instead of all, and {@code railgen.survey.threads}
+ * the planning threads (4).
  */
 public final class Survey {
 
@@ -66,12 +67,14 @@ public final class Survey {
 
 	private final ServerLevel level;
 	private final int radius;
+	private final List<PlanRules> versions;
 	private final ExecutorService pool;
 	private final Path dir;
 
-	private Survey(ServerLevel level, int radius, ExecutorService pool, Path dir) {
+	private Survey(ServerLevel level, int radius, List<PlanRules> versions, ExecutorService pool, Path dir) {
 		this.level = level;
 		this.radius = radius;
+		this.versions = versions;
 		this.pool = pool;
 		this.dir = dir;
 	}
@@ -87,6 +90,16 @@ public final class Survey {
 				seeds.add(Long.parseLong(s.trim()));
 		if (seeds.isEmpty())
 			seeds.add(level.getSeed());
+		List<PlanRules> versions = new ArrayList<>();
+		for (String v : System.getProperty("railgen.survey.versions", "").split(","))
+			if (!v.isBlank()) {
+				PlanRules rules = PlanRules.of(Integer.parseInt(v.trim()));
+				if (rules == null)
+					throw new IllegalArgumentException("no version " + v + " of the planning rules");
+				versions.add(rules);
+			}
+		if (versions.isEmpty())
+			versions.addAll(PlanRules.all());
 		Path dir = level.getServer().getServerDirectory().resolve("railgen-selftest");
 		Thread thread = new Thread(() -> {
 			AtomicInteger count = new AtomicInteger();
@@ -98,7 +111,7 @@ public final class Survey {
 			boolean done = false;
 			try {
 				Files.createDirectories(dir);
-				Survey survey = new Survey(level, cells / 2, pool, dir);
+				Survey survey = new Survey(level, cells / 2, versions, pool, dir);
 				for (long seed : seeds)
 					survey.run(seed);
 				done = true;
@@ -283,7 +296,7 @@ public final class Survey {
 		LOGGER.info("Survey: seed {}, sampling the terrain of {}x{} cells", seed, side, side);
 		int[][] lattice = lattice(terrain, scx, scz, report);
 		List<Planned> plans = new ArrayList<>();
-		for (PlanRules rules : PlanRules.all()) {
+		for (PlanRules rules : versions) {
 			LOGGER.info("Survey: seed {}, planning by version {}", seed, rules.version());
 			Planned planned = plan(seed, rules, terrain, scx, scz);
 			plans.add(planned);
