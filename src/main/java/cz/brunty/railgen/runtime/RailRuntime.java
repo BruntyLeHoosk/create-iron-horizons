@@ -372,11 +372,11 @@ public final class RailRuntime {
 	}
 
 	/**
-	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots and the moss
-	 * on them, huge mushrooms, dripstone, and plants. Water they stood in stays.
+	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots, cocoa pods
+	 * and the moss on them, huge mushrooms, dripstone, and plants. Water they stood in stays.
 	 */
-	static boolean overgrowth(BlockState state) {
-		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE)
+	public static boolean overgrowth(BlockState state) {
+		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE) || state.is(Blocks.COCOA)
 			|| state.is(Blocks.MANGROVE_ROOTS) || state.is(Blocks.MUDDY_MANGROVE_ROOTS) || state.is(Blocks.MOSS_CARPET)
 			|| state.is(Blocks.RED_MUSHROOM_BLOCK) || state.is(Blocks.BROWN_MUSHROOM_BLOCK)
 			|| state.is(Blocks.MUSHROOM_STEM)

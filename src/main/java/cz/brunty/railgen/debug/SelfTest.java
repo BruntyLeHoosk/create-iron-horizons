@@ -50,7 +50,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -539,7 +538,7 @@ public final class SelfTest {
 			}
 		}
 		say(source, "Self test: loading gauge checked over " + gauge[0] + " track columns; " + gauge[1]
-			+ " blocks of leaves and logs in it, which the track's chunks clear when they load");
+			+ " blocks grown into it from neighbouring chunks, which the track's chunks clear when they load");
 		checkStations(level, hubs, problems);
 		for (HubPlan extra : setup.extraHubs())
 			checkStations(level, List.of(extra), problems);
@@ -602,9 +601,9 @@ public final class SelfTest {
 	 * Nothing a train could hit stands in the loading gauge above the track: no collision box comes nearer to the
 	 * centre line than the gauge's half width, so the corner of a post beside a diagonal counts, not only the centre
 	 * of its block. Each column is measured from the stretch of the line around its nearest point. Adds the gauge
-	 * columns checked and the blocks of trees found reaching into the gauge to {@code tally}: trees of neighbouring
-	 * chunks can grow into it after it was cleared, and the runtime clears them again, so a tree is a problem only
-	 * where no sweep of the runtime is still to come for it.
+	 * columns checked and the blocks found grown into the gauge to {@code tally}: trees and cave decorations of
+	 * neighbouring chunks can grow into it after it was cleared, and the runtime clears them again, so such a block
+	 * is a problem only where no sweep of the runtime is still to come for it.
 	 */
 	static void checkGauge(ServerLevel level, Layout layout, String name, int[] tally, List<String> problems) {
 		PathModel model = PathModel.of(layout);
@@ -634,7 +633,7 @@ public final class SelfTest {
 				if (state.getBlock() instanceof TrackBlock
 					|| !intrudes(model, (int) column.getValue()[2], y, pos, state.getCollisionShape(level, pos)))
 					continue;
-				if ((state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) && sweepPending(level, pos))
+				if (RailRuntime.overgrowth(state) && sweepPending(level, pos))
 					tally[1]++;
 				else
 					problems.add(name + ": " + state + " in the loading gauge at " + pos.toShortString());
