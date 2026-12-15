@@ -4,6 +4,7 @@
   "package": "cz.brunty.railgen.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "ChunkMapMixin",
     "FlapDisplayBlockEntityMixin",
     "TrackBlockEntityMixin",
     "TrackPropagatorMixin"
