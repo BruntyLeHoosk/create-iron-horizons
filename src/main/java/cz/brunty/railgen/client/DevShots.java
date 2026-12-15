@@ -7,6 +7,8 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import cz.brunty.railgen.command.Chat;
+import cz.brunty.railgen.network.MapService;
 import cz.brunty.railgen.network.MapStations.Station;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.NetworkPlan;
@@ -19,8 +21,9 @@ import net.minecraft.client.server.IntegratedServer;
 /**
  * A development check of the map and the commands, for a client started with {@code -PdevShots}: once in a world it
  * runs the commands, opens the map, walks through selecting a station, a journey, the legend, zooming, searching,
- * following a train, a tunnel, the farthest zoom, searching the whole network and reopening the map, saves a
- * screenshot of each step into {@code screenshots/} and quits. Chat output lands in the log.
+ * following a train, a tunnel, the farthest zoom, searching the whole network and reopening the map, then the
+ * commands' answers in chat and the station panel once more in Czech; saves a screenshot of each step into
+ * {@code screenshots/} and quits. Chat output lands in the log.
  */
 final class DevShots {
 
@@ -36,7 +39,12 @@ final class DevShots {
 	private static Station far;
 	/** A station the map has not loaded, to search the whole network for. */
 	private static Hub farHub;
+	/** A station beyond the map's reach, to show on the map from chat. */
+	private static Hub beyond;
 	private static int guiScale;
+	/** "" in the first pass, "-cs" in the second, in Czech; the screenshots of the commands and the panel carry it. */
+	private static String language = "";
+	private static String english;
 
 	private DevShots() {}
 
@@ -233,24 +241,87 @@ final class DevShots {
 			mc.options.chatVisibility().set(net.minecraft.world.entity.player.ChatVisiblity.FULL);
 			later(10);
 		}
-		case 43 -> {
-			mc.gui.getChat().clearMessages(false);
-			command(mc, "railgen stations 1");
-			command(mc, "railgen info");
-			later(60);
+		case 43 -> chat(mc, 60, "railgen stations 1", "railgen info");
+		case 44 -> openChat(mc);
+		case 45 -> shot(mc, "08-chat" + language);
+		// planned before, so it answers at once; the chat as it shows while closed, which a journey fits
+		case 46 -> chat(mc, 60, "railgen route \"" + first.name() + "\" \"" + (far != null ? far : first).name() + "\"");
+		case 47 -> shot(mc, "09-route" + language);
+		case 48 -> chat(mc, 60, "railgen help", "railgen trains");
+		case 49 -> openChat(mc);
+		case 50 -> shot(mc, "10-help-trains" + language);
+		case 51 -> {
+			// beyond the map's reach the station is described instead; a link names it where it stands
+			beyond = beyondReach(mc);
+			if (beyond == null) {
+				LOGGER.info("DevShots: no station beyond the map's reach");
+				chat(mc, 10);
+			} else
+				chat(mc, 100, "railgen map " + beyond.name(), Chat.command("map", beyond));
 		}
-		case 44 -> {
-			// the chat shows only recent lines for a while; open it to see them all
-			mc.setScreen(new net.minecraft.client.gui.screens.ChatScreen(""));
+		case 52 -> openChat(mc);
+		case 53 -> shot(mc, "11-map-too-far" + language);
+		case 54 -> {
+			mc.setScreen(null);
+			map(mc).devSelect(first);
+			later(20);
+		}
+		case 55 -> shot(mc, "12-panel" + language);
+		case 56 -> {
+			mc.setScreen(null);
+			if (!language.isEmpty()) {
+				LOGGER.info("DevShots: done");
+				mc.options.languageCode = english;
+				mc.stop();
+				return;
+			}
+			// the same once more in Czech
+			language = "-cs";
+			english = mc.options.languageCode;
+			mc.options.languageCode = "cs_cz";
+			mc.getLanguageManager().setSelected("cs_cz");
+			mc.reloadResourcePacks();
+			later(40);
+		}
+		case 57 -> {
+			if (stay(mc.getOverlay() == null, 10))
+				return;
+			step = 42;
 			later(10);
-		}
-		case 45 -> shot(mc, "08-chat");
-		case 46 -> {
-			LOGGER.info("DevShots: done");
-			mc.stop();
 		}
 		default -> {}
 		}
+	}
+
+	/** Clears the chat and runs {@code commands}, then waits {@code ticks} for their answers. */
+	private static void chat(Minecraft mc, int ticks, String... commands) {
+		mc.setScreen(null);
+		mc.gui.getChat().clearMessages(false);
+		for (String c : commands)
+			command(mc, c);
+		later(ticks);
+	}
+
+	/** The chat shows only recent lines for a while; opened, it shows them all. */
+	private static void openChat(Minecraft mc) {
+		mc.setScreen(new net.minecraft.client.gui.screens.ChatScreen(""));
+		later(10);
+	}
+
+	/** A station east of the player farther than the map may look, from the server's plan. */
+	private static Hub beyondReach(Minecraft mc) {
+		IntegratedServer server = mc.getSingleplayerServer();
+		NetworkPlan plan = server == null ? null : Plans.get(server.overworld());
+		if (plan == null)
+			return null;
+		int cx = NetworkPlan.cellOf(mc.player.getBlockX());
+		int cz = NetworkPlan.cellOf(mc.player.getBlockZ());
+		for (int dx = MapService.MAX_CELLS_AWAY + 2; dx <= MapService.MAX_CELLS_AWAY + 10; dx++) {
+			Hub hub = plan.hub(cx + dx, cz);
+			if (hub != null && hub.kind() != Hub.Kind.ABANDONED)
+				return hub;
+		}
+		return null;
 	}
 
 	/**
