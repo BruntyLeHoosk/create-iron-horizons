@@ -49,8 +49,9 @@ import net.minecraft.server.level.ServerLevel;
  * generator and without generating a chunk, and reports what the stations and routes are like and what planning them
  * costs: a table per seed and an overview image per seed and version, in {@code railgen-selftest/} of the server
  * directory. Started with {@code -Drailgen.selftest=survey}; {@code railgen.survey.cells} sets the side of the
- * square (11), {@code railgen.survey.seeds} a list of seeds to plan instead of the world's own and
- * {@code railgen.survey.threads} the planning threads (4).
+ * square (11), {@code railgen.survey.seeds} a list of seeds to plan instead of the world's own,
+ * {@code railgen.survey.versions} a list of versions to plan by instead of all, and {@code railgen.survey.threads}
+ * the planning threads (4).
  */
 public final class Survey {
 
@@ -66,12 +67,14 @@ public final class Survey {
 
 	private final ServerLevel level;
 	private final int radius;
+	private final List<PlanRules> versions;
 	private final ExecutorService pool;
 	private final Path dir;
 
-	private Survey(ServerLevel level, int radius, ExecutorService pool, Path dir) {
+	private Survey(ServerLevel level, int radius, List<PlanRules> versions, ExecutorService pool, Path dir) {
 		this.level = level;
 		this.radius = radius;
+		this.versions = versions;
 		this.pool = pool;
 		this.dir = dir;
 	}
@@ -87,6 +90,16 @@ public final class Survey {
 				seeds.add(Long.parseLong(s.trim()));
 		if (seeds.isEmpty())
 			seeds.add(level.getSeed());
+		List<PlanRules> versions = new ArrayList<>();
+		for (String v : System.getProperty("railgen.survey.versions", "").split(","))
+			if (!v.isBlank()) {
+				PlanRules rules = PlanRules.of(Integer.parseInt(v.trim()));
+				if (rules == null)
+					throw new IllegalArgumentException("no version " + v + " of the planning rules");
+				versions.add(rules);
+			}
+		if (versions.isEmpty())
+			versions.addAll(PlanRules.all());
 		Path dir = level.getServer().getServerDirectory().resolve("railgen-selftest");
 		Thread thread = new Thread(() -> {
 			AtomicInteger count = new AtomicInteger();
@@ -98,7 +111,7 @@ public final class Survey {
 			boolean done = false;
 			try {
 				Files.createDirectories(dir);
-				Survey survey = new Survey(level, cells / 2, pool, dir);
+				Survey survey = new Survey(level, cells / 2, versions, pool, dir);
 				for (long seed : seeds)
 					survey.run(seed);
 				done = true;
@@ -145,10 +158,47 @@ public final class Survey {
 			return y;
 		}
 
+		@Override
+		public int[] column(int x, int z) {
+			long started = THREADS.getCurrentThreadCpuTime();
+			int[] column = terrain.column(x, z);
+			count(started);
+			return column;
+		}
+
 		private void count(long started) {
 			long[] t = tally.get();
 			t[0]++;
 			t[1] += THREADS.getCurrentThreadCpuTime() - started;
+		}
+
+		@Override
+		public int seaLevel() {
+			return terrain.seaLevel();
+		}
+
+		@Override
+		public int minY() {
+			return terrain.minY();
+		}
+
+		@Override
+		public int maxY() {
+			return terrain.maxY();
+		}
+	}
+
+	/** Asks for a column's two heights one by one, as a terrain does that has no faster way. */
+	private record OneByOne(Terrain terrain) implements Terrain {
+
+		@Override
+		public int surface(int x, int z) {
+			return terrain.surface(x, z);
+		}
+
+		@Override
+		public int floor(int x, int z) {
+			return terrain.floor(x, z);
 		}
 
 		@Override
@@ -244,9 +294,9 @@ public final class Survey {
 		report.add("Survey of " + side + "x" + side + " cells around cell " + scx + "," + scz + ", seed " + seed
 			+ (seed == level.getSeed() ? " (this world's)" : ""));
 		LOGGER.info("Survey: seed {}, sampling the terrain of {}x{} cells", seed, side, side);
-		int[][] lattice = lattice(terrain, scx, scz);
+		int[][] lattice = lattice(terrain, scx, scz, report);
 		List<Planned> plans = new ArrayList<>();
-		for (PlanRules rules : PlanRules.all()) {
+		for (PlanRules rules : versions) {
 			LOGGER.info("Survey: seed {}, planning by version {}", seed, rules.version());
 			Planned planned = plan(seed, rules, terrain, scx, scz);
 			plans.add(planned);
@@ -273,27 +323,55 @@ public final class Survey {
 		Files.write(dir.resolve("survey-" + seed + ".txt"), report);
 	}
 
-	/** {surface, floor} of every lattice node of the square, row by row from its north-west corner. */
-	private int[][] lattice(Terrain terrain, int scx, int scz) throws InterruptedException, ExecutionException {
+	/**
+	 * {surface, floor} of every lattice node of the square, row by row from its north-west corner. Every eighth node
+	 * is also asked for its heights one by one, to report what the terrain's own {@link Terrain#column} saves and to
+	 * check that it answers the same.
+	 */
+	private int[][] lattice(Terrain terrain, int scx, int scz, List<String> report) throws InterruptedException,
+		ExecutionException {
 		int n = (2 * radius + 1) * NetworkPlan.CELL / LATTICE + 1;
 		int x0 = (scx - radius) * NetworkPlan.CELL;
 		int z0 = (scz - radius) * NetworkPlan.CELL;
 		int[][] nodes = new int[2][n * n];
-		List<Callable<Void>> rows = new ArrayList<>();
+		Terrain oneByOne = new OneByOne(terrain);
+		List<Callable<long[]>> rows = new ArrayList<>();
 		for (int row = 0; row < n; row++) {
 			int j = row;
 			rows.add(() -> {
+				// columns compared, of them under water, CPU time of column(), CPU time one by one, differences
+				long[] tally = new long[5];
 				for (int i = 0; i < n; i++) {
-					int surface = terrain.surface(x0 + i * LATTICE, z0 + j * LATTICE);
-					nodes[0][j * n + i] = surface;
-					nodes[1][j * n + i] = surface > terrain.seaLevel() ? surface : terrain.floor(x0 + i * LATTICE, z0 + j
-						* LATTICE);
+					int x = x0 + i * LATTICE, z = z0 + j * LATTICE;
+					long started = THREADS.getCurrentThreadCpuTime();
+					int[] column = terrain.column(x, z);
+					long between = THREADS.getCurrentThreadCpuTime();
+					nodes[0][j * n + i] = column[0];
+					nodes[1][j * n + i] = column[1];
+					if ((i + 3 * j) % 8 != 0)
+						continue;
+					int[] slow = oneByOne.column(x, z);
+					tally[0]++;
+					tally[1] += column[0] > column[1] ? 1 : 0;
+					tally[2] += between - started;
+					tally[3] += THREADS.getCurrentThreadCpuTime() - between;
+					tally[4] += Arrays.equals(column, slow) ? 0 : 1;
 				}
-				return null;
+				return tally;
 			});
 		}
-		for (Future<Void> future : pool.invokeAll(rows))
-			future.get();
+		long[] sum = new long[5];
+		for (Future<long[]> future : pool.invokeAll(rows)) {
+			long[] tally = future.get();
+			for (int k = 0; k < sum.length; k++)
+				sum[k] += tally[k];
+		}
+		report.add(String.format(Locale.ROOT, "terrain: %d lattice columns, %d %% of them under water; a column's two"
+			+ " heights take %.2f ms of CPU, asked for one by one %.2f ms (%d columns compared, %d differ)", n * n, sum[0]
+				== 0 ? 0 : 100 * sum[1] / sum[0], sum[2] / 1e6 / Math.max(1, sum[0]), sum[3] / 1e6 / Math.max(1, sum[0]),
+			sum[0], sum[4]));
+		if (sum[4] > 0)
+			throw new IllegalStateException(sum[4] + " columns have other heights when asked for both at once");
 		return nodes;
 	}
 
@@ -354,7 +432,7 @@ public final class Survey {
 				costs.put(key, m.cost());
 				continue;
 			}
-			String failure = plan.routeFailure(key.cx(), key.cz(), key.dir());
+			String failure = plan.attempt(key.cx(), key.cz(), key.dir()).failure();
 			failures.put(key, failure);
 			reasons.merge(failure.replaceAll("-?\\d+", "#").replaceAll(" \\(.*|;.*", ""), 1, Integer::sum);
 		}
@@ -470,12 +548,12 @@ public final class Survey {
 		int columns = 0, wet = 0, above = 0, below = 0;
 		for (int x = hub.x() - hub.halfX(); x <= hub.x() + hub.halfX(); x += FOOTPRINT_GRID)
 			for (int z = hub.z() - hub.halfZ(); z <= hub.z() + hub.halfZ(); z += FOOTPRINT_GRID) {
-				int surface = terrain.surface(x, z);
+				int[] column = terrain.column(x, z);
 				columns++;
-				if (surface <= terrain.seaLevel() && terrain.floor(x, z) < surface)
+				if (column[0] > column[1])
 					wet++;
-				above = Math.max(above, surface - hub.y());
-				below = Math.max(below, hub.y() - surface);
+				above = Math.max(above, column[0] - hub.y());
+				below = Math.max(below, hub.y() - column[0]);
 			}
 		return new double[] { (double) wet / columns, above, below };
 	}

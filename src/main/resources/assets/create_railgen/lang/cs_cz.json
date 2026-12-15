@@ -70,7 +70,7 @@
   "railgen.chat.route.total": "%s · úseků: %s",
   "railgen.chat.tp.done": "Teleportováno do stanice %s",
   "railgen.chat.stats.title": "Stav Railgenu",
-  "railgen.chat.stats.plan": "Naplánováno stanic: %s (prázdných buněk: %s), tratí: %s (nepostavitelných: %s)",
+  "railgen.chat.stats.plan": "Naplánováno stanic: %s (prázdných buněk: %s), tratí: %s, dalších %s se nepodařilo vést",
   "railgen.chat.stats.threads": "Plánovací vlákna: vytížených %s z %s, čekajících úloh: %s",
   "railgen.chat.stats.graph": "Graf Create: napojených chunků %s, ve frontě %s, čeká na souseda %s, stanic k pojmenování %s",
   "railgen.chat.stats.terrain": "Uložených sloupců terénu: %s",

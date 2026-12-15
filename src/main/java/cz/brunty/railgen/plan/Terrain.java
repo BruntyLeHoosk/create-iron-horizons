@@ -9,6 +9,15 @@ public interface Terrain {
 	/** Y of the first non-solid block above the ground, ignoring water. Equals {@link #surface} on dry land. */
 	int floor(int x, int z);
 
+	/**
+	 * {surface, floor} of one column. Above sea level the surface is taken for the ground without looking for it;
+	 * a terrain that finds both heights in one go overrides this.
+	 */
+	default int[] column(int x, int z) {
+		int surface = surface(x, z);
+		return new int[] { surface, surface > seaLevel() ? surface : floor(x, z) };
+	}
+
 	int seaLevel();
 
 	int minY();
