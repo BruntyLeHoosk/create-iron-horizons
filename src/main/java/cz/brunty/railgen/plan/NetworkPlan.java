@@ -262,6 +262,11 @@ public final class NetworkPlan {
 			return rules.frozen().hub(seed, cx, cz, cache);
 		Hub.Kind kind = Hub.Kind.pick(new Random(mix(cx, cz, 0x48554221L)));
 		int[] site = HubSiting.site(cx * CELL + HUB_MIN, cz * CELL + HUB_MIN, HUB_RANGE - 1, kind, cache, LATTICE);
+		// a terminal needs far more ground than any other station: a cell without room for one gets a central station
+		if (site == null && kind == Hub.Kind.MEGA) {
+			kind = Hub.Kind.GRAND;
+			site = HubSiting.site(cx * CELL + HUB_MIN, cz * CELL + HUB_MIN, HUB_RANGE - 1, kind, cache, LATTICE);
+		}
 		return site == null ? null : new Hub(cx, cz, site[0], site[1], site[2], StationNames.name(seed, cx, cz, kind),
 			kind);
 	}

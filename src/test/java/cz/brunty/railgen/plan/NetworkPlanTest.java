@@ -200,6 +200,27 @@ class NetworkPlanTest {
 		assertEquals(32, routes);
 	}
 
+	@Test
+	void aCellWithoutRoomForATerminalGetsACentralStation() {
+		NetworkPlan level = new NetworkPlan(3L, new LakeTerrain(), PlanRules.NEWEST);
+		int cx = 0;
+		while (level.hub(cx, 0).kind() != Hub.Kind.MEGA)
+			cx++;
+		// an island in the middle of the cell, wide enough for any station but a terminal
+		int x = cx * NetworkPlan.CELL + 512;
+		int z = 512;
+		int land = 75;
+		Terrain island = new LakeTerrain(new int[] { x - 2000, -2000, x - land - 1, 2000 },
+			new int[] { x + land + 1, -2000, x + 2000, 2000 }, new int[] { x - land, -2000, x + land, z - land - 1 },
+			new int[] { x - land, z + land + 1, x + land, 2000 });
+		Hub hub = new NetworkPlan(3L, island, PlanRules.NEWEST).hub(cx, 0);
+		assertNotNull(hub, "the island has room for a station");
+		assertEquals(Hub.Kind.GRAND, hub.kind());
+		assertEquals(StationNames.name(3L, cx, 0, Hub.Kind.GRAND), hub.name());
+		assertEquals(x, hub.x());
+		assertEquals(z, hub.z());
+	}
+
 	/** A status report must not count the borders of cells without a station as lines that failed. */
 	@Test
 	void statsCountOnlyLinesBetweenTwoStationsAsMissing() {
