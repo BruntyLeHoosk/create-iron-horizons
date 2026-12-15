@@ -8,6 +8,14 @@
   "railgen.kind.abandoned": "Abandoned station",
   "railgen.kind.mega": "Terminal",
 
+  "railgen.sign.tickets": "Tickets",
+  "railgen.sign.way_out": "Way Out",
+  "railgen.sign.platforms": "Platforms",
+  "railgen.sign.track": "Track %s",
+  "railgen.sign.tracks": "Tracks %s & %s",
+  "railgen.sign.newspapers": "Newspapers",
+  "railgen.sign.cafe": "Café",
+
   "railgen.unit.km": "%s.%s km",
   "railgen.unit.m": "%s m",
   "railgen.direction.n": "N",

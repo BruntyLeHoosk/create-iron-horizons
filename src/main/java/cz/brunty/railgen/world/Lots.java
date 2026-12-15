@@ -130,11 +130,11 @@ final class Lots {
 
 	/** Grass and ferns on an abandoned lot, and patches where the ground shows through. */
 	private void overgrow(int x, int y, int z) {
-		if (Structures.hash(seed, x >> 1, y, z >> 1, 62) < 0.12)
+		if (Builder.hash(seed, x >> 1, y, z >> 1, 62) < 0.12)
 			out.set(x, y - 1, z, Blocks.COARSE_DIRT.defaultBlockState());
-		else if (Structures.hash(seed, x, y, z, 61) < 0.3)
+		else if (Builder.hash(seed, x, y, z, 61) < 0.3)
 			out.set(x, y, z, Blocks.SHORT_GRASS.defaultBlockState());
-		else if (Structures.hash(seed, x, y, z, 61) < 0.36)
+		else if (Builder.hash(seed, x, y, z, 61) < 0.36)
 			out.set(x, y, z, Blocks.FERN.defaultBlockState());
 	}
 

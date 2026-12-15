@@ -4,21 +4,24 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
 
 - **Stations** sit near the middle of 1024×1024 cells, one to a cell, in five kinds; the big ones are rare. A cell
   whose middle is sea, lake or rough ground has none:
-  - *halts* (most common): a platform under a canopy with seats, bins, plants, lamps and name boards, and a
-    station house with a ticket office: a cottage, or a two-storey house with a waiting shelter; some have a
-    water tower;
+  - *halts* (most common): a platform under a canopy with seats, bins, plants, lamps, banners and name boards,
+    and a station house with a ticket office: a cottage, a two-storey house, a chalet or a cottage with a clock
+    tower; some have a waiting shelter, a garden or a water tower;
   - *central stations*: three platform tracks with island platforms under a vaulted glass hall, boards naming
     the station and the tracks of each platform, a concourse with a ticket office, a café and a clock tower, and
     a signal box;
   - *terminals* (rare): five platform tracks under a great train shed of girder ribs and glass, a three-storey
     terminal with corner towers and a clock tower, a hall with ticket counters, a café, newsstands and
-    chandeliers, a square with a fountain, and a goods depot;
-  - *yards*: a passing loop and sidings, a goods shed, a loading dock, stacked freight and a water tower;
-  - *abandoned stations*: a halt fallen into ruin beside a derelict yard of broken sidings, a wrecked wagon
-    and a collapsing warehouse.
-  Each station is built in a style picked from its biome and seed: brick and copper, slate, industrial
-  andesite, timber, dark gothic, or sandstone in deserts and badlands. Every platform track has a named Create
-  station; names say what kind of station it is and repeat only 48 cells apart east to west and 36 north to south.
+    chandeliers, a square with a fountain and market stalls, and a goods depot;
+  - *yards*: a passing loop and sidings, a goods shed, a loading dock, containers under a gantry crane and a
+    water tower;
+  - *abandoned stations*: a halt fallen in from a corner beside a derelict yard of broken sidings, a wrecked
+    wagon and a collapsing warehouse, overgrown where the climate allows.
+  Each station is built in one of fifteen styles picked from its biome and seed, each with its masonry, wood
+  and two colours that come back on awnings, banners, seats and doors: brick, slate, industrial, timber,
+  alpine, gothic, sandstone, badlands, savanna, jungle, cherry, swamp, coastal, mushroom and deco. Every
+  platform track has a named Create station; names say what kind of station it is and repeat only 48 cells
+  apart east to west and 36 north to south.
 - **Routes** connect every station to the stations of the cells east, west, north and south of it. They follow
   valleys and avoid lakes where they can (A* over the generator's terrain), climb with gentle ramps, and turn with 45°
   curves.
@@ -27,8 +30,8 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
   casing piers, masonry viaducts, tall viaducts of round arches, and timber trestles. Tunnels are vaulted, with
   portals, lined in the route's masonry and lit on some routes. Water and sand next to the cleared gauge are sealed off, and trees
   along the line are felled.
-- **Along the line**: lineman's huts and abandoned buildings in varied materials, and derelict sidings, with
-  loot.
+- **Along the line**: lineman's huts, signal cabins and tool sheds in the style of the biome they stand in,
+  ruined houses and warehouses, and derelict sidings with wrecked wagons, with loot.
 - The track is ordinary Create track. It joins Create's train graph as chunks load, so trains can run on it right
   away, and players can extend or rebuild it. Broken sidings are not connected; repair them to use them.
 

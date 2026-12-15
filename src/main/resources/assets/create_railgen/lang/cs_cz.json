@@ -8,6 +8,14 @@
   "railgen.kind.abandoned": "Opuštěná stanice",
   "railgen.kind.mega": "Terminál",
 
+  "railgen.sign.tickets": "Pokladna",
+  "railgen.sign.way_out": "Východ",
+  "railgen.sign.platforms": "Nástupiště",
+  "railgen.sign.track": "Kolej %s",
+  "railgen.sign.tracks": "Koleje %s a %s",
+  "railgen.sign.newspapers": "Noviny",
+  "railgen.sign.cafe": "Kavárna",
+
   "railgen.unit.km": "%s,%s km",
   "railgen.unit.m": "%s m",
   "railgen.direction.n": "S",
