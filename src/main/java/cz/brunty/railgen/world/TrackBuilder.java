@@ -453,7 +453,8 @@ final class TrackBuilder {
 
 	/**
 	 * A column beside the formation: cut down to the side of the cutting, filled up to the slope of the embankment,
-	 * or left as it is where it lies between the two. Soil in the outermost ring is not cut.
+	 * or left as it is where it lies between the two. Soil in the outermost ring is not cut, and powder snow does not
+	 * stand above the slope.
 	 */
 	private void slope(int i) {
 		int x = x(i);
@@ -469,9 +470,10 @@ final class TrackBuilder {
 			int level = formation + Grading.cutLevel(d, rock);
 			boolean capped = Grading.capped(natural - formation);
 			BlockState stone = LineMaterials.stone(style[i]).block();
-			if (natural <= level)
+			if (natural <= level) {
 				fellBeside(i, x, z);
-			else if (capped && d <= TUNNEL_WALL)
+				clearDrift(i, x, level, z);
+			} else if (capped && d <= TUNNEL_WALL)
 				// the wall of the gallery beside it, or of a cutting whose side stands too high to be opened
 				for (int yy = formation; yy <= formation + TUNNEL_CLEARANCE; yy++)
 					out.set(x, yy, z, stone);
@@ -493,14 +495,34 @@ final class TrackBuilder {
 		int low = formation + Grading.fillLevel(d);
 		if (bridge[i] || natural == NONE || natural >= low) {
 			fellBeside(i, x, z);
+			if (natural != NONE)
+				clearDrift(i, x, soilCut, z);
 			return;
 		}
 		Cover.Kind kind = LineMaterials.kind(cover[i]);
 		BlockState core = LineMaterials.core(Cover.core(kind), cover[i]);
 		for (int yy = natural + 1; yy < low; yy++)
 			out.set(x, yy, z, core);
+		clearDrift(i, x, low, z);
 		surface(i, x, low, z, false);
 		fellBeside(i, x, z);
+	}
+
+	/**
+	 * Powder snow standing above {@code level}, the highest a graded column may stand, is cleared with the snow
+	 * lying on it, and where the drift reaches that level its top is packed into a snow block that carries the snow.
+	 */
+	private void clearDrift(int i, int x, int level, int z) {
+		int yy = snow[i] ? sky[i] - 1 : sky[i];
+		if (yy <= level || !LineMaterials.drift(out.get(x, yy, z)))
+			return;
+		if (snow[i])
+			out.set(x, sky[i], z, AIR);
+		for (; yy > level && LineMaterials.drift(out.get(x, yy, z)); yy--)
+			out.set(x, yy, z, AIR);
+		if (yy == level && LineMaterials.drift(out.get(x, yy, z)))
+			out.set(x, yy, z, LineMaterials.SNOW_BLOCK);
+		snow(i, x, yy, z);
 	}
 
 	/** Trees standing right beside the cess are felled even where the ground stays as it is. */
@@ -519,6 +541,9 @@ final class TrackBuilder {
 		if (choice == Cover.Surface.OWN && (Cover.loose(kind) && !LineMaterials.ground(below)
 			|| drowned && kind == Cover.Kind.TURF))
 			choice = cut ? Cover.Surface.BARE : Cover.Surface.EARTH;
+		// nor is loose ground the cut lays bare left over a cave
+		if (choice == Cover.Surface.BARE && LineMaterials.falls(out.get(x, level, z)) && !LineMaterials.ground(below))
+			choice = Cover.Surface.EARTH;
 		boolean snowy = snow[i] && !drowned;
 		// a plant whose foot was graded away goes with it
 		for (int yy = level + 1; yy <= level + 2 && plant(out.get(x, yy, z)); yy++)

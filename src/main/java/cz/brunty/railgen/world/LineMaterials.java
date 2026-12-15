@@ -9,6 +9,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
@@ -29,6 +30,7 @@ final class LineMaterials {
 	static final BlockState SANDSTONE = Blocks.SANDSTONE.defaultBlockState();
 	static final BlockState RED_SANDSTONE = Blocks.RED_SANDSTONE.defaultBlockState();
 	static final BlockState SNOW = Blocks.SNOW.defaultBlockState();
+	static final BlockState SNOW_BLOCK = Blocks.SNOW_BLOCK.defaultBlockState();
 
 	static final BlockState DECK = Palette.state("create:polished_cut_andesite", Blocks.POLISHED_ANDESITE);
 	static final BlockState DECK_SLAB = Palette.state("create:polished_cut_andesite_slab", Blocks.SMOOTH_STONE_SLAB);
@@ -95,6 +97,16 @@ final class LineMaterials {
 	static boolean soil(BlockState state) {
 		return state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(Blocks.GRAVEL) || state.is(Blocks.CLAY)
 			|| state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.POWDER_SNOW);
+	}
+
+	/** Ground that falls when nothing carries it. */
+	static boolean falls(BlockState state) {
+		return state.getBlock() instanceof Fallable;
+	}
+
+	/** Powder snow, which nothing stands on: the earthworks clear it like anything else above their surface. */
+	static boolean drift(BlockState state) {
+		return state.is(Blocks.POWDER_SNOW);
 	}
 
 	static Cover.Kind kind(BlockState top) {
