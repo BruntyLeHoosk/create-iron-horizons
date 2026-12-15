@@ -14,6 +14,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -21,6 +22,7 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.storage.DimensionDataStorage;
 import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.neoforge.common.IOUtilities;
 
 /**
  * Which version of the planning rules the world's network follows, kept in the overworld's data storage. It is settled
@@ -41,7 +43,7 @@ final class PlanVersion extends SavedData {
 
 	private final int version;
 
-	private PlanVersion(int version) {
+	PlanVersion(int version) {
 		this.version = version;
 	}
 
@@ -54,7 +56,7 @@ final class PlanVersion extends SavedData {
 		PlanVersion record = storage.computeIfAbsent(new SavedData.Factory<>(() -> settle(level), PlanVersion::load), ID);
 		// on disk before the first chunk is generated: a world must never hold track without the version it follows
 		if (record.isDirty())
-			storage.save();
+			record.write(dataFolder(level).resolve(ID + ".dat"), level.registryAccess());
 		PlanRules rules = PlanRules.of(record.version);
 		if (rules == null)
 			throw new IllegalStateException("The railway network of this world follows version " + record.version
@@ -64,9 +66,34 @@ final class PlanVersion extends SavedData {
 		return rules;
 	}
 
+	/**
+	 * Writes the record into the data storage's file, as the storage writes it, but at once and failing loudly: the
+	 * storage writes on another thread and only logs a write that failed.
+	 */
+	void write(Path file, HolderLookup.Provider registries) {
+		CompoundTag tag = new CompoundTag();
+		tag.put("data", save(new CompoundTag(), registries));
+		NbtUtils.addCurrentDataVersion(tag);
+		try {
+			IOUtilities.writeNbtCompressed(tag, file);
+		} catch (IOException e) {
+			throw new IllegalStateException("Cannot write " + file + ", the record of the version of Create Railgen's"
+				+ " planning rules this world's railway network follows. Without it the world could later be planned by"
+				+ " other rules, whose track would not meet the track generated now, so the server stops. Make the"
+				+ " folder writable and start again.", e);
+		}
+		setDirty(false);
+	}
+
+	/** The folder of the level's data storage. */
+	private static Path dataFolder(ServerLevel level) {
+		return DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT))
+			.resolve("data");
+	}
+
 	private static PlanVersion settle(ServerLevel level) {
 		MinecraftServer server = level.getServer();
-		Path data = DimensionType.getStorageFolder(level.dimension(), server.getWorldPath(LevelResource.ROOT)).resolve("data");
+		Path data = dataFolder(level);
 		PlanRules rules;
 		if (Files.exists(data.resolve(GraphedChunks.ID + ".dat"))) {
 			rules = PlanRules.V1;
