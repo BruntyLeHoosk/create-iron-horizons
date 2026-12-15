@@ -79,6 +79,8 @@ public final class Structures {
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 	/** Lots slope into the terrain around them over this many blocks. */
 	private static final int LOT_BAND = 10;
+	/** The largest share of walls, floors and roofs that weathering takes away. */
+	private static final double STRUCTURE_LOSS = 0.35;
 	/** Salts of a hub's independent layout choices. */
 	private static final int TWO_STOREY = 1, WATER_TOWER = 2, SIGNAL_BOX_SIDE = 3;
 
@@ -244,7 +246,7 @@ public final class Structures {
 			hip(x0 - 1, x1 + 1, z0 - 1, z1 + 1, top + 1, st.roof().stairs(), st.roof().block());
 			// a ladder from the ticket office up to the stationmaster's room
 			for (int yy = y + 1; yy <= y + 4; yy++)
-				ladder(x0 + 1, yy, z1 - 1, Direction.NORTH, st.walls().wall());
+				ladder(x0 + 1, yy, z1 - 1, Direction.NORTH);
 			chest(x1 - 1, y + 5, z1 - 1, Direction.NORTH, loot);
 			put(x1 - 1, y + 5, z0 + 1, Blocks.CRAFTING_TABLE.defaultBlockState());
 			lantern(hx - 3, y + 3, mid);
@@ -638,7 +640,7 @@ public final class Structures {
 		door(x0 + 2, y + 1, z1, Direction.NORTH);
 		steps(x0 + 2, x0 + 2, z1 + 1, z1 + 1, y);
 		for (int yy = y + 1; yy <= y + 4; yy++)
-			ladder(x1 - 1, yy, z1 - 1, Direction.NORTH, yy <= y + 3 ? st.walls().wall() : planks);
+			ladder(x1 - 1, yy, z1 - 1, Direction.NORTH);
 		chest(x0 + 1, y + 5, z0 + 1, Direction.SOUTH, STATION_LOOT);
 		for (int x = x0 + 2; x <= x1 - 2; x++)
 			put(x, y + 5, z0 + 1, Blocks.LEVER.defaultBlockState()
@@ -674,7 +676,7 @@ public final class Structures {
 		pyramid(x0 - 1, x0 + 5, z0 - 1, z0 + 5, y + 12, wood.roof());
 		// up the corner leg and the tank's side
 		for (int yy = y + 1; yy <= y + 11; yy++)
-			ladder(x0 - 1, yy, z0, Direction.WEST, yy <= y + 6 ? leg : yy == y + 9 ? band : planks);
+			ladder(x0 - 1, yy, z0, Direction.WEST);
 	}
 
 	/** A long goods shed with a loading dock, crates and barrels; ruined when decaying. */
@@ -949,12 +951,10 @@ public final class Structures {
 		put(x, y + 3, z, st.dress().lampHead());
 	}
 
-	/** A ladder on the block behind it, {@code support}; left out where weathering took that block away. */
-	private void ladder(int x, int y, int z, Direction facing, BlockState support) {
-		Direction back = facing.getOpposite();
-		if (decay > 0 && weather(x + back.getStepX(), y, z + back.getStepZ(), support).isAir())
-			return;
-		put(x, y, z, Blocks.LADDER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing));
+	/** A ladder on the block behind it; left out where weathering took that block away. */
+	private void ladder(int x, int y, int z, Direction facing) {
+		if (supported(x, y, z, facing.getOpposite()))
+			put(x, y, z, Blocks.LADDER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing));
 	}
 
 	private static BlockState girder(Direction.Axis axis) {
@@ -1435,12 +1435,16 @@ public final class Structures {
 			put(x, y, z, Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
 	}
 
-	/** Whether something to hang from is there; only weathering removes supports, so intact buildings always are. */
+	/**
+	 * Whether something to hang from is there. Only weathering removes supports, so intact buildings always are; a
+	 * weathered one is told from the roll that takes blocks away, which is the same in every chunk, so a support in
+	 * the next chunk need not be read: where the roll would take away any kind of block, nothing hangs.
+	 */
 	private boolean supported(int x, int y, int z, Direction towards) {
 		if (decay <= 0)
 			return true;
 		int sx = x + towards.getStepX(), sy = y + towards.getStepY(), sz = z + towards.getStepZ();
-		return !out.contains(sx, sy, sz) || !out.get(sx, sy, sz).isAir();
+		return !lost(sx, sy, sz, STRUCTURE_LOSS) && (!out.contains(sx, sy, sz) || !out.get(sx, sy, sz).isAir());
 	}
 
 	private void chest(int x, int y, int z, Direction facing, ResourceLocation loot) {
@@ -1480,7 +1484,7 @@ public final class Structures {
 	private BlockState weather(int x, int y, int z, BlockState state) {
 		if (state.isAir())
 			return state;
-		if (chance(x, y, z, 1, fragility(state) * decay))
+		if (lost(x, y, z, fragility(state)))
 			return AIR;
 		Aging aging = Aging.TABLE.get(state.getBlock());
 		if (aging == null || !chance(x, y, z, 2, aging.share()))
@@ -1488,13 +1492,21 @@ public final class Structures {
 		return pick(x, y, z, 3, aging.into()).withPropertiesOf(state);
 	}
 
-	/** Share of the blocks of this kind that weathering takes away: glass and lamps break first, wood before stone. */
+	/** Whether weathering takes the block at a position away, where it takes this share of the blocks of its kind. */
+	private boolean lost(int x, int y, int z, double share) {
+		return chance(x, y, z, 1, share * decay);
+	}
+
+	/**
+	 * Share of the blocks of this kind that weathering takes away: glass and lamps break first, wood before stone.
+	 * Nothing that could carry a sign, a banner, a lantern or a ladder goes more often than {@link #STRUCTURE_LOSS}.
+	 */
 	private static double fragility(BlockState state) {
 		Block block = state.getBlock();
 		if (block instanceof LanternBlock || block instanceof TransparentBlock || state.is(Tags.Blocks.GLASS_PANES))
 			return 0.75;
 		if (block instanceof SlabBlock || block instanceof StairBlock || state.is(BlockTags.PLANKS))
-			return 0.35;
+			return STRUCTURE_LOSS;
 		return 0.15;
 	}
 
