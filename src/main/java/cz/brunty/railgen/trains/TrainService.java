@@ -117,6 +117,8 @@ public final class TrainService {
 		Set<Long> trainChunks = Set.of();
 		/** Chunks beyond the line's own that were asked for, because Create reads them when it assembles the train. */
 		final Set<Long> ahead = new HashSet<>();
+		/** The entry of its schedule the train starts from: a call at the stop it is built at. */
+		int firstEntry;
 		int departing;
 
 		Job(int number, Wanted wanted, boolean skippedLines, CompletableFuture<Lines.Line> planning) {
@@ -402,7 +404,7 @@ public final class TrainService {
 			Train train = build(level, j, stations);
 			int dwell = RailgenConfig.DWELL_SECONDS.get();
 			List<String> stops = j.line.stops().stream().map(Lines.Stop::name).toList();
-			train.runtime.setSchedule(schedule(stops, dwell), true);
+			train.runtime.setSchedule(schedule(stops, dwell, j.firstEntry), true);
 			long[] cells = j.line.stops().stream().mapToLong(Lines.Stop::cell).toArray();
 			records.add(new TrainRecords.Entry(train.id, j.number, stops, cells, dwell));
 			LOGGER.info("{} runs between {}", label(j.number), names(j.line));
@@ -497,7 +499,10 @@ public final class TrainService {
 		return null;
 	}
 
-	/** A regional train at its line's first station; the Colossus where the most straight track lies ahead. */
+	/**
+	 * A regional train at its line's first station; the Colossus at the station it can set off from that has the most
+	 * straight track for it.
+	 */
 	private static Train build(ServerLevel level, Job j, List<StationBlockEntity> stations)
 		throws TrainAssembler.Failure {
 		if (!j.colossus()) {
@@ -507,18 +512,22 @@ public final class TrainService {
 		}
 		StationBlockEntity best = null;
 		int bestStraight = -1;
-		for (StationBlockEntity sbe : stations) {
-			int straight = TrainAssembler.straight(level, sbe);
+		int last = stations.size() - 1;
+		for (int at = 0; at <= last; at++) {
+			int way = Lines.departure(j.line.stops(), at);
+			int straight = way == 0 ? -1 : TrainAssembler.straight(level, stations.get(at));
 			if (straight > bestStraight) {
-				best = sbe;
+				best = stations.get(at);
 				bestStraight = straight;
+				// up the line it starts with its call here on the way out, down the line with the one on the way back
+				j.firstEntry = way > 0 || at == last ? at : 2 * last - at;
 			}
 		}
 		int coaches = TrainDesign.colossusCoaches(bestStraight + 1, TrainAssembler.maxBogeys());
 		if (coaches == 0)
-			throw new TrainAssembler.Failure("no station of " + names(j.line) + " has the "
-				+ (TrainDesign.colossusLength(TrainDesign.MIN_COACHES) - 1) + " blocks of straight track the Colossus "
-				+ "needs; the most straight track is " + bestStraight);
+			throw new TrainAssembler.Failure("no station of " + names(j.line) + " that the Colossus can set off from "
+				+ "has the " + (TrainDesign.colossusLength(TrainDesign.MIN_COACHES) - 1) + " blocks of straight track "
+				+ "it needs; the most straight track is " + bestStraight);
 		TrainDesign design = TrainDesign.colossus(coaches);
 		j.trainChunks = TrainAssembler.chunksUnder(best, design);
 		return TrainAssembler.assemble(level, best, design, name(0), 15);
@@ -526,9 +535,10 @@ public final class TrainService {
 
 	/**
 	 * Calls at every stop in turn and waits there, then runs back along the line from the last stop, calling at the
-	 * stations between both ways. The trains have a cab at each end, so they set off back the way they came.
+	 * stations between both ways. The trains have a cab at each end, so they set off back the way they came. The
+	 * train starts with entry {@code first}.
 	 */
-	static Schedule schedule(List<String> stops, int dwellSeconds) {
+	static Schedule schedule(List<String> stops, int dwellSeconds, int first) {
 		List<ScheduleEntry> entries = new ArrayList<>();
 		for (String stop : order(stops)) {
 			DestinationInstruction go = new DestinationInstruction();
@@ -538,7 +548,7 @@ public final class TrainService {
 			wait.getData().putInt("TimeUnit", TimedWaitCondition.TimeUnit.SECONDS.ordinal());
 			entries.add(new ScheduleEntry(go, List.of(List.of(wait))));
 		}
-		return new Schedule(entries, true, 0);
+		return new Schedule(entries, true, first);
 	}
 
 	/** The stops there and back: the last is called at once, the first again when the schedule starts over. */

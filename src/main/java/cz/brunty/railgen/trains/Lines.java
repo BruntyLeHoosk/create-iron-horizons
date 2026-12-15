@@ -89,7 +89,8 @@ public final class Lines {
 
 	/**
 	 * The first line of {@code stops} stations that goes on from {@code hubs}, keeping straight on where it can;
-	 * {@code sides[i]} leads from {@code hubs[i]} to {@code hubs[i + 1]}.
+	 * {@code sides[i]} leads from {@code hubs[i]} to {@code hubs[i + 1]}. The Colossus only turns the corners it can
+	 * take without setting back.
 	 */
 	private static Line extend(NetworkPlan plan, boolean colossus, int stops, List<Hub> hubs, List<Dir> sides,
 		Set<Long> used, Set<Long> skipped) {
@@ -98,7 +99,10 @@ public final class Lines {
 			return line != null && !skipped.contains(line.key()) ? line : null;
 		}
 		Hub last = hubs.getLast();
-		for (Dir side : onwards(sides.isEmpty() ? null : sides.getLast())) {
+		Dir previous = sides.isEmpty() ? null : sides.getLast();
+		for (Dir side : onwards(previous)) {
+			if (colossus && previous != null && setsBack(previous, side))
+				continue;
 			Hub next = linked(plan, last, side, used);
 			if (next == null || hubs.stream().anyMatch(h -> h.cellX() == next.cellX() && h.cellZ() == next.cellZ()))
 				continue;
@@ -122,6 +126,45 @@ public final class Lines {
 			sides.addFirst(previous);
 		}
 		return sides;
+	}
+
+	/**
+	 * Whether a train that came into a hub heading {@code in} has to set back to leave it heading {@code out}. A hub's
+	 * branch to the north leaves the main line west of the station, for trains heading west, and its branch to the
+	 * south east of the station, for trains heading east ({@link HubPlan}). So a train that came in heading east or
+	 * south runs on to the east and to the south, one that came in heading west or north to the west and to the
+	 * north. For the other corners it has to set back over the points it came in by, {@link Hub#branchOffset()} blocks
+	 * from the station. A regional train is shorter than that and stands clear of the points; the Colossus stands on
+	 * them, and Create plans no journey that begins by pulling clear of points first.
+	 */
+	static boolean setsBack(Dir in, Dir out) {
+		return runsEast(in) != runsEast(out);
+	}
+
+	private static boolean runsEast(Dir heading) {
+		return heading == Dir.E || heading == Dir.S;
+	}
+
+	/**
+	 * Which way the Colossus can set off when it is built at stop {@code at} of the line: 1 up the line to the next
+	 * stop, -1 down the line to the stop before, 0 if neither. It is built at the station for westbound trains and
+	 * stands east of it along the main line, over the points of the branch to the south: it can leave to the west and
+	 * the north ahead of it and to the east behind it, but not to the south.
+	 */
+	static int departure(List<Stop> stops, int at) {
+		if (at + 1 < stops.size() && side(stops.get(at), stops.get(at + 1)) != Dir.S)
+			return 1;
+		if (at > 0 && side(stops.get(at), stops.get(at - 1)) != Dir.S)
+			return -1;
+		return 0;
+	}
+
+	/** The side of {@code from}'s cell on which the cell of its neighbour {@code to} lies. */
+	private static Dir side(Stop from, Stop to) {
+		for (Dir side : NetworkQueries.SIDES)
+			if (from.cellX() + side.dx == to.cellX() && from.cellZ() + side.dz == to.cellZ())
+				return side;
+		throw new IllegalArgumentException(from.name() + " and " + to.name() + " are not neighbours");
 	}
 
 	/** The hub of cell (cx, cz) if it has a working station and no other line uses it. */
