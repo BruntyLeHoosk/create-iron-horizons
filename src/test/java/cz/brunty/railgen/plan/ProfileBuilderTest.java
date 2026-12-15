@@ -115,7 +115,7 @@ class ProfileBuilderTest {
 		// a lake from x 100 to 220 between banks at 66; above sea-level water the first air is at sea level, 63
 		Strip lake = new Strip(x -> x >= 100 && x <= 220 ? 63 : 66, x -> x >= 100 && x <= 220 ? 56 : 66);
 		Layout layout = straightEast(lake, 320, 66, 66);
-		int deck = 63 + ProfileBuilder.HIGH_BRIDGE_CLEARANCE;
+		int deck = 63 + LongSection.HIGH_BRIDGE_CLEARANCE;
 		for (Layout.Block b : layout.blocks())
 			if (b.x() >= 100 && b.x() <= 220)
 				assertTrue(b.y() >= deck, "track over the lake at " + b + " is below " + deck);
@@ -126,13 +126,65 @@ class ProfileBuilderTest {
 		Strip brook = new Strip(x -> x >= 150 && x <= 155 ? 63 : 65, x -> x >= 150 && x <= 155 ? 60 : 65);
 		Layout layout = straightEast(brook, 300, 65, 65);
 		for (Layout.Block b : layout.blocks())
-			assertTrue(b.y() <= 63 + ProfileBuilder.WATER_CLEARANCE + 1, "track over a brook climbs to " + b);
+			assertTrue(b.y() <= 63 + LongSection.WATER_CLEARANCE + 1, "track over a brook climbs to " + b);
+	}
+
+	private static Layout planned(Terrain terrain, List<Move> moves, int startY, int endY) {
+		ProfileBuilder.Result result = ProfileBuilder.build(new Cursor(0, 0, Dir.E), moves, startY, endY,
+			new TerrainCache(terrain, 32));
+		assertNotNull(result.layout(), result.failure());
+		return result.layout();
+	}
+
+	@Test
+	void theBanksOfWaterAreFoundToTheBlock() {
+		Strip river = new Strip(x -> x >= 103 && x <= 149 ? 63 : 65, x -> x >= 103 && x <= 149 ? 59 : 65);
+		ProfileBuilder.Result result = ProfileBuilder.build(new Cursor(0, 0, Dir.E), List.of(new Move.Straight(300)), 65,
+			65, new TerrainCache(river, 32));
+		GroundLine ground = result.layout().ground();
+		assertEquals(0, ground.water(101.5));
+		assertEquals(4, ground.water(103.5));
+		assertEquals(4, ground.water(148.5));
+		assertEquals(0, ground.water(150.5));
+		assertEquals(47, result.waterBlocks(), 2);
+	}
+
+	@Test
+	void waterUnderACurveIsBridged() {
+		// east, a curve to the south-east and on; the river runs north to south under the curve
+		List<Move> moves = List.of(new Move.Straight(150), new Move.Turn(1, Move.Radius.LARGE), new Move.Straight(150));
+		Strip river = new Strip(x -> x >= 155 && x <= 162 ? 63 : 65, x -> x >= 155 && x <= 162 ? 60 : 65);
+		Layout layout = planned(river, moves, 65, 65);
+		assertEquals(Layout.Link.TURN, layout.links().get(150), "the curve is one link");
+		List<Earthworks.Run> bridges = layout.runs().stream().filter(run -> run.works() == Earthworks.Works.BRIDGE)
+			.toList();
+		assertEquals(1, bridges.size(), LongSections.draw(layout));
+		Earthworks.Run bridge = bridges.getFirst();
+		assertEquals(3, bridge.water(), LongSections.draw(layout));
+		assertTrue(bridge.from() > layout.arc(150) && bridge.to() < layout.arc(151), "the bridge lies within the curve"
+			+ LongSections.draw(layout));
+		assertEquals(8 + 2 * Earthworks.SEAT, bridge.length(), 3, LongSections.draw(layout));
+	}
+
+	@Test
+	void waterUnderARampIsBridged() {
+		// fourteen blocks to climb in two hundred: the ramps cannot keep clear of the river in the middle
+		Strip river = new Strip(x -> x >= 100 && x <= 111 ? 63 : x < 100 ? 66 : 80, x -> x >= 100 && x <= 111 ? 60
+			: x < 100 ? 66 : 80);
+		Layout layout = straightEast(river, 200, 66, 80);
+		assertTrue(layout.height(112) > layout.height(100), "the line does not climb over the river" + LongSections.draw(
+			layout));
+		Earthworks.Run over = layout.runs().stream().filter(run -> run.from() <= 100 && run.to() >= 112).findFirst()
+			.orElse(null);
+		assertNotNull(over, "no one run over the river" + LongSections.draw(layout));
+		assertEquals(Earthworks.Works.BRIDGE, over.works(), LongSections.draw(layout));
+		assertEquals(3, over.water(), LongSections.draw(layout));
 	}
 
 	@Test
 	void clearanceGrowsWithTheWidthOfTheWater() {
-		assertEquals(ProfileBuilder.WATER_CLEARANCE, ProfileBuilder.bridgeClearance(10));
-		assertTrue(ProfileBuilder.bridgeClearance(40) > ProfileBuilder.WATER_CLEARANCE);
-		assertEquals(ProfileBuilder.HIGH_BRIDGE_CLEARANCE, ProfileBuilder.bridgeClearance(150));
+		assertEquals(LongSection.WATER_CLEARANCE, LongSection.bridgeClearance(10));
+		assertTrue(LongSection.bridgeClearance(40) > LongSection.WATER_CLEARANCE);
+		assertEquals(LongSection.HIGH_BRIDGE_CLEARANCE, LongSection.bridgeClearance(150));
 	}
 }
