@@ -178,6 +178,28 @@ class NetworkPlanTest {
 		return plan.nearby(x, z, x + 15, z + 15);
 	}
 
+	/** With nothing in the way a line is a line: a jog onto the next station's axis and no more. */
+	@Test
+	void routesOverLevelGroundAreNearlyStraight() {
+		NetworkPlan plan = new NetworkPlan(3L, new LakeTerrain(), PlanRules.NEWEST);
+		int routes = 0;
+		for (int cx = -2; cx <= 1; cx++)
+			for (int cz = -2; cz <= 1; cz++)
+				for (Dir dir : new Dir[] { Dir.E, Dir.S }) {
+					Route route = plan.route(cx, cz, dir);
+					assertNotNull(route, plan.attempt(cx, cz, dir).failure());
+					routes++;
+					int curves = 0;
+					for (Layout.Link link : route.layout().links())
+						curves += link == Layout.Link.TURN ? 1 : 0;
+					assertTrue(curves <= 4, "the route from cell " + cx + "," + cz + " " + dir + " has " + curves + " curves");
+					for (Layout.Block block : route.layout().blocks())
+						assertTrue(Math.abs(dir.stepsTo(block.dir())) <= 1, "the route from cell " + cx + "," + cz + " " + dir
+							+ " heads " + block.dir() + " at " + block);
+				}
+		assertEquals(32, routes);
+	}
+
 	/** A status report must not count the borders of cells without a station as lines that failed. */
 	@Test
 	void statsCountOnlyLinesBetweenTwoStationsAsMissing() {

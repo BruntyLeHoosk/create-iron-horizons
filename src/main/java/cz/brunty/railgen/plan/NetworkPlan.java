@@ -1,7 +1,6 @@
 package cz.brunty.railgen.plan;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Random;
@@ -24,9 +23,6 @@ public final class NetworkPlan {
 	public static final int CELL = 1024;
 	static final int HUB_MIN = 384;
 	static final int HUB_RANGE = 257;
-	static final int HUB_CANDIDATES = 12;
-	static final double HUB_MAX_ROUGHNESS = 24;
-	static final int HUB_MAX_WATER_SAMPLES = 1;
 	static final int SECTOR_RADIUS = 480;
 	static final int SECTOR_MARGIN = 12;
 	static final int BAND_MARGIN = 160;
@@ -44,6 +40,8 @@ public final class NetworkPlan {
 	static final int SPUR_OFFSET = 6;
 	/** Arc length kept free between two trackside structures. */
 	static final int TRACKSIDE_GAP = 48;
+	/** Trackside structures stand on the ground: none is looked for where the track is further than this from it. */
+	static final int TRACKSIDE_MAX_EARTHWORK = 8;
 
 	private final long seed;
 	private final Terrain terrain;
@@ -262,52 +260,10 @@ public final class NetworkPlan {
 		TerrainCache cache = new TerrainCache(lattice);
 		if (rules.frozen() != null)
 			return rules.frozen().hub(seed, cx, cz, cache);
-		Random random = new Random(mix(cx, cz, 0x48554221L));
-		Hub.Kind kind = Hub.Kind.pick(random);
-		int bestX = 0;
-		int bestZ = 0;
-		int bestY = 0;
-		double bestScore = Double.MAX_VALUE;
-		int reach = kind == Hub.Kind.MEGA ? 96 : 64;
-		int[] offsets = { -reach, 0, reach };
-		int[] heights = new int[offsets.length * offsets.length];
-		for (int k = 0; k < HUB_CANDIDATES; k++) {
-			int x = cx * CELL + HUB_MIN + random.nextInt(HUB_RANGE);
-			int z = cz * CELL + HUB_MIN + random.nextInt(HUB_RANGE);
-			int water = 0;
-			int i = 0;
-			double sum = 0;
-			for (int ox : offsets)
-				for (int oz : offsets) {
-					int[] col = cache.column(x + ox, z + oz);
-					heights[i++] = col[0];
-					sum += col[0];
-					if (col[0] > col[1])
-						water++;
-				}
-			if (water > HUB_MAX_WATER_SAMPLES)
-				continue;
-			double mean = sum / heights.length;
-			double var = 0;
-			for (int h : heights)
-				var += (h - mean) * (h - mean);
-			double roughness = Math.sqrt(var / heights.length);
-			int[] sorted = heights.clone();
-			Arrays.sort(sorted);
-			int median = sorted[sorted.length / 2];
-			if (median <= terrain.seaLevel() || roughness > HUB_MAX_ROUGHNESS)
-				continue;
-			if (roughness < bestScore) {
-				bestScore = roughness;
-				bestX = x;
-				bestZ = z;
-				bestY = median;
-			}
-		}
-		if (bestScore == Double.MAX_VALUE)
-			return null;
-		int y = Math.max(terrain.seaLevel() + 1, Math.min(terrain.maxY() - 48, bestY));
-		return new Hub(cx, cz, bestX, y, bestZ, StationNames.name(seed, cx, cz, kind), kind);
+		Hub.Kind kind = Hub.Kind.pick(new Random(mix(cx, cz, 0x48554221L)));
+		int[] site = HubSiting.site(cx * CELL + HUB_MIN, cz * CELL + HUB_MIN, HUB_RANGE - 1, kind, cache, LATTICE);
+		return site == null ? null : new Hub(cx, cz, site[0], site[1], site[2], StationNames.name(seed, cx, cz, kind),
+			kind);
 	}
 
 	private Attempt computeRoute(int cx, int cz, Dir dir) {
@@ -413,13 +369,15 @@ public final class NetworkPlan {
 				continue;
 			int side = random.nextBoolean() ? 1 : -1;
 			Dir away = cur.dir().rotate(2 * side);
+			// over water and on high bridges or in deep cuttings nothing fits: do not ask the generator there
+			boolean atGrade = layout.water(i) == 0 && Math.abs(layout.ground(i) - cur.y()) <= TRACKSIDE_MAX_EARTHWORK;
 
 			if (arc >= nextSpur && straightAround(blocks, links, i, 4, SPUR_LENGTH + 4)) {
 				int sx = cur.x() + away.dx * SPUR_OFFSET;
 				int sz = cur.z() + away.dz * SPUR_OFFSET;
 				int ex = sx + cur.dir().dx * (SPUR_LENGTH - 1);
 				int ez = sz + cur.dir().dz * (SPUR_LENGTH - 1);
-				boolean flat = inside(region, sx, sz, ex, ez, 2);
+				boolean flat = atGrade && inside(region, sx, sz, ex, ez, 2);
 				for (int k = 0; k < SPUR_LENGTH && flat; k += 4)
 					flat = ground(cache, sx + cur.dir().dx * k, sz + cur.dir().dz * k, cur.y() - 1, cur.y() + 1);
 				if (flat) {
@@ -435,7 +393,7 @@ public final class NetworkPlan {
 				Route.Ruin ruin = new Route.Ruin(cur.x() + away.dx * offset, cur.y(), cur.z() + away.dz * offset,
 					away.opposite(), large);
 				int half = Math.max(ruin.halfAlong(), ruin.halfAcross());
-				if (inside(region, ruin.x() - half, ruin.z() - half, ruin.x() + half, ruin.z() + half, 1)
+				if (atGrade && inside(region, ruin.x() - half, ruin.z() - half, ruin.x() + half, ruin.z() + half, 1)
 					&& fits(cache, ruin.x(), ruin.z(), half, cur.y() - 3, cur.y() + 3)) {
 					ruins.add(ruin);
 					nextRuin = arc + RUIN_SPACING + random.nextInt(RUIN_SPACING / 2);
@@ -447,7 +405,7 @@ public final class NetworkPlan {
 				int hx = cur.x() + away.dx * HUT_OFFSET;
 				int hz = cur.z() + away.dz * HUT_OFFSET;
 				int half = Route.Hut.HALF;
-				if (inside(region, hx - half, hz - half, hx + half, hz + half, 1)
+				if (atGrade && inside(region, hx - half, hz - half, hx + half, hz + half, 1)
 					&& fits(cache, hx, hz, half, cur.y() - 2, cur.y() + 3)) {
 					huts.add(new Route.Hut(hx, cur.y(), hz, away.opposite()));
 					nextHut = arc + HUT_SPACING + random.nextInt(HUT_SPACING / 2);

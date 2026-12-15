@@ -1,0 +1,143 @@
+package cz.brunty.railgen.plan;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+class HubSitingTest {
+
+	private static final int STEP = 32;
+
+	private static int[] site(Terrain terrain, Hub.Kind kind) {
+		return HubSiting.site(384, 384, 256, kind, new TerrainCache(terrain, STEP), STEP);
+	}
+
+	private static int wetColumns(Terrain terrain, int[] site, Hub.Kind kind) {
+		int wet = 0;
+		for (int x = site[0] - kind.halfX(); x <= site[0] + kind.halfX(); x++)
+			for (int z = site[2] - kind.halfZ(); z <= site[2] + kind.halfZ(); z++)
+				if (terrain.surface(x, z) > terrain.floor(x, z))
+					wet++;
+		return wet;
+	}
+
+	@Test
+	void aStationStandsBesideALakeNotInIt() {
+		// water over the west of the window, over its south, over two opposite corners, and a pond in its middle
+		int[][][] waters = {
+			{ { 200, 200, 480, 900 } },
+			{ { 200, 560, 900, 900 } },
+			{ { 560, 200, 900, 440 }, { 200, 600, 460, 900 } },
+			{ { 500, 500, 530, 530 } },
+		};
+		for (int[][] lakes : waters) {
+			Terrain terrain = new LakeTerrain(lakes);
+			for (Hub.Kind kind : Hub.Kind.values()) {
+				int[] site = site(terrain, kind);
+				assertNotNull(site, kind + " station finds no site");
+				assertTrue(site[0] >= 384 && site[0] <= 640 && site[2] >= 384 && site[2] <= 640, "outside its window");
+				assertEquals(LakeTerrain.GROUND, site[1]);
+				assertEquals(0, wetColumns(terrain, site, kind), kind + " station at " + site[0] + "," + site[2]
+					+ " stands in water");
+			}
+		}
+	}
+
+	/** Land north-west of a straight shore running from south-west to north-east. */
+	private static Terrain shore(int reach) {
+		return new Terrain() {
+
+			@Override
+			public int surface(int x, int z) {
+				return x + z < reach ? 70 : 63;
+			}
+
+			@Override
+			public int floor(int x, int z) {
+				return x + z < reach ? 70 : 50;
+			}
+
+			@Override
+			public int seaLevel() {
+				return 63;
+			}
+
+			@Override
+			public int minY() {
+				return -64;
+			}
+
+			@Override
+			public int maxY() {
+				return 320;
+			}
+		};
+	}
+
+	@Test
+	void aCellWithoutDryGroundForAStationGetsNone() {
+		assertNull(site(new LakeTerrain(new int[] { 0, 0, 1024, 1024 }), Hub.Kind.HALT));
+		// the shore cuts the corner of even the best place, the north-west corner of the window
+		assertNull(site(shore(880), Hub.Kind.HALT));
+		// a strip of land narrower than a station
+		assertNull(site(new LakeTerrain(new int[] { 0, 0, 1024, 470 }, new int[] { 0, 580, 1024, 1024 }), Hub.Kind.HALT));
+		int[] site = site(shore(1000), Hub.Kind.HALT);
+		assertNotNull(site, "the corner of the window is dry");
+		assertEquals(0, wetColumns(shore(1000), site, Hub.Kind.HALT));
+	}
+
+	/** A river is narrower than the lattice: it shows only between the nodes. */
+	@Test
+	void aRiverBetweenTheLatticesNodesIsSeen() {
+		// 12 blocks wide, from north to south through the whole cell, missing every node on its way
+		Terrain terrain = new LakeTerrain(new int[] { 522, 0, 533, 1024 });
+		for (Hub.Kind kind : Hub.Kind.values()) {
+			int[] site = site(terrain, kind);
+			assertNotNull(site, kind + " station finds no site");
+			assertEquals(0, wetColumns(terrain, site, kind), kind + " station at " + site[0] + "," + site[2]
+				+ " stands in the river");
+		}
+	}
+
+	@Test
+	void levelGroundIsPreferredToAHillsideAndToAHollow() {
+		// a slope in the west half of the window, a pit in its south-east corner, level ground in the north-east
+		Terrain terrain = new Terrain() {
+
+			@Override
+			public int surface(int x, int z) {
+				if (x < 520)
+					return 70 + (520 - x) / 4;
+				return z > 520 ? 70 - Math.min(30, (z - 520) / 2) : 70;
+			}
+
+			@Override
+			public int floor(int x, int z) {
+				return surface(x, z);
+			}
+
+			@Override
+			public int seaLevel() {
+				return 30;
+			}
+
+			@Override
+			public int minY() {
+				return -64;
+			}
+
+			@Override
+			public int maxY() {
+				return 320;
+			}
+		};
+		int[] site = site(terrain, Hub.Kind.HALT);
+		assertNotNull(site);
+		assertEquals(70, site[1]);
+		assertTrue(site[0] - Hub.Kind.HALT.halfX() >= 512 && site[2] + Hub.Kind.HALT.halfZ() <= 528,
+			"the station at " + site[0] + "," + site[2] + " is not on the level ground");
+	}
+}
