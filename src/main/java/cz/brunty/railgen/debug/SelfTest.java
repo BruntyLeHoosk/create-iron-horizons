@@ -599,7 +599,8 @@ public final class SelfTest {
 	 * centre line than the gauge's half width, so the corner of a post beside a diagonal counts, not only the centre
 	 * of its block. Each column is measured from the stretch of the line around its nearest point. Adds the gauge
 	 * columns checked and the blocks of trees found reaching into the gauge to {@code tally}: trees of neighbouring
-	 * chunks can grow into it after it was cleared, and the runtime clears them again.
+	 * chunks can grow into it after it was cleared, and the runtime clears them again, so a tree is a problem only
+	 * where no sweep of the runtime is still to come for it.
 	 */
 	private void checkGauge(Layout layout, String name, int[] tally, List<String> problems) {
 		PathModel model = PathModel.of(layout);
@@ -629,12 +630,28 @@ public final class SelfTest {
 				if (state.getBlock() instanceof TrackBlock
 					|| !intrudes(model, (int) column.getValue()[2], y, pos, state.getCollisionShape(level, pos)))
 					continue;
-				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS))
+				if ((state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) && sweepPending(pos))
 					tally[1]++;
 				else
 					problems.add(name + ": " + state + " in the loading gauge at " + pos.toShortString());
 			}
 		}
+	}
+
+	/**
+	 * Whether the runtime has yet to sweep the gauge of the chunk of {@code pos} and will sweep {@code pos} with it:
+	 * the chunk's data records its column. Once swept, a chunk keeps no record, and nothing should be left there.
+	 */
+	private boolean sweepPending(BlockPos pos) {
+		RailChunkData data = level.getChunkAt(pos).getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
+		if (data == null || data.propagated())
+			return false;
+		for (int column : data.gauge())
+			if (RailChunkData.gaugeX(column) == (pos.getX() & 15) && RailChunkData.gaugeZ(column) == (pos.getZ() & 15)
+				&& pos.getY() >= RailChunkData.gaugeY(column)
+				&& pos.getY() <= RailChunkData.gaugeY(column) + RailChunkData.gaugeHeight(column))
+				return true;
+		return false;
 	}
 
 	/**

@@ -133,6 +133,7 @@ final class TrackBuilder {
 			for (int lz = 0; lz < 16; lz++)
 				for (int lx = 0; lx < 16; lx++)
 					column(cell(lx, lz), gauge);
+			reach(gauge);
 			portals();
 			wakeLeaves();
 		}
@@ -753,6 +754,25 @@ final class TrackBuilder {
 		boolean lit = Math.floorMod(style[i] >> 8, 10) < 5;
 		if (lit && clear(i, crown, crown, LANTERN) && spanPosition(i, LIGHT_SPACING) < slice[i])
 			out.set(x, crown, z, LineMaterials.LAMP);
+	}
+
+	/**
+	 * Records the columns beside the gauge from which a whole block would still reach into it with a corner, with the
+	 * gauge of each path they reach: the runtime sweeps what trees of neighbouring chunks grow into them as well.
+	 */
+	private void reach(List<Integer> gauge) {
+		for (int lz = 0; lz < 16; lz++)
+			for (int lx = 0; lx < 16; lx++) {
+				int i = cell(lx, lz);
+				for (int p = 0; p < paths.size(); p++) {
+					double[] s = pathPoint[p][i];
+					if (s == null)
+						continue;
+					double d = Math.sqrt(pathDist[p][i]);
+					if (d > GAUGE && !Grading.clears(d, Chainage.slice(s[4], s[5]), 0.5))
+						gauge.add(RailChunkData.gaugeColumn(lx, lz, (int) Math.floor(s[1] + 1e-4) + 1, CLEARANCE - 1));
+				}
+			}
 	}
 
 	/**
