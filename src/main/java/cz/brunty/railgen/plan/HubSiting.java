@@ -7,7 +7,9 @@ import java.util.List;
 
 /**
  * Chooses where in its cell a station stands: on ground that is dry and level under the whole footprint, with as
- * little as can be standing high over the platforms. A cell without such ground gets no station.
+ * little as can be standing high over the platforms. Where a cell has no such ground, water may lie under the
+ * outermost row of nodes on either side of the main line, beyond the lot and the platforms: the station then stands
+ * on a shore. A cell without either gets no station.
  *
  * <p>Nearly every height it looks at is a node of the planner's lattice, which the searches of the station's routes
  * go on to use. Every place on the lattice is first judged by the few nodes of a coarser grid under its footprint;
@@ -30,8 +32,12 @@ final class HubSiting {
 
 	private HubSiting() {}
 
-	/** What the nodes looked at under a footprint are like. */
-	private record Ground(int x, int z, int nodes, int wet, double roughness, int height, int above, int below) {
+	/**
+	 * What the nodes looked at under a footprint are like; {@code wetEdge} of the wet ones are on its outermost rows
+	 * across the main line.
+	 */
+	private record Ground(int x, int z, int nodes, int wet, int wetEdge, double roughness, int height, int above,
+		int below) {
 
 		/** Lower is better. */
 		double score() {
@@ -39,8 +45,13 @@ final class HubSiting {
 				- FREE_EARTHWORK);
 		}
 
-		boolean usable(int seaLevel) {
-			return wet == 0 && roughness <= MAX_ROUGHNESS && height > seaLevel;
+		/** Whether no node is wet, or on a shore none but those of the outermost rows. */
+		boolean dry(boolean shore) {
+			return wet == (shore ? wetEdge : 0);
+		}
+
+		boolean usable(int seaLevel, boolean shore) {
+			return dry(shore) && roughness <= MAX_ROUGHNESS && height > seaLevel;
 		}
 	}
 
@@ -49,6 +60,12 @@ final class HubSiting {
 	 * which must be a node of the coarse grid, or null if no ground there can carry one.
 	 */
 	static int[] site(int minX, int minZ, int range, Hub.Kind kind, TerrainCache cache, int step) {
+		int[] dry = site(minX, minZ, range, kind, cache, step, false);
+		return dry != null ? dry : site(minX, minZ, range, kind, cache, step, true);
+	}
+
+	private static int[] site(int minX, int minZ, int range, Hub.Kind kind, TerrainCache cache, int step,
+		boolean shore) {
 		int seaLevel = cache.terrain().seaLevel();
 		int reachX = kind.halfX() - kind.halfX() % step;
 		int reachZ = kind.halfZ() - kind.halfZ() % step;
@@ -57,7 +74,7 @@ final class HubSiting {
 			for (int z = minZ; z <= minZ + range; z += step) {
 				Ground rough = measure(cache, x, z, reachX, reachZ, step, COARSE);
 				// the nodes that make a place wet are among those of its full measure
-				if (rough.wet == 0)
+				if (rough.dry(shore))
 					places.add(rough);
 			}
 		// the places the coarse grid shows most of come first: it tells little about the others
@@ -68,10 +85,10 @@ final class HubSiting {
 			dry.clear();
 			for (; next < places.size() && dry.size() < FINE_TRIES; next++) {
 				Ground fine = measure(cache, places.get(next).x, places.get(next).z, reachX, reachZ, step, step);
-				if (fine.usable(seaLevel))
+				if (fine.usable(seaLevel, shore))
 					dry.add(fine);
 			}
-			dry.sort(Comparator.comparingDouble(Ground::score));
+			dry.sort(Comparator.<Ground>comparingInt(g -> g.wet).thenComparingDouble(Ground::score));
 			for (Ground site : dry)
 				if (dryBetween(cache, site, kind, step))
 					return new int[] { site.x, Math.min(cache.terrain().maxY() - 48, site.height), site.z };
@@ -87,6 +104,7 @@ final class HubSiting {
 		int[] heights = new int[(2 * reachX / step + 1) * (2 * reachZ / step + 1)];
 		int n = 0;
 		int wet = 0;
+		int wetEdge = 0;
 		double sum = 0;
 		for (int nx = x - reachX; nx <= x + reachX; nx += step) {
 			if (Math.floorMod(nx, spacing) != 0)
@@ -97,8 +115,11 @@ final class HubSiting {
 				int[] column = cache.column(nx, nz);
 				heights[n++] = column[0];
 				sum += column[0];
-				if (column[0] > column[1])
+				if (column[0] > column[1]) {
 					wet++;
+					if (Math.abs(nz - z) == reachZ)
+						wetEdge++;
+				}
 			}
 		}
 		double mean = sum / n;
@@ -107,7 +128,8 @@ final class HubSiting {
 			variance += (heights[i] - mean) * (heights[i] - mean);
 		Arrays.sort(heights, 0, n);
 		int median = heights[n / 2];
-		return new Ground(x, z, n, wet, Math.sqrt(variance / n), median, heights[n - 1] - median, median - heights[0]);
+		return new Ground(x, z, n, wet, wetEdge, Math.sqrt(variance / n), median, heights[n - 1] - median, median
+			- heights[0]);
 	}
 
 	/**

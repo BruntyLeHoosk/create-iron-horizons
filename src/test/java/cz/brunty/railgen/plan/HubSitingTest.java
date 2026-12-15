@@ -80,13 +80,35 @@ class HubSitingTest {
 	@Test
 	void aCellWithoutDryGroundForAStationGetsNone() {
 		assertNull(site(new LakeTerrain(new int[] { 0, 0, 1024, 1024 }), Hub.Kind.HALT));
-		// the shore cuts the corner of even the best place, the north-west corner of the window
-		assertNull(site(shore(880), Hub.Kind.HALT));
+		// the shore reaches the middle rows of even the best place, the north-west corner of the window
+		assertNull(site(shore(800), Hub.Kind.HALT));
 		// a strip of land narrower than a station
 		assertNull(site(new LakeTerrain(new int[] { 0, 0, 1024, 470 }, new int[] { 0, 580, 1024, 1024 }), Hub.Kind.HALT));
 		int[] site = site(shore(1000), Hub.Kind.HALT);
 		assertNotNull(site, "the corner of the window is dry");
 		assertEquals(0, wetColumns(shore(1000), site, Hub.Kind.HALT));
+	}
+
+	/** With no dry ground for a whole footprint, a station stands on a shore that touches only its outer edge. */
+	@Test
+	void aStationStandsOnAShoreRatherThanNowhere() {
+		for (Hub.Kind kind : Hub.Kind.values()) {
+			int reach = kind.halfZ() - kind.halfZ() % STEP;
+			// a lake north of the window, reaching under the outermost row of nodes of the southernmost places
+			Terrain terrain = new LakeTerrain(new int[] { 0, 0, 1024, 640 - reach + 10 });
+			int[] site = site(terrain, kind);
+			assertNotNull(site, kind + " station finds no site");
+			assertEquals(640, site[2]);
+			assertTrue(wetColumns(terrain, site, kind) > 0, kind + " station should stand on the shore");
+			for (int x = site[0] - kind.halfX(); x <= site[0] + kind.halfX(); x++)
+				for (int z = site[2] - reach + STEP / 2; z <= site[2] + kind.halfZ(); z++)
+					assertEquals(terrain.surface(x, z), terrain.floor(x, z), kind + " station at " + site[0] + ","
+						+ site[2] + " has water at " + x + "," + z);
+		}
+		// the shore cuts the corner of even the best place, the north-west corner of the window
+		int[] site = site(shore(880), Hub.Kind.HALT);
+		assertNotNull(site);
+		assertEquals(384, site[2]);
 	}
 
 	/** A river is narrower than the lattice: it shows only between the nodes. */
