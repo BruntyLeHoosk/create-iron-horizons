@@ -15,6 +15,13 @@ public record MapRequest(int cellX, int cellZ, int radius) implements CustomPack
 
 	/** The largest square a client may ask for: 7 by 7 cells, some 7 by 7 kilometres. */
 	public static final int MAX_RADIUS = 3;
+	/**
+	 * The most routes a client may be waiting for at once, more than the largest square has. The client asks for more
+	 * only below it; the server leaves out what a request asks beyond it.
+	 */
+	public static final int MAX_PENDING_ROUTES = 128;
+	/** The most requests a client sends a second; the server answers no more than that, with a short burst allowed. */
+	public static final int MAX_PER_SECOND = 10;
 
 	public static final Type<MapRequest> TYPE = new Type<>(CreateRailgen.id("map_request"));
 	public static final StreamCodec<ByteBuf, MapRequest> CODEC = StreamCodec.composite(ByteBufCodecs.INT,

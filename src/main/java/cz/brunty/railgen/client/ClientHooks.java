@@ -23,8 +23,13 @@ public final class ClientHooks {
 		ClientTrainData.accept(payload);
 	}
 
+	/** Opens the map, or moves the open one, so a journey being picked there goes on with the station found. */
 	public static void open(OpenMap payload) {
-		Minecraft.getInstance().setScreen(new RailwayMapScreen(payload.x() + 0.5, payload.z() + 0.5,
-			payload.select().isEmpty() ? null : payload.select()));
+		Minecraft minecraft = Minecraft.getInstance();
+		String select = payload.select().isEmpty() ? null : payload.select();
+		if (minecraft.screen instanceof RailwayMapScreen map)
+			map.jumpTo(payload.x() + 0.5, payload.z() + 0.5, select);
+		else
+			minecraft.setScreen(new RailwayMapScreen(payload.x() + 0.5, payload.z() + 0.5, select));
 	}
 }
