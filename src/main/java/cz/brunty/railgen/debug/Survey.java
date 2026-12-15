@@ -124,8 +124,7 @@ public final class Survey {
 				pool.shutdownNow();
 			}
 			LOGGER.info(done ? "RAILGEN SURVEY DONE" : "RAILGEN SURVEY FAIL");
-			if (System.getProperty("railgen.selftest.exit") != null)
-				level.getServer().halt(false);
+			SelfTest.finish(level, done);
 		}, "railgen-survey");
 		thread.setDaemon(true);
 		thread.start();
