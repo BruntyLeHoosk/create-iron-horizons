@@ -53,6 +53,7 @@ final class EarthworkMetrics {
 	final int[] length = new int[Mode.values().length];
 	int open;
 	int roofed;
+	int built;
 	int beside;
 	int faces;
 	int shoulders;
@@ -94,10 +95,11 @@ final class EarthworkMetrics {
 	/** One line for the log. */
 	String summary() {
 		return String.format(Locale.ROOT, "track %d on the ground, %d on bridges, %d in tunnels; natural roof over %d of "
-			+ "%d open gauge columns (%.1f%%); natural face of %d or more on %d of %d columns beside the cess (%.1f%%), "
-			+ "shoulder steps on %d; stale leaves %d; dry girders in water %d; railing posts %d unjoined, %d alone",
+			+ "%d open gauge columns (%.1f%%), %d gauge columns under a built roof; natural face of %d or more on %d of %d "
+			+ "columns beside the cess (%.1f%%), shoulder steps on %d; stale leaves %d; dry girders in water %d; railing "
+			+ "posts %d unjoined, %d alone",
 			length[Mode.GROUND.ordinal()], length[Mode.BRIDGE.ordinal()], length[Mode.TUNNEL.ordinal()], roofed, open,
-			percent(roofed, open), FACE, faces, beside, percent(faces, beside), shoulders, staleLeaves, dryGirders,
+			percent(roofed, open), built, FACE, faces, beside, percent(faces, beside), shoulders, staleLeaves, dryGirders,
 			loosePosts, lonePosts);
 	}
 
@@ -176,21 +178,26 @@ final class EarthworkMetrics {
 		}
 	}
 
-	/** Counts open columns of the gauge over which ground hangs that the generator did not line. */
+	/**
+	 * Counts open columns of the gauge over which ground hangs that the generator did not line; a column under a
+	 * roof the generator built, a gallery or the bracing of a truss, is not open.
+	 */
 	private void roof(int x, int y, int z) {
-		open++;
 		int top = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
 		for (int yy = y + CLEARANCE + 1; yy < top; yy++) {
 			BlockState state = level.getBlockState(at.set(x, yy, z));
 			if (!solid(state))
 				continue;
-			if (natural(state)) {
-				roofed++;
-				if (firstRoof == null)
-					firstRoof = x + " " + yy + " " + z;
+			if (!natural(state)) {
+				built++;
+				return;
 			}
-			return;
+			roofed++;
+			if (firstRoof == null)
+				firstRoof = x + " " + yy + " " + z;
+			break;
 		}
+		open++;
 	}
 
 	/**

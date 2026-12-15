@@ -93,7 +93,7 @@ final class CrossSections {
 				highestFill = i;
 			}
 		}
-		int lastPier = Integer.MIN_VALUE;
+		int lastPier = -PIER_SPACING;
 		for (int k = 0; k < stations.size(); k++) {
 			int i = stations.get(k);
 			double[] s = model.sample(i);
