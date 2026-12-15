@@ -125,11 +125,7 @@ public final class TrainTest {
 
 	/** Without players the level stops ticking block entities, and stations join the graph from their tick. */
 	private void wake() {
-		ChunkPos spawn = new ChunkPos(level.getSharedSpawnPos());
-		if (!level.getForcedChunks().contains(spawn.toLong())) {
-			level.setChunkForced(spawn.x, spawn.z, true);
-			keptAwake = spawn;
-		}
+		keptAwake = SelfTest.forceSpawnChunk(level);
 	}
 
 	private void tick() {

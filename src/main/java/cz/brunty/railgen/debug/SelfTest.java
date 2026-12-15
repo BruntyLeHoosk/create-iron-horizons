@@ -376,15 +376,28 @@ public final class SelfTest {
 
 	/**
 	 * Without players a level stops ticking block entities 300 ticks after the last one left unless a chunk is
-	 * forced, and stations only join the graph from their block entity's tick. Forcing the spawn chunk, which is
-	 * loaded anyway, keeps the level awake.
+	 * forced, and stations only join the graph from their block entity's tick.
 	 */
 	private void keepAwake() {
+		keptAwake = forceSpawnChunk(level);
+	}
+
+	/**
+	 * Forces the spawn chunk, which is loaded anyway, so that the level keeps ticking block entities; returns it, or
+	 * null if it was forced already or is not loaded. Forcing a chunk that is not loaded loads it on the spot, with
+	 * the whole server waiting.
+	 */
+	static ChunkPos forceSpawnChunk(ServerLevel level) {
 		ChunkPos spawn = new ChunkPos(level.getSharedSpawnPos());
 		if (level.getForcedChunks().contains(spawn.toLong()))
-			return;
+			return null;
+		if (level.getChunkSource().getChunkNow(spawn.x, spawn.z) == null) {
+			LOGGER.warn("The spawn chunk is not loaded, so it is not forced; without players the level does not tick "
+				+ "block entities, and the test fails");
+			return null;
+		}
 		level.setChunkForced(spawn.x, spawn.z, true);
-		keptAwake = spawn;
+		return spawn;
 	}
 
 	/**
@@ -422,11 +435,11 @@ public final class SelfTest {
 	static void finish(ServerLevel level, boolean passed) {
 		if (System.getProperty("railgen.selftest.exit") == null)
 			return;
-		exitCode = passed ? 0 : 1;
 		if (passed && "crash".equals(System.getProperty("railgen.selftest"))) {
 			LOGGER.info("Test finished (pass); saving the chunks and killing the server without its other data");
 			crash(level);
 		}
+		exitCode = passed ? 0 : 1;
 		LOGGER.info("Test finished ({}), stopping the server", passed ? "pass" : "fail");
 		level.getServer().halt(false);
 	}
@@ -434,7 +447,8 @@ public final class SelfTest {
 	/**
 	 * Saves the level and takes back what a crash loses: Create's track data and the mod's records beside it, which
 	 * are written only every few minutes while chunks are written all the time. The level's clock is not saved either.
-	 * The tickets go first, as the save waits for every chunk that is still being generated.
+	 * The tickets go first, as the save waits for every chunk that is still being generated. The process exits with 0
+	 * only once all that is done.
 	 */
 	private static void crash(ServerLevel level) {
 		level.getChunkSource().removeTicketsOnClosing();
