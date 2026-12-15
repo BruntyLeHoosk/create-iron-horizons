@@ -452,7 +452,7 @@ public final class Survey {
 		Samples bridge = new Samples(), water = new Samples(), crossing = new Samples(), tunnel = new Samples();
 		Samples reversals = new Samples(), bridges = new Samples(), tunnels = new Samples(), cuttings = new Samples();
 		int[] byRadius = new int[Move.Radius.values().length];
-		int turnedBack = 0, shortBridges = 0, shortTunnels = 0;
+		int turnedBack = 0, shortBridges = 0, shortDryBridges = 0, shortTunnels = 0;
 		List<String> lines = new ArrayList<>();
 		for (Map.Entry<RouteKey, Route> e : routes.entrySet()) {
 			Shape shape = Shape.of(e.getValue().layout(), e.getKey().dir());
@@ -468,6 +468,7 @@ public final class Survey {
 			ramps.add(shape.ramps());
 			bridges.add(shape.bridges());
 			shortBridges += shape.shortBridges();
+			shortDryBridges += shape.shortDryBridges();
 			tunnels.add(shape.tunnels());
 			shortTunnels += shape.shortTunnels();
 			cuttings.add(shape.deepCutting());
@@ -498,7 +499,8 @@ public final class Survey {
 		rows.put("  over water", water.meanWorst("%.0f"));
 		rows.put("  widest water crossed", crossing.meanWorst("%.0f"));
 		rows.put("bridges per route", bridges.meanWorst("%.1f"));
-		rows.put("  bridges shorter than " + SHORT_WORKS + " blocks", shortBridges + " of " + Math.round(bridges.sum()));
+		rows.put("  bridges shorter than " + SHORT_WORKS + " blocks", shortBridges + " of " + Math.round(bridges.sum())
+			+ ", " + shortDryBridges + " over dry land");
 		rows.put("blocks in tunnels per route", tunnel.meanWorst("%.0f"));
 		rows.put("tunnels per route", tunnels.meanWorst("%.1f"));
 		rows.put("  tunnels shorter than " + SHORT_WORKS + " blocks", shortTunnels + " of " + Math.round(tunnels.sum()));
@@ -581,8 +583,8 @@ public final class Survey {
 
 	/** What a route's line is like. */
 	private record Shape(int curves, int[] byRadius, int offCourse, double beeline, int climb, int reversals, int ramps,
-		int water, int widestWater, int bridges, int shortBridges, int tunnels, int shortTunnels, int deepCutting,
-		String moves) {
+		int water, int widestWater, int bridges, int shortBridges, int shortDryBridges, int tunnels, int shortTunnels,
+		int deepCutting, String moves) {
 
 		static Shape of(Layout layout, Dir course) {
 			List<Layout.Block> blocks = layout.blocks();
@@ -619,10 +621,13 @@ public final class Survey {
 			List<Earthworks.Run> runs = layout.runs();
 			int water = 0, span = 0, widest = 0, deepCutting = 0;
 			int[] count = new int[Earthworks.Works.values().length], stubs = new int[count.length];
+			int dryStubs = 0;
 			for (Earthworks.Run r : runs) {
 				count[r.works().ordinal()]++;
 				if (r.length() < SHORT_WORKS)
 					stubs[r.works().ordinal()]++;
+				if (r.length() < SHORT_WORKS && r.works() == Earthworks.Works.BRIDGE && r.water() == 0)
+					dryStubs++;
 			}
 			int r = 0;
 			for (double at = 0.5; at < layout.length(); at++) {
@@ -640,7 +645,7 @@ public final class Survey {
 			moves.append(last.dir()).append(run);
 			return new Shape(curves, byRadius, offCourse, Math.hypot(last.x() - first.x(), last.z() - first.z()), climb,
 				reversals, ramps, water, widest, count[Earthworks.Works.BRIDGE.ordinal()],
-				stubs[Earthworks.Works.BRIDGE.ordinal()], count[Earthworks.Works.TUNNEL.ordinal()],
+				stubs[Earthworks.Works.BRIDGE.ordinal()], dryStubs, count[Earthworks.Works.TUNNEL.ordinal()],
 				stubs[Earthworks.Works.TUNNEL.ordinal()], deepCutting, moves.toString());
 		}
 	}
