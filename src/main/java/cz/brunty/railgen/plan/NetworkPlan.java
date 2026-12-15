@@ -375,7 +375,8 @@ public final class NetworkPlan {
 			int side = random.nextBoolean() ? 1 : -1;
 			Dir away = cur.dir().rotate(2 * side);
 			// over water and on high bridges or in deep cuttings nothing fits: do not ask the generator there
-			boolean atGrade = layout.water(i) == 0 && Math.abs(layout.ground(i) - cur.y()) <= TRACKSIDE_MAX_EARTHWORK;
+			boolean atGrade = layout.ground().water(layout.arc(i)) == 0 && Math.abs(layout.ground().surface(layout.arc(
+				i)) - cur.y()) <= TRACKSIDE_MAX_EARTHWORK;
 
 			if (arc >= nextSpur && straightAround(blocks, links, i, 4, SPUR_LENGTH + 4)) {
 				int sx = cur.x() + away.dx * SPUR_OFFSET;

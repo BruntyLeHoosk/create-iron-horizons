@@ -24,43 +24,47 @@ public record RouteSummary(int length, int minY, int maxY, int bridged, int tunn
 	public static RouteSummary of(Route route) {
 		Layout layout = route.layout();
 		List<Layout.Block> blocks = layout.blocks();
+		List<Earthworks.Run> runs = layout.runs();
 		int n = blocks.size();
-		int[] section = new int[n];
-		for (int i = 0; i < n; i++)
-			section[i] = section(layout, i);
-		double length = 0;
 		double[] by = new double[3];
-		int[] line = new int[n * 3];
+		for (Earthworks.Run run : runs)
+			by[section(run)] += run.length();
+		int[] line = new int[(n + runs.size()) * 3];
 		int points = 0;
+		int r = 0;
 		for (int i = 0; i < n; i++) {
 			Layout.Block b = blocks.get(i);
-			if (i > 0 && i < n - 1) {
+			while (r + 1 < runs.size() && runs.get(r).to() <= layout.arc(i))
+				r++;
+			boolean corner = i == 0 || i == n - 1;
+			if (!corner) {
 				Layout.Block prev = blocks.get(i - 1);
 				Layout.Block next = blocks.get(i + 1);
-				boolean straight = (long) (b.x() - prev.x()) * (next.z() - b.z()) == (long) (b.z() - prev.z())
-					* (next.x() - b.x());
-				if (straight && section[i] == section[i - 1])
-					continue;
+				corner = (long) (b.x() - prev.x()) * (next.z() - b.z()) != (long) (b.z() - prev.z()) * (next.x() - b.x());
 			}
-			line[points++] = b.x();
-			line[points++] = b.z();
-			line[points++] = section[i];
+			if (corner || runs.get(r).from() == layout.arc(i)) {
+				line[points++] = b.x();
+				line[points++] = b.z();
+				line[points++] = section(runs.get(r));
+			}
+			// the works that begin between this block and the next
+			for (; i + 1 < n && r + 1 < runs.size() && runs.get(r).to() < layout.arc(i + 1); r++) {
+				Layout.Block next = blocks.get(i + 1);
+				double f = (runs.get(r).to() - layout.arc(i)) / (layout.arc(i + 1) - layout.arc(i));
+				line[points++] = (int) Math.round(b.x() + (next.x() - b.x()) * f);
+				line[points++] = (int) Math.round(b.z() + (next.z() - b.z()) * f);
+				line[points++] = section(runs.get(r + 1));
+			}
 		}
-		for (int i = 0; i + 1 < n; i++) {
-			double d = Math.hypot(blocks.get(i + 1).x() - blocks.get(i).x(), blocks.get(i + 1).z() - blocks.get(i).z());
-			length += d;
-			by[section[i]] += d;
-		}
-		return new RouteSummary((int) Math.round(length), layout.minY(), layout.maxY(), (int) Math.round(by[BRIDGE]),
-			(int) Math.round(by[TUNNEL]), route.huts().size(), java.util.Arrays.copyOf(line, points));
+		return new RouteSummary((int) Math.round(layout.length()), layout.minY(), layout.maxY(), (int) Math.round(
+			by[BRIDGE]), (int) Math.round(by[TUNNEL]), route.huts().size(), java.util.Arrays.copyOf(line, points));
 	}
 
-	private static int section(Layout layout, int i) {
-		if (!layout.hasGround())
-			return GROUND;
-		int y = layout.blocks().get(i).y();
-		if (Earthworks.tunnel(y, layout.ground(i)))
-			return TUNNEL;
-		return Earthworks.bridge(y, layout.ground(i), layout.water(i)) ? BRIDGE : GROUND;
+	private static int section(Earthworks.Run run) {
+		return switch (run.works()) {
+		case GROUND -> GROUND;
+		case BRIDGE -> BRIDGE;
+		case TUNNEL -> TUNNEL;
+		};
 	}
 }

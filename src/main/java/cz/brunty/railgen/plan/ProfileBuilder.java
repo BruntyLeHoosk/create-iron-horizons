@@ -1,30 +1,27 @@
 package cz.brunty.railgen.plan;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 /**
- * Gives a planned route its heights. The terrain under the route is smoothed and limited to a gentle grade, then
- * turned into flat stretches and ramps that Create accepts. A climb is a chain of long ramps joined end to end, which
- * the world side tilts into one smooth slope the way Create smooths a slope a player builds. Curves stay flat; only
- * straight runs climb.
+ * Gives a planned route its heights. The terrain under the route is sampled into a {@link LongSection}, the cheapest
+ * line through it within a gentle grade is planned as a {@link GradeLine}, and that line is turned into flat stretches
+ * and ramps that Create accepts. A climb is a chain of long ramps joined end to end, which the world side tilts into
+ * one smooth slope the way Create smooths a slope a player builds. Curves stay flat; only straight runs climb.
  */
 public final class ProfileBuilder {
 
-	/** Height of the track above a water surface where the water is narrow. */
-	static final int WATER_CLEARANCE = 2;
-	/** Height of the track above wide water: the deck stands well clear of it, as on a real bridge. */
-	static final int HIGH_BRIDGE_CLEARANCE = 8;
-	/** Water up to this many blocks across keeps the low clearance; beyond it the deck rises a block per 8 blocks. */
-	static final double NARROW_WATER = 16;
 	/** How much worse a ramp may follow the desired heights per block it is longer: long ramps mean fewer joints. */
 	static final double LONG_RAMP_BONUS = 0.005;
-	static final double SMOOTH_RADIUS = 16;
 	/** Below the gentlest ramp Create allows (1 in 6), so the discrete track can always keep up. */
 	static final double MAX_GRADE = 0.12;
-	/** Terrain is sampled this far apart along the route and interpolated in between. */
-	static final double SAMPLE_SPACING = 8;
+	/** Steeper, but still gentler than the ramps Create allows along an axis (1 in 6 and steeper). */
+	static final double STEEP_GRADE = 0.16;
+	/**
+	 * Blocks of level track at each end, next to a station: more than the station's loading gauge reaches past its own
+	 * track, which a ramp starting where the two meet would leave cut a block too low.
+	 */
+	static final int LEVEL_END = 4;
 
 	private ProfileBuilder() {}
 
@@ -34,83 +31,51 @@ public final class ProfileBuilder {
 	public static Result build(Cursor start, List<Move> moves, int startY, int endY, TerrainCache terrain) {
 		List<Cursor> nodes = new ArrayList<>();
 		List<Layout.Link> planar = new ArrayList<>();
+		List<Move> steps = new ArrayList<>();
 		nodes.add(start);
 		Cursor c = start;
 		for (Move m : moves) {
 			if (m instanceof Move.Straight s) {
 				for (int i = 0; i < s.steps(); i++) {
-					c = c.advance(new Move.Straight(1));
+					steps.add(new Move.Straight(1));
+					c = c.advance(steps.getLast());
 					nodes.add(c);
 					planar.add(Layout.Link.ADJ);
 				}
 			} else {
-				Cursor next = c.advance(m);
-				nodes.add(next);
+				steps.add(m);
+				c = c.advance(m);
+				nodes.add(c);
 				planar.add(Layout.Link.TURN);
-				c = next;
 			}
 		}
 
 		int n = nodes.size();
 		double[] arc = new double[n];
-		for (int i = 1; i < n; i++) {
-			Cursor prev = nodes.get(i - 1);
-			Move step = planar.get(i - 1) == Layout.Link.ADJ ? new Move.Straight(1)
-				: new Move.Turn(prev.dir().stepsTo(nodes.get(i).dir()), radiusOf(prev, nodes.get(i)));
-			arc[i] = arc[i - 1] + Geometry.length(prev, step);
-		}
+		for (int i = 1; i < n; i++)
+			arc[i] = arc[i - 1] + Geometry.length(nodes.get(i - 1), steps.get(i - 1));
+		LongSection section = new LongSection(nodes, steps, arc, terrain);
 
-		Terrain t = terrain.terrain();
-		double[] raw = new double[n];
-		int[] surface = new int[n];
-		int[] depth = new int[n];
-		int waterBlocks = 0;
-		int previous = -1;
-		double nextSample = 0;
-		for (int i = 0; i < n; i++) {
-			if (arc[i] < nextSample && i != n - 1)
-				continue;
-			int[] col = terrain.column(nodes.get(i).x(), nodes.get(i).z());
-			boolean water = col[0] > col[1];
-			double y = water ? col[0] + WATER_CLEARANCE : col[0];
-			raw[i] = Math.max(t.minY() + 8, Math.min(t.maxY() - 24, y));
-			surface[i] = col[0];
-			depth[i] = col[0] - col[1];
-			if (water && previous >= 0)
-				waterBlocks += (int) Math.round(arc[i] - arc[previous]);
-			for (int k = previous + 1; k < i && previous >= 0; k++) {
-				double f = (arc[k] - arc[previous]) / (arc[i] - arc[previous]);
-				raw[k] = raw[previous] + (raw[i] - raw[previous]) * f;
-				surface[k] = (int) Math.round(surface[previous] + (surface[i] - surface[previous]) * f);
-				depth[k] = Math.max(depth[previous], depth[i]);
-			}
-			previous = i;
-			nextSample = arc[i] + SAMPLE_SPACING;
+		double[] grade = grades(nodes, planar, false);
+		double[] line = GradeLine.plan(section, planar, arc, grade, startY, endY, terrain.terrain());
+		if (line == null) {
+			grade = grades(nodes, planar, true);
+			line = GradeLine.plan(section, planar, arc, grade, startY, endY, terrain.terrain());
 		}
+		if (line == null)
+			return new Result(null, "grade limit cannot reach " + endY + " from " + startY + " over " + Math.round(arc[n - 1])
+				+ " blocks", section.waterBlocks);
+		double[] desired = clampGrade(line, arc, grade, startY, endY);
+		return discretize(nodes, planar, desired, startY, endY, section);
+	}
 
-		// over wide water the deck rises higher, and nothing below may pull the track down to the water there
-		double[] floor = new double[n];
-		Arrays.fill(floor, Double.NEGATIVE_INFINITY);
-		for (int s = 0; s < n; ) {
-			if (depth[s] <= 0) {
-				s++;
-				continue;
-			}
-			int e = s;
-			while (e + 1 < n && depth[e + 1] > 0)
-				e++;
-			// the water's own level: interpolation between samples gives the edges of the span the banks' height
-			int level = Integer.MAX_VALUE;
-			for (int k = s; k <= e; k++)
-				level = Math.min(level, surface[k]);
-			int deck = Math.max(t.minY() + 8, Math.min(t.maxY() - 24, level + bridgeClearance(arc[e] - arc[s])));
-			for (int k = s; k <= e; k++) {
-				floor[k] = deck;
-				raw[k] = Math.max(raw[k], deck);
-			}
-			s = e + 1;
-		}
-
+	/**
+	 * The steepest the track may climb from each node to the next. Curves stay flat and straights too short for a ramp
+	 * cannot climb either; the others climb at most {@link #MAX_GRADE}, or where that cannot join the two ends, those
+	 * along an axis {@link #STEEP_GRADE}.
+	 */
+	private static double[] grades(List<Cursor> nodes, List<Layout.Link> planar, boolean steep) {
+		int n = nodes.size();
 		double[] grade = new double[n - 1];
 		for (int i = 0; i < n - 1; ) {
 			if (planar.get(i) == Layout.Link.TURN) {
@@ -120,73 +85,13 @@ public final class ProfileBuilder {
 			int b = i;
 			while (b < n - 1 && planar.get(b) == Layout.Link.ADJ)
 				b++;
-			// curves stay flat and runs too short for a ramp cannot climb either
-			double g = b - i >= Layout.rampLength(1) ? MAX_GRADE : 0;
+			double g = b - i < Layout.rampLength(1) ? 0
+				: steep && !nodes.get(i).dir().diagonal() ? STEEP_GRADE : MAX_GRADE;
 			for (int k = i; k < b; k++)
 				grade[k] = g;
 			i = b;
 		}
-
-		double[] smooth = smooth(raw, arc, SMOOTH_RADIUS);
-		double[] desired = clampGrade(lift(smooth, floor, arc, grade), arc, grade, startY, endY);
-		if (Math.abs(desired[0] - startY) > 0.5)
-			return new Result(null, "grade limit cannot reach " + endY + " from " + startY + " over " + Math.round(arc[n - 1])
-				+ " blocks", waterBlocks);
-		return discretize(nodes, planar, desired, startY, endY, waterBlocks, surface, depth);
-	}
-
-	static Move.Radius radiusOf(Cursor from, Cursor to) {
-		int side = from.dir().stepsTo(to.dir());
-		for (Move.Radius r : Move.Radius.values()) {
-			int[] off = Geometry.turnOffset(from.dir(), side, r);
-			if (from.x() + off[0] == to.x() && from.z() + off[1] == to.z())
-				return r;
-		}
-		throw new IllegalStateException("no radius joins " + from + " and " + to);
-	}
-
-	static double[] smooth(double[] raw, double[] arc, double radius) {
-		int n = raw.length;
-		double[] out = new double[n];
-		int lo = 0;
-		int hi = 0;
-		double sum = 0;
-		int count = 0;
-		for (int i = 0; i < n; i++) {
-			while (hi < n && arc[hi] <= arc[i] + radius) {
-				sum += raw[hi++];
-				count++;
-			}
-			while (arc[lo] < arc[i] - radius) {
-				sum -= raw[lo++];
-				count--;
-			}
-			out[i] = sum / count;
-		}
-		return out;
-	}
-
-	/** Track height above water {@code span} blocks across: low over brooks, a proper bridge over rivers and lakes. */
-	static int bridgeClearance(double span) {
-		double extra = Math.floor((span - NARROW_WATER) / 8);
-		return (int) Math.max(WATER_CLEARANCE, Math.min(HIGH_BRIDGE_CLEARANCE, WATER_CLEARANCE + extra));
-	}
-
-	/**
-	 * Raises {@code values} to at least {@code floor}, and the approaches to it as far as the grade limit needs, so the
-	 * track climbs to a bridge in time instead of being smoothed down to the water.
-	 */
-	static double[] lift(double[] values, double[] floor, double[] arc, double[] grade) {
-		int n = values.length;
-		double[] envelope = floor.clone();
-		for (int i = 1; i < n; i++)
-			envelope[i] = Math.max(envelope[i], envelope[i - 1] - grade[i - 1] * (arc[i] - arc[i - 1]));
-		for (int i = n - 2; i >= 0; i--)
-			envelope[i] = Math.max(envelope[i], envelope[i + 1] - grade[i] * (arc[i + 1] - arc[i]));
-		double[] out = new double[n];
-		for (int i = 0; i < n; i++)
-			out[i] = Math.max(values[i], envelope[i]);
-		return out;
+		return grade;
 	}
 
 	/** Limits the grade both ways so that each end can reach the other from its fixed height. */
@@ -221,9 +126,7 @@ public final class ProfileBuilder {
 	}
 
 	private static Result discretize(List<Cursor> nodes, List<Layout.Link> planar, double[] desired, int startY,
-		int endY, int waterBlocks, int[] surface, int[] depth) {
-		List<Integer> kept = new ArrayList<>();
-		kept.add(0);
+		int endY, LongSection section) {
 		int m = nodes.size() - 1;
 		List<Layout.Block> blocks = new ArrayList<>();
 		List<Layout.Link> links = new ArrayList<>();
@@ -234,7 +137,6 @@ public final class ProfileBuilder {
 		while (i < m) {
 			if (planar.get(i) == Layout.Link.TURN) {
 				blocks.add(block(nodes.get(i + 1), cur));
-				kept.add(i + 1);
 				links.add(Layout.Link.TURN);
 				i++;
 				continue;
@@ -243,25 +145,27 @@ public final class ProfileBuilder {
 			while (b < m && planar.get(b) == Layout.Link.ADJ)
 				b++;
 			boolean lastRun = b == m;
+			int runEnd = lastRun ? b - LEVEL_END : b;
 			Dir dir = nodes.get(i).dir();
 			if (dir != nodes.get(i + 1).dir())
 				throw new IllegalStateException("straight run changes heading at " + nodes.get(i));
 			int k = i;
 			while (k < b) {
-				int[] ramp = followingRamp(desired, k, b, dir, cur, lastRun, endY);
-				// on the final run, stay level only while the end height can still be reached
-				if (ramp == null && lastRun && Math.abs(endY - cur) > capacity(b - k - 1, dir))
-					ramp = closingRamp(k, b, dir, cur, endY);
+				int[] ramp = null;
+				if (k >= LEVEL_END && k < runEnd) {
+					ramp = followingRamp(desired, k, runEnd, dir, cur, lastRun, endY);
+					// on the final run, stay level only while the end height can still be reached
+					if (ramp == null && lastRun && Math.abs(endY - cur) > capacity(runEnd - k - 1, dir))
+						ramp = closingRamp(k, runEnd, dir, cur, endY);
+				}
 				if (ramp != null) {
 					cur += ramp[1];
 					k += ramp[0];
 					blocks.add(block(nodes.get(k), cur));
-					kept.add(k);
 					links.add(Layout.Link.RAMP);
 				} else {
 					k++;
 					blocks.add(block(nodes.get(k), cur));
-					kept.add(k);
 					links.add(Layout.Link.ADJ);
 				}
 			}
@@ -272,15 +176,9 @@ public final class ProfileBuilder {
 			for (int j = planar.size() - 1; j >= 0 && planar.get(j) == Layout.Link.ADJ; j--)
 				lastRun++;
 			return new Result(null, "track ends at " + cur + " instead of " + endY + "; final straight is " + lastRun
-				+ " blocks, desired height there " + Math.round(desired[m - lastRun]), waterBlocks);
+				+ " blocks, desired height there " + Math.round(desired[m - lastRun]), section.waterBlocks);
 		}
-		int[] ground = new int[kept.size()];
-		int[] water = new int[kept.size()];
-		for (int j = 0; j < kept.size(); j++) {
-			ground[j] = surface[kept.get(j)];
-			water[j] = depth[kept.get(j)];
-		}
-		return new Result(new Layout(blocks, links, ground, water), null, waterBlocks);
+		return new Result(new Layout(blocks, links, section.ground), null, section.waterBlocks);
 	}
 
 	/**
