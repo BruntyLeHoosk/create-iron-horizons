@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -20,6 +21,7 @@ import com.simibubi.create.Create;
 import com.simibubi.create.content.trains.entity.Train;
 
 import cz.brunty.railgen.RailgenConfig;
+import cz.brunty.railgen.runtime.RailRuntime;
 import cz.brunty.railgen.trains.TrainAssembler;
 import cz.brunty.railgen.trains.TrainDesign;
 import cz.brunty.railgen.trains.TrainRecords;
@@ -37,13 +39,17 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
  * A development check of the trains, for a server started with {@code -Drailgen.traintest}: it draws the train
- * designs into {@code railgen-traintest/}, then waits until the trains of the config run and each has gone round its
- * whole schedule back to where it was built, and stops the server with PASS or FAIL in the log.
+ * designs into {@code railgen-traintest/}, sees that no train is prepared while nobody is online, then keeps the level
+ * awake and waits until the trains of the config run and each has gone round its whole schedule back to where it was
+ * built, then crashes one and waits until the train that takes its place has called at a second stop, and stops the
+ * server with PASS or FAIL in the log.
  */
 public final class TrainTest {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
-	private static final int TIMEOUT_TICKS = 20 * 60 * 30;
+	private static final int TIMEOUT_TICKS = 20 * 60 * 40;
+	/** This long the test first leaves the server as it starts: with nobody online, no train may be prepared. */
+	private static final int ASLEEP_TICKS = 20 * 40;
 	private static final int REPORT_TICKS = 20 * 30;
 	private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
@@ -54,7 +60,11 @@ public final class TrainTest {
 	private final Map<UUID, List<String>> calls = new HashMap<>();
 	/** The trains that have been round their line once; they need not be back at the start at the same time. */
 	private final Set<UUID> roundTrips = new HashSet<>();
+	/** The train the test crashed once every train had gone round its line, and its number. */
+	private UUID crashed;
+	private int crashedNumber;
 	private ChunkPos keptAwake;
+	private TickWatchdog watchdog;
 	private int ticks;
 
 	private TrainTest(ServerLevel level) {
@@ -81,12 +91,6 @@ public final class TrainTest {
 	}
 
 	private void start() {
-		// without players the level stops ticking block entities, and stations join the graph from their tick
-		ChunkPos spawn = new ChunkPos(level.getSharedSpawnPos());
-		if (!level.getForcedChunks().contains(spawn.toLong())) {
-			level.setChunkForced(spawn.x, spawn.z, true);
-			keptAwake = spawn;
-		}
 		try {
 			Path dir = level.getServer().getServerDirectory().resolve("railgen-traintest");
 			Files.createDirectories(dir);
@@ -95,6 +99,7 @@ public final class TrainTest {
 		} catch (Exception e) {
 			LOGGER.error("Train test: could not draw the trains", e);
 		}
+		watchdog = new TickWatchdog(level.getServer());
 	}
 
 	/** Builds the design high above the spawn, draws it and takes it away again. */
@@ -118,10 +123,33 @@ public final class TrainTest {
 		}
 	}
 
+	/** Without players the level stops ticking block entities, and stations join the graph from their tick. */
+	private void wake() {
+		keptAwake = SelfTest.forceSpawnChunk(level);
+	}
+
 	private void tick() {
+		watchdog.tickEnded();
 		ticks++;
 		if (ticks % 20 != 0 || !RailgenConfig.SPEC.isLoaded())
 			return;
+		if (ticks <= ASLEEP_TICKS) {
+			boolean asleep = !RailRuntime.ticksBlockEntities(level);
+			if (asleep && TrainService.preparing()) {
+				LOGGER.info("RAILGEN TRAINTEST FAIL: a train was prepared {} s after the start, with nobody online and "
+					+ "no chunk forced, longest tick {} ms", ticks / 20, watchdog.stop());
+				active = null;
+				release();
+				SelfTest.finish(level, false);
+			} else if (ticks == ASLEEP_TICKS) {
+				LOGGER.info(asleep
+					? "Train test: no train was prepared in {} s with nobody online; keeping the level awake now"
+					: "Train test: this world has a forced chunk, so that no train is prepared while nobody is online "
+						+ "was not checked in its first {} s", ASLEEP_TICKS / 20);
+				wake();
+			}
+			return;
+		}
 		List<TrainRecords.Entry> entries = TrainRecords.of(level).entries();
 		for (TrainRecords.Entry e : entries) {
 			Train train = Create.RAILWAYS.trains.get(e.train());
@@ -142,20 +170,45 @@ public final class TrainTest {
 		}
 		int expected = !RailgenConfig.TRAINS.get() ? 0
 			: RailgenConfig.REGIONAL_TRAINS.get() + (RailgenConfig.COLOSSUS.get() ? 1 : 0);
-		boolean done = entries.size() == expected && entries.stream().allMatch(e -> roundTrips.contains(e.train()));
+		boolean allRound = entries.size() == expected && entries.stream().allMatch(e -> roundTrips.contains(e
+			.train()));
+		if (allRound && crashed == null && expected > 0) {
+			TrainRecords.Entry last = entries.stream().max(Comparator.comparingInt(TrainRecords.Entry::number))
+				.orElseThrow();
+			crashed = last.train();
+			crashedNumber = last.number();
+			LOGGER.info("Train test: every train has gone round its line; crashing {}, which has to be replaced",
+				TrainService.name(last.number()).getString());
+			Create.RAILWAYS.trains.get(crashed).crash();
+			return;
+		}
+		boolean done = expected == 0 ? entries.isEmpty() : crashed != null && replaced(entries);
 		if (done || ticks > TIMEOUT_TICKS) {
 			for (Component line : TrainService.status(level))
 				LOGGER.info("Train test: {}", line.getString());
 			for (TrainRecords.Entry e : entries)
 				LOGGER.info("Train test: {} called at {}", TrainService.name(e.number()).getString(),
 					calls.getOrDefault(e.train(), List.of()));
-			LOGGER.info(done ? "RAILGEN TRAINTEST PASS after {} s" : "RAILGEN TRAINTEST FAIL: timed out after {} s",
-				ticks / 20);
+			long longestTick = watchdog.stop();
+			boolean stalled = longestTick > TickWatchdog.LIMIT_MILLIS;
+			if (!done)
+				LOGGER.info("RAILGEN TRAINTEST FAIL: timed out after {} s, longest tick {} ms", ticks / 20,
+					longestTick);
+			else if (stalled)
+				LOGGER.info("RAILGEN TRAINTEST FAIL: a server tick took {} ms, more than the {} ms allowed",
+					longestTick, TickWatchdog.LIMIT_MILLIS);
+			else
+				LOGGER.info("RAILGEN TRAINTEST PASS after {} s, longest tick {} ms", ticks / 20, longestTick);
 			active = null;
 			release();
-			if (System.getProperty("railgen.selftest.exit") != null)
-				level.getServer().halt(false);
+			SelfTest.finish(level, done && !stalled);
 		}
+	}
+
+	/** The train that took the crashed one's place has left the station it was built at and called at another. */
+	private boolean replaced(List<TrainRecords.Entry> entries) {
+		return entries.stream().anyMatch(e -> e.number() == crashedNumber && !e.train().equals(crashed)
+			&& calls.getOrDefault(e.train(), List.of()).size() > 1);
 	}
 
 	/** The train has called at every stop of its schedule and come back to the station it was built at. */
@@ -180,6 +233,7 @@ public final class TrainTest {
 	}
 
 	private void release() {
+		watchdog.stop();
 		if (keptAwake != null)
 			level.setChunkForced(keptAwake.x, keptAwake.z, false);
 		keptAwake = null;

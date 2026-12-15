@@ -91,28 +91,30 @@ public final class NetworkQueries {
 	private static final int[] MARGINS = { 1, 2, 4 };
 
 	/**
-	 * The shortest journey between two stations. Every route in the search area is planned at once, on all cores,
-	 * before the search, and the area widens when no way is found; the future fails with {@link TooFar} beyond
-	 * {@link Journeys#MAX_CELLS} and holds null where no way joins them.
+	 * The shortest journey between two stations. Every route in the search area is planned at once, on the planning
+	 * threads, before the search, and the area widens when no way is found; the future fails with {@link TooFar} beyond
+	 * {@link Journeys#MAX_CELLS} and holds null where no way joins them. The wider searches stay on the threads of the
+	 * world that asked: once it has stopped, they fail.
 	 */
 	public static CompletableFuture<Journeys.Journey> journey(NetworkPlan plan, Hub from, Hub to) {
 		if (Journeys.cells(Journeys.area(from, to, MARGINS[0])) > Journeys.MAX_CELLS)
 			return CompletableFuture.failedFuture(new TooFar());
-		return journey(plan, from, to, 0);
+		return journey(plan, from, to, 0, executor());
 	}
 
-	private static CompletableFuture<Journeys.Journey> journey(NetworkPlan plan, Hub from, Hub to, int attempt) {
+	private static CompletableFuture<Journeys.Journey> journey(NetworkPlan plan, Hub from, Hub to, int attempt,
+		Executor executor) {
 		int[] area = Journeys.area(from, to, MARGINS[attempt]);
 		if (Journeys.cells(area) > Journeys.MAX_CELLS)
 			return CompletableFuture.completedFuture(null);
 		List<CompletableFuture<Route>> routes = new ArrayList<>();
 		for (int[] key : Journeys.routes(area))
 			routes.add(CompletableFuture.supplyAsync(() -> plan.route(key[0], key[1], key[2] == 1 ? Dir.E : Dir.S),
-				executor()));
+				executor));
 		return CompletableFuture.allOf(routes.toArray(CompletableFuture[]::new))
-			.thenApplyAsync(v -> Journeys.find(plan, from, to, area), executor())
+			.thenApplyAsync(v -> Journeys.find(plan, from, to, area), executor)
 			.thenCompose(found -> found != null || attempt + 1 == MARGINS.length ? CompletableFuture.completedFuture(found)
-				: journey(plan, from, to, attempt + 1));
+				: journey(plan, from, to, attempt + 1, executor));
 	}
 
 	/** Thrown into a journey's future when the two stations are too far apart to plan everything between them. */

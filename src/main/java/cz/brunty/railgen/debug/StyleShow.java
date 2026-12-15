@@ -337,9 +337,6 @@ public final class StyleShow {
 			level.setChunkForced(keptAwake.x, keptAwake.z, false);
 		keptAwake = null;
 		active = null;
-		if (System.getProperty("railgen.selftest.exit") != null) {
-			LOGGER.info("Style show finished ({}), stopping the server", passed ? "pass" : "fail");
-			level.getServer().halt(false);
-		}
+		SelfTest.finish(level, passed);
 	}
 }
