@@ -15,7 +15,8 @@ import net.minecraft.world.level.saveddata.SavedData;
  * and a graph walk can tell whether an unloaded chunk is on the graph without reading it from disk.
  *
  * <p>A world that already had generated track before this record existed starts {@linkplain #complete() incomplete}:
- * chunks it does not list may still be on the graph, and the saved chunk has to be asked.
+ * chunks it does not list may still be on the graph, and the saved chunk has to be asked. There, a chunk whose
+ * connections were cut off is listed apart until it joins again, as its saved data says it has joined.
  */
 public final class GraphedChunks extends SavedData {
 
@@ -23,11 +24,13 @@ public final class GraphedChunks extends SavedData {
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
 
 	private final LongOpenHashSet chunks;
-	private final boolean complete;
+	private boolean complete;
+	private final LongOpenHashSet rejoin;
 
-	private GraphedChunks(LongOpenHashSet chunks, boolean complete) {
+	private GraphedChunks(LongOpenHashSet chunks, boolean complete, LongOpenHashSet rejoin) {
 		this.chunks = chunks;
 		this.complete = complete;
+		this.rejoin = rejoin;
 	}
 
 	/**
@@ -39,18 +42,20 @@ public final class GraphedChunks extends SavedData {
 			boolean fresh = level.getGameTime() == 0;
 			LOGGER.info(fresh ? "Recording which chunks join Create's track graph from the start of this world"
 				: "Recording which chunks join Create's track graph; track generated before is checked on disk once");
-			return new GraphedChunks(new LongOpenHashSet(), fresh);
+			return new GraphedChunks(new LongOpenHashSet(), fresh, new LongOpenHashSet());
 		}, GraphedChunks::load), ID);
 	}
 
 	private static GraphedChunks load(CompoundTag tag, HolderLookup.Provider registries) {
-		return new GraphedChunks(new LongOpenHashSet(tag.getLongArray("chunks")), tag.getBoolean("complete"));
+		return new GraphedChunks(new LongOpenHashSet(tag.getLongArray("chunks")), tag.getBoolean("complete"),
+			new LongOpenHashSet(tag.getLongArray("rejoin")));
 	}
 
 	@Override
 	public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
 		tag.putLongArray("chunks", chunks.toLongArray());
 		tag.putBoolean("complete", complete);
+		tag.putLongArray("rejoin", rejoin.toLongArray());
 		return tag;
 	}
 
@@ -59,13 +64,44 @@ public final class GraphedChunks extends SavedData {
 	}
 
 	void add(long chunk) {
-		if (chunks.add(chunk))
+		if (chunks.add(chunk) | rejoin.remove(chunk))
 			setDirty();
+	}
+
+	/** Whether any chunk is listed. */
+	boolean listsAny() {
+		return !chunks.isEmpty();
+	}
+
+	/** The chunk's connections to its neighbours were cut off: it counts as off the graph until it joins again. */
+	void cut(long chunk) {
+		chunks.remove(chunk);
+		if (!complete)
+			rejoin.add(chunk);
+		setDirty();
+	}
+
+	/** Whether the chunk was cut off and has to join again, whatever its saved data says. */
+	boolean mustRejoin(long chunk) {
+		return rejoin.contains(chunk);
 	}
 
 	/** Whether every chunk on the graph is listed, so a chunk that is not listed is certainly not on it. */
 	boolean complete() {
 		return complete;
+	}
+
+	/**
+	 * Empties the record and returns what it listed. Every chunk then counts as off the graph, whatever its saved
+	 * data says, so the record is complete from here on.
+	 */
+	long[] forget() {
+		long[] listed = chunks.toLongArray();
+		chunks.clear();
+		rejoin.clear();
+		complete = true;
+		setDirty();
+		return listed;
 	}
 
 	/** The number of chunks listed and whether the list is complete, for a status report. */

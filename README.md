@@ -87,8 +87,8 @@ bar in the corner shows the scale. Pick *Journey from here* on one station and c
 highlighted with every stop and leg. Search finds the stations on the map by name; its last row searches the whole
 network for the station of that name nearest to you. Operators can teleport to a station's platform from its panel
 (*TP*), and anyone can copy its coordinates (*XYZ*). The map shows the plan, so it covers track that is not generated
-yet; the server plans what the map needs on half its cores, leaving the rest to world generation, up to 32 cells
-(about 33 km) from the player. From the Nether the map shows where you would come out.
+yet; the server plans what the map needs on half its planning threads, leaving the rest to world generation, up to
+32 cells (about 33 km) from the player. From the Nether the map shows where you would come out.
 
 On the map, **Space** or **Home** centres it on you, **+** and **−** zoom, **WASD** or the arrows move it, **F** or
 **/** searches (**Enter** takes the first station found, or searches the network), **L** shows the legend, **T** the
@@ -134,6 +134,11 @@ distances in the overworld.
   Names repeat across the world, so the links in chat and on the map use it to act on the station they show.
 - `/railgen trains` – the trains the mod runs, their lines and where they are.
 - `/railgen stats` (operator) – what the planner and the graph builder are doing.
+- `/railgen regraph` (operator) – joins all generated track to Create's graph again, the loaded chunks at once and
+  the others as they load: for a world whose Create track data was lost or reset while the track stayed. The mod does
+  this by itself when the world starts with no graph at all, and gives the stations their planned names again. Track
+  that players laid in chunks without generated track joins again only as they place or break it, and a portal joins
+  again on its own.
 - `/railgen selftest [repair]` (operator) – generates the station nearest to spawn with its routes, checks every
   track block, the curves, that the stations are connected on Create's graph and named, and how each route sits
   in the terrain: nothing in the loading gauge, no hill left hanging over open track, no raw face beside the cess,
@@ -147,13 +152,16 @@ distances in the overworld.
 ./gradlew runServer     # dedicated server in run/server
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
+./gradlew runSelftest -PselftestMode=crash    # ends like a crash: chunks saved, Create's graph not, and every second station
+                                              # of a chunk left out of its records as version 0.1.0 did; run runSelftest
+                                              # again on that world
 ./gradlew runSelftest -PselftestMode=survey   # plans 11x11 cells around spawn by every version of the planning rules
                                               # without generating them, and writes tables of what the stations and
                                               # routes are like and what planning costs, with an overview image, into
                                               # run/selftest/railgen-selftest/survey-*
 ./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7 -PsurveyVersions=2
                                               # for other seeds, a smaller square, one version of the rules only
-./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
+./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line and a crashed one is replaced, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the
                         # self test wrote, saving run/screenshots/tour-*.png, then quits

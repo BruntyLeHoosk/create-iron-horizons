@@ -4,8 +4,10 @@
   "package": "cz.brunty.railgen.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "ChunkMapMixin",
     "FlapDisplayBlockEntityMixin",
     "NoiseColumnInvoker",
+    "TrackBlockEntityMixin",
     "TrackPropagatorMixin"
   ],
   "injectors": {
