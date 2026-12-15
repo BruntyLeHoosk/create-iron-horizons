@@ -49,11 +49,14 @@ final class Lots {
 	private final long seed;
 	private final List<PathModel> paths;
 	/**
-	 * For every column of the chunk: distance to the nearest track centre line, and that track's height; found when
-	 * first asked, as most chunks have no lot.
+	 * For every column of the chunk: distance to the nearest track centre line and that track's height, and the
+	 * heights of the lowest and the highest track whose loading gauge covers the column; found when first asked, as
+	 * most chunks have no lot.
 	 */
 	private double[] track;
 	private int[] trackY;
+	private int[] gaugeLow;
+	private int[] gaugeHigh;
 
 	Lots(ChunkWriter out, List<PathModel> paths, long seed) {
 		this.out = out;
@@ -66,24 +69,59 @@ final class Lots {
 			return;
 		track = new double[256];
 		trackY = new int[256];
+		gaugeLow = new int[256];
+		gaugeHigh = new int[256];
+		List<List<double[]>> samples = paths.stream()
+			.map(path -> path.samplesNear(out.chunk).stream().map(path::sample).toList()).toList();
+		measure(samples, out.chunk.getMinBlockX(), out.chunk.getMinBlockZ(), track, trackY, gaugeLow, gaugeHigh);
+	}
+
+	/**
+	 * Measures every column of the chunk at {@code baseX, baseZ} against the tracks, each given by its samples near
+	 * the chunk: the distance to the nearest centre line and that track's height, and the heights of the lowest and
+	 * the highest track whose loading gauge covers the column ({@link Integer#MAX_VALUE} and {@link Integer#MIN_VALUE}
+	 * where none does). Every track is measured from its own nearest sample, so a column between two tracks at
+	 * different heights knows both gauges, whichever track is nearer.
+	 */
+	static void measure(List<List<double[]>> tracks, int baseX, int baseZ, double[] track, int[] trackY, int[] gaugeLow,
+		int[] gaugeHigh) {
 		Arrays.fill(track, Double.MAX_VALUE);
-		int baseX = out.chunk.getMinBlockX();
-		int baseZ = out.chunk.getMinBlockZ();
-		for (PathModel path : paths)
-			for (int index : path.samplesNear(out.chunk)) {
-				double[] s = path.sample(index);
+		Arrays.fill(gaugeLow, Integer.MAX_VALUE);
+		Arrays.fill(gaugeHigh, Integer.MIN_VALUE);
+		double[] nearest = new double[256];
+		int[] nearestY = new int[256];
+		for (List<double[]> samples : tracks) {
+			Arrays.fill(nearest, Double.MAX_VALUE);
+			for (double[] s : samples)
 				for (int x = Math.max(baseX, (int) Math.floor(s[0] - TrackBuilder.SIDE)); x <= Math.min(baseX + 15,
 					(int) Math.floor(s[0] + TrackBuilder.SIDE)); x++)
 					for (int z = Math.max(baseZ, (int) Math.floor(s[2] - TrackBuilder.SIDE)); z <= Math.min(baseZ + 15,
 						(int) Math.floor(s[2] + TrackBuilder.SIDE)); z++) {
 						double d = Math.hypot(x + 0.5 - s[0], z + 0.5 - s[2]);
 						int i = index(x, z);
-						if (d < track[i]) {
-							track[i] = d;
-							trackY[i] = (int) Math.floor(s[1] + 1e-4);
+						if (d < nearest[i]) {
+							nearest[i] = d;
+							nearestY[i] = (int) Math.floor(s[1] + 1e-4);
 						}
 					}
+			for (int i = 0; i < 256; i++) {
+				if (nearest[i] < track[i]) {
+					track[i] = nearest[i];
+					trackY[i] = nearestY[i];
+				}
+				if (nearest[i] <= TrackBuilder.GAUGE) {
+					gaugeLow[i] = Math.min(gaugeLow[i], nearestY[i]);
+					gaugeHigh[i] = Math.max(gaugeHigh[i], nearestY[i]);
+				}
 			}
+		}
+	}
+
+	/** Whether the block is on the level of a track whose loading gauge covers its column, or in such a gauge. */
+	private boolean inGauge(int x, int y, int z) {
+		scan();
+		int i = index(x, z);
+		return y >= gaugeLow[i] && y <= gaugeHigh[i] + TrackBuilder.CLEARANCE;
 	}
 
 	private static int index(int x, int z) {
@@ -134,7 +172,8 @@ final class Lots {
 		BlockState surface = ground;
 		boolean sheer = false;
 		if (gauge)
-			fill(x, trackY[i] - 2, z, st.ground().fill());
+			// under the lowest track over the column, not the nearest: a higher one beside it would fill its gauge
+			fill(x, gaugeLow[i] - 2, z, st.ground().fill());
 		else {
 			boolean rim = lot.rim(x, z);
 			int raised = fill(x, y - 2, z, rim ? st.walls().base() : st.ground().fill());
@@ -148,9 +187,12 @@ final class Lots {
 		// low plants and snow stay only on ground that stays: on a new surface they would stand on the wrong block
 		boolean keepsCover = !gauge && surface == ground;
 		int top = out.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-		for (int yy = gauge ? trackY[i] + 1 : y; yy < top; yy++) {
+		for (int yy = gauge ? gaugeLow[i] + 1 : y; yy < top; yy++) {
 			BlockState state = out.get(x, yy, z);
 			if (state.isAir() || state.getBlock() instanceof TrackBlock || yy == y && keepsCover && isCover(state))
+				continue;
+			// what stands between the gauge of a lower track and a nearer higher one is the higher one's bed
+			if (gauge && yy > gaugeLow[i] + TrackBuilder.CLEARANCE && yy <= trackY[i])
 				continue;
 			out.set(x, yy, z, AIR);
 		}
@@ -292,7 +334,7 @@ final class Lots {
 		}
 		int top = out.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
 		for (int yy = lowestCut + 1; yy < top; yy++)
-			if (!out.get(x, yy, z).getFluidState().isEmpty())
+			if (!out.get(x, yy, z).getFluidState().isEmpty() && !inGauge(x, yy, z))
 				out.set(x, yy, z, st.ground().fill());
 	}
 

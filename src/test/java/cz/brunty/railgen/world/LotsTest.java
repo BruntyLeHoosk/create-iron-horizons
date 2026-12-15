@@ -1,7 +1,11 @@
 package cz.brunty.railgen.world;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -33,5 +37,36 @@ class LotsTest {
 			Blocks.STONE_BRICKS, Blocks.STONE_BRICK_WALL, Blocks.OAK_PLANKS, Blocks.OAK_FENCE, Blocks.LANTERN,
 			Blocks.RAIL, Blocks.CARVED_PUMPKIN, Blocks.HAY_BLOCK })
 			assertFalse(Lots.isGrown(built.defaultBlockState()), built.toString());
+	}
+
+	/** Where a track bridges another, a column beside both knows the lower one's gauge though the higher is nearer. */
+	@Test
+	void aColumnKnowsTheGaugeOfALowerTrackWhereAHigherOneIsNearer() {
+		List<double[]> low = new ArrayList<>();
+		List<double[]> high = new ArrayList<>();
+		for (double t = 0; t <= 16; t += 0.5) {
+			low.add(new double[] { t, 64, 8.5 });
+			high.add(new double[] { 8.5, 72, t });
+		}
+		double[] track = new double[256];
+		int[] trackY = new int[256];
+		int[] gaugeLow = new int[256];
+		int[] gaugeHigh = new int[256];
+		Lots.measure(List.of(low, high), 0, 0, track, trackY, gaugeLow, gaugeHigh);
+
+		int beside = 8 | 10 << 4;
+		assertEquals(0, track[beside]);
+		assertEquals(72, trackY[beside]);
+		assertEquals(64, gaugeLow[beside]);
+		assertEquals(72, gaugeHigh[beside]);
+
+		int lowOnly = 2 | 9 << 4;
+		assertEquals(64, trackY[lowOnly]);
+		assertEquals(64, gaugeLow[lowOnly]);
+		assertEquals(64, gaugeHigh[lowOnly]);
+
+		int neither = 2 | 2 << 4;
+		assertEquals(Integer.MAX_VALUE, gaugeLow[neither]);
+		assertEquals(Integer.MIN_VALUE, gaugeHigh[neither]);
 	}
 }
