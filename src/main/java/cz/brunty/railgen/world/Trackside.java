@@ -2,6 +2,7 @@ package cz.brunty.railgen.world;
 
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Route;
+import cz.brunty.railgen.world.StationStyle.Roof;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.AnvilBlock;
 import net.minecraft.world.level.block.Blocks;
@@ -165,10 +166,11 @@ final class Trackside extends Builder {
 				for (int yy = y; yy <= y + 2; yy++)
 					put(f.x(u, v), yy, f.z(u, v), post ? log(st.wood().strippedLog()) : back || side ? planks : AIR);
 			}
+		Direction ascent = f.facing().getOpposite();
 		for (int u = -3; u <= 3; u++)
 			for (int v = -3; v <= 3; v++)
-				put(f.x(u, v), v < 0 ? y + 4 : y + 3, f.z(u, v), v == 0 ? tile(st.roof(), f.facing().getOpposite())
-					: slab(st.roof().slab()));
+				put(f.x(u, v), v < 0 ? y + 4 : y + 3, f.z(u, v), v != 0 ? slab(st.roof().slab()) : u == 0 ? overLantern(
+					st.roof(), ascent) : tile(st.roof(), ascent));
 		for (int u = -2; u <= 2; u++)
 			put(f.x(u, -2), y + 3, f.z(u, -2), planks);
 		put(f.x(-1, -1), y, f.z(-1, -1), Blocks.GRINDSTONE.defaultBlockState().setValue(GrindstoneBlock.FACE,
@@ -179,6 +181,15 @@ final class Trackside extends Builder {
 		for (int yy = y; yy <= y + 1; yy++)
 			put(f.x(0, -1), yy, f.z(0, -1), log(st.wood().log(), f.across().getAxis()));
 		lantern(f.x(0, 0), y + 2, f.z(0, 0));
+	}
+
+	/**
+	 * The roof over the middle of a tool shed, where its lantern hangs: the roof's tile, or a whole block of the roof
+	 * where the tile's underside gives the lantern no hold, as stairs laid upside down for snow do.
+	 */
+	static BlockState overLantern(Roof roof, Direction ascent) {
+		BlockState tile = tile(roof, ascent);
+		return holdsLantern(tile) ? tile : roof.block();
 	}
 
 	/**

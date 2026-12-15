@@ -36,6 +36,7 @@ import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.BannerBlock;
 import net.minecraft.world.level.block.BarrelBlock;
@@ -50,6 +51,7 @@ import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.SupportType;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.VineBlock;
@@ -1052,6 +1054,11 @@ abstract class Builder {
 	void lantern(int x, int y, int z) {
 		if (supported(x, y, z, Direction.UP))
 			put(x, y, z, Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
+	}
+
+	/** Whether a lantern can hang under the block: its underside holds the lantern's middle. */
+	static boolean holdsLantern(BlockState above) {
+		return above.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.DOWN, SupportType.CENTER);
 	}
 
 	void chest(int x, int y, int z, Direction facing, ResourceLocation loot) {
