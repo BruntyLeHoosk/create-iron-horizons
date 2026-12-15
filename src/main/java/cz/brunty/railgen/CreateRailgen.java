@@ -53,6 +53,7 @@ public class CreateRailgen {
 		NeoForge.EVENT_BUS.addListener(RailRuntime::onChunkLoad);
 		NeoForge.EVENT_BUS.addListener(RailRuntime::onLevelTick);
 		NeoForge.EVENT_BUS.addListener(RailRuntime::onServerStopped);
+		NeoForge.EVENT_BUS.addListener(Plans::onLevelLoad);
 		NeoForge.EVENT_BUS.addListener(PlanAhead::onLevelLoad);
 		NeoForge.EVENT_BUS.addListener(PlanAhead::onLevelTick);
 		NeoForge.EVENT_BUS.addListener(PlanAhead::onServerStopped);

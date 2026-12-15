@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -47,6 +48,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -74,6 +76,9 @@ public final class SelfTest {
 	private static final int MAX_LISTED_PROBLEMS = 20;
 	/** How far from spawn, in cells, the test looks for a station of every kind. */
 	private static final int EXTRA_HUB_RINGS = 8;
+	/** The loading gauge: this far either side of a track's centre line, this high above the track. */
+	private static final double GAUGE_HALF_WIDTH = 2.5;
+	private static final int GAUGE_HEIGHT = 5;
 
 	private static final TicketType<ChunkPos> ISOLATED = TicketType.create("create_railgen_selftest",
 		Comparator.comparingLong(ChunkPos::toLong));
@@ -215,10 +220,15 @@ public final class SelfTest {
 			active.tick();
 	}
 
-	/** Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair|crash}. */
+	/**
+	 * Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair|crash}, or
+	 * the {@link Survey} with {@code survey}.
+	 */
 	public static void onServerStarted(ServerStartedEvent event) {
 		String mode = System.getProperty("railgen.selftest");
-		if (mode != null)
+		if ("survey".equals(mode))
+			Survey.start(event.getServer().overworld());
+		else if (mode != null)
 			start(event.getServer().overworld(), null, "repair".equals(mode));
 	}
 
@@ -453,9 +463,12 @@ public final class SelfTest {
 		List<Route> routes = setup.routes();
 		List<HubPlan> allHubs = new ArrayList<>(hubs);
 		allHubs.addAll(setup.extraHubs());
+		int[] gauge = new int[2];
 		for (HubPlan hub : allHubs)
-			for (Layout layout : hub.paths())
+			for (Layout layout : hub.paths()) {
 				checkBlocks(layout, "hub " + hub.hub().name(), problems);
+				checkGauge(layout, "hub " + hub.hub().name(), gauge, problems);
+			}
 		Path dir = level.getServer().getServerDirectory().resolve("railgen-selftest");
 		try {
 			Files.createDirectories(dir);
@@ -467,6 +480,7 @@ public final class SelfTest {
 			Hub[] ends = setup.routeEnds().get(i);
 			String name = ends[0].name() + " -> " + ends[1].name();
 			checkBlocks(route.layout(), name, problems);
+			checkGauge(route.layout(), name, gauge, problems);
 			describe(route, name);
 			try {
 				MapImages.write(level, route, ends, dir.resolve("route-" + i));
@@ -475,6 +489,8 @@ public final class SelfTest {
 				problems.add("cannot write images for " + name + ": " + e);
 			}
 		}
+		say(source, "Self test: loading gauge checked over " + gauge[0] + " track columns; " + gauge[1]
+			+ " blocks of leaves and logs in it, which the track's chunks clear when they load");
 		checkStations(hubs, problems);
 		for (HubPlan extra : setup.extraHubs())
 			checkStations(List.of(extra), problems);
@@ -531,6 +547,41 @@ public final class SelfTest {
 				problems.add(name + ": track at " + expected.pos().toShortString() + (be.isTilted() ? " is" : " is not")
 					+ " tilted into its slope");
 		}
+	}
+
+	/**
+	 * Nothing a train could hit stands in the loading gauge above the track; each column is measured from its nearest
+	 * point of the centre line. Adds the columns checked and the blocks of trees found in them to {@code tally}: trees
+	 * of neighbouring chunks can grow into the gauge after it was cleared, and the runtime clears them again.
+	 */
+	private void checkGauge(Layout layout, String name, int[] tally, List<String> problems) {
+		PathModel model = PathModel.of(layout);
+		Map<Long, double[]> nearest = new HashMap<>();
+		for (int i = 0; i < model.sampleCount(); i++) {
+			double[] s = model.sample(i);
+			for (int x = (int) Math.floor(s[0] - GAUGE_HALF_WIDTH); x <= (int) Math.floor(s[0] + GAUGE_HALF_WIDTH); x++)
+				for (int z = (int) Math.floor(s[2] - GAUGE_HALF_WIDTH); z <= (int) Math.floor(s[2] + GAUGE_HALF_WIDTH);
+					z++) {
+					double d = Math.hypot(x + 0.5 - s[0], z + 0.5 - s[2]);
+					double[] best = nearest.get(ChunkPos.asLong(x, z));
+					if (d <= GAUGE_HALF_WIDTH && (best == null || d < best[0]))
+						nearest.put(ChunkPos.asLong(x, z), new double[] { d, Math.floor(s[1] + 1e-4) });
+				}
+		}
+		for (Map.Entry<Long, double[]> column : nearest.entrySet()) {
+			int x = ChunkPos.getX(column.getKey());
+			int z = ChunkPos.getZ(column.getKey());
+			int y = (int) column.getValue()[1];
+			for (int yy = y + 1; yy <= y + GAUGE_HEIGHT; yy++) {
+				BlockPos pos = new BlockPos(x, yy, z);
+				BlockState state = level.getBlockState(pos);
+				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS))
+					tally[1]++;
+				else if (!(state.getBlock() instanceof TrackBlock) && !state.getCollisionShape(level, pos).isEmpty())
+					problems.add(name + ": " + state + " in the loading gauge at " + pos.toShortString());
+			}
+		}
+		tally[0] += nearest.size();
 	}
 
 	/** Every station of every generated hub, both ways, is on the graph, named, and reachable from all the others. */

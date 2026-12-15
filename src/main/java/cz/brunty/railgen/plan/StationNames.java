@@ -10,7 +10,7 @@ import java.util.Random;
  * Station names. Create's train schedules address stations by name, so two hubs must not share one: the first part
  * of a name comes from the cell's x and the second from its z, which keeps names unique within 48 by 36 cells.
  */
-final class StationNames {
+public final class StationNames {
 
 	private static final String[] FIRST = { "Ash", "Birch", "Brook", "Cinder", "Copper", "Brass", "Zinc", "Cog",
 		"Crane", "Dun", "Elm", "Fern", "Flint", "Gale", "Glen", "Hart", "Hazel", "Iron", "Kings", "Lark", "Marsh",
@@ -24,7 +24,7 @@ final class StationNames {
 
 	private StationNames() {}
 
-	static String name(long seed, int cellX, int cellZ, Hub.Kind kind) {
+	public static String name(long seed, int cellX, int cellZ, Hub.Kind kind) {
 		String base = FIRST[order(seed, FIRST.length, 1)[Math.floorMod(cellX, FIRST.length)]]
 			+ SECOND[order(seed, SECOND.length, 2)[Math.floorMod(cellZ, SECOND.length)]];
 		return switch (kind) {

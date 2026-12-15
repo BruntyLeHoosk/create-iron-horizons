@@ -10,9 +10,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * The deterministic plan of the whole network for one world seed. Space is split into square cells; each cell may
- * hold a hub, and every hub connects to the hubs of the cells east and south of it. Any chunk can ask which track
- * passes through it without knowing what has been generated so far.
+ * The deterministic plan of the whole network for one world seed, by one version of the planning rules. Space is
+ * split into square cells; each cell may hold a hub, and every hub connects to the hubs of the cells east and south of
+ * it. Any chunk can ask which track passes through it without knowing what has been generated so far.
  *
  * <p>Routes never cross each other: east-west routes stay in their row of cells, north-south routes in their column,
  * and close to a hub every route keeps to its own quarter (the sector of its direction).
@@ -47,19 +47,37 @@ public final class NetworkPlan {
 
 	private final long seed;
 	private final Terrain terrain;
+	private final PlanRules rules;
 	private final TerrainCache terrainCache;
 	private final Memo<Long, Optional<Hub>> hubs = new Memo<>(4096);
-	private final Memo<Long, Optional<Route>> edges = new Memo<>(1024);
+	private final Memo<Long, Attempt> edges = new Memo<>(1024);
 	private final Memo<Long, Optional<HubPlan>> hubPlans = new Memo<>(1024);
 
-	public NetworkPlan(long seed, Terrain terrain) {
+	public NetworkPlan(long seed, Terrain terrain, PlanRules rules) {
 		this.seed = seed;
 		this.terrain = terrain;
+		this.rules = rules;
 		this.terrainCache = new TerrainCache(terrain, LATTICE);
 	}
 
 	public Terrain terrain() {
 		return terrain;
+	}
+
+	public PlanRules rules() {
+		return rules;
+	}
+
+	/** What planning a route came to: the route, or why the two hubs are not joined. */
+	public record Attempt(Route route, String failure) {
+
+		public static Attempt of(Route route) {
+			return new Attempt(route, null);
+		}
+
+		public static Attempt failed(String failure) {
+			return new Attempt(null, failure);
+		}
 	}
 
 	public static int cellOf(int blockCoord) {
@@ -86,10 +104,20 @@ public final class NetworkPlan {
 
 	/** The route from cell (cx, cz) to its neighbour in direction {@code dir} (E or S), or null. */
 	public Route route(int cx, int cz, Dir dir) {
+		return attempt(cx, cz, dir).route();
+	}
+
+	/** Why cell (cx, cz) has no route to its neighbour in direction {@code dir} (E or S); null if it has one. */
+	public String routeFailure(int cx, int cz, Dir dir) {
+		return attempt(cx, cz, dir).failure();
+	}
+
+	private Attempt attempt(int cx, int cz, Dir dir) {
 		if (dir != Dir.E && dir != Dir.S)
 			throw new IllegalArgumentException("routes are keyed by their west or north end: " + dir);
 		return edges.get(key(cx, cz, dir == Dir.E ? 1 : 2),
-			k -> safely("route from cell " + cx + "," + cz + " " + dir, () -> computeRoute(cx, cz, dir))).orElse(null);
+			k -> safely("route from cell " + cx + "," + cz + " " + dir, () -> computeRoute(cx, cz, dir))
+				.orElseGet(() -> Attempt.failed("planning it failed")));
 	}
 
 	/**
@@ -137,7 +165,7 @@ public final class NetworkPlan {
 	public Stats stats() {
 		int[] counts = new int[4];
 		hubs.forEachDone(hub -> counts[hub.isPresent() ? 0 : 1]++);
-		edges.forEachDone(route -> counts[route.isPresent() ? 2 : 3]++);
+		edges.forEachDone(attempt -> counts[attempt.route() != null ? 2 : 3]++);
 		return new Stats(counts[0], counts[1], counts[2], counts[3], terrainCache.size());
 	}
 
@@ -201,6 +229,8 @@ public final class NetworkPlan {
 	}
 
 	private Hub computeHub(int cx, int cz) {
+		if (rules.frozen() != null)
+			return rules.frozen().hub(seed, cx, cz, terrainCache);
 		Random random = new Random(mix(cx, cz, 0x48554221L));
 		Hub.Kind kind = Hub.Kind.pick(random);
 		TerrainCache cache = terrainCache;
@@ -250,11 +280,13 @@ public final class NetworkPlan {
 		return new Hub(cx, cz, bestX, y, bestZ, StationNames.name(seed, cx, cz, kind), kind);
 	}
 
-	private Route computeRoute(int cx, int cz, Dir dir) {
+	private Attempt computeRoute(int cx, int cz, Dir dir) {
 		Hub a = hub(cx, cz);
 		Hub b = dir == Dir.E ? hub(cx + 1, cz) : hub(cx, cz + 1);
 		if (a == null || b == null)
-			return null;
+			return Attempt.failed("one of its cells has no station");
+		if (rules.frozen() != null)
+			return rules.frozen().route(seed, cx, cz, dir, a, b, terrainCache);
 		long started = System.nanoTime();
 		Cursor start = a.port(dir);
 		Cursor goalPort = b.port(dir.opposite());
@@ -264,17 +296,13 @@ public final class NetworkPlan {
 		Region region = region(cx, cz, dir, a, b);
 		String name = "route " + a.name() + " -> " + b.name() + " (cell " + cx + "," + cz + " " + dir + ")";
 		if (!region.allows(searchStart.x() + 0.5, searchStart.z() + 0.5) || !region.allows(target.x() + 0.5,
-			target.z() + 0.5)) {
-			LOGGER.warn("Skipping {}: its ends lie outside the allowed area", name);
-			return null;
-		}
+			target.z() + 0.5))
+			return skipped(name, "its ends lie outside the allowed area");
 
 		TerrainCache cache = terrainCache;
 		RouteSearch.Result search = RouteSearch.find(searchStart, target, region, cache);
-		if (search.moves() == null) {
-			LOGGER.warn("Skipping {}: no route found ({})", name, search.describe());
-			return null;
-		}
+		if (search.moves() == null)
+			return skipped(name, "no route found (" + search.describe() + ")");
 		List<Move> found = search.moves();
 		List<Move> moves = new ArrayList<>();
 		moves.add(new Move.Straight(APPROACH));
@@ -283,20 +311,24 @@ public final class NetworkPlan {
 		moves = RouteSearch.mergeStraights(moves);
 
 		ProfileBuilder.Result profile = ProfileBuilder.build(start, moves, a.y(), b.y(), cache);
-		if (profile.layout() == null) {
-			LOGGER.warn("Skipping {}: {}", name, profile.failure());
-			return null;
-		}
+		if (profile.layout() == null)
+			return skipped(name, profile.failure());
 		Layout layout = profile.layout();
 		if (profile.waterBlocks() > MAX_WATER_BLOCKS) {
-			LOGGER.info("Skipping {}: {} blocks of it would cross open water", name, profile.waterBlocks());
-			return null;
+			String failure = profile.waterBlocks() + " blocks of it would cross open water";
+			LOGGER.info("Skipping {}: {}", name, failure);
+			return Attempt.failed(failure);
 		}
 		Route route = trackside(layout, a, b, region, cache, mix(cx, cz, dir.ordinal() + 0x485554L));
 		LOGGER.debug("Planned {}: {} blocks, {} huts, {} ruins, {} spurs, {} search expansions, {} ms", name,
 			layout.blocks().size(), route.huts().size(), route.ruins().size(), route.spurs().size(),
 			search.expansions(), (System.nanoTime() - started) / 1_000_000);
-		return route;
+		return Attempt.of(route);
+	}
+
+	private static Attempt skipped(String name, String failure) {
+		LOGGER.warn("Skipping {}: {}", name, failure);
+		return Attempt.failed(failure);
 	}
 
 	Region region(int cx, int cz, Dir dir, Hub a, Hub b) {

@@ -18,6 +18,7 @@ import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.HubPlan;
 import cz.brunty.railgen.plan.NetworkPlan;
+import cz.brunty.railgen.plan.PlanRules;
 import cz.brunty.railgen.plan.SyntheticTerrain;
 import cz.brunty.railgen.query.NetworkQueries;
 import net.minecraft.core.BlockPos;
@@ -26,7 +27,7 @@ class LinesTest {
 
 	@Test
 	void linesAreWorkingStationsInARowJoinedByRoutesAndNeverShareOne() {
-		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
 		Set<Long> used = new HashSet<>();
 		for (boolean colossus : new boolean[] { true, false, false }) {
 			Lines.Line line = Lines.find(plan, 0, 0, colossus, used, Set.of());
@@ -52,7 +53,7 @@ class LinesTest {
 
 	@Test
 	void theColossusNeverHasToSetBackOnItsWay() {
-		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
 		int found = 0;
 		for (int scx = -6; scx <= 6; scx += 3)
 			for (int scz = -6; scz <= 6; scz += 3) {
@@ -72,7 +73,7 @@ class LinesTest {
 
 	@Test
 	void aCornerNeedsSettingBackWhereTheBranchLeavesTheMainLineTheOtherWay() {
-		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
 		int both = 0;
 		for (int cx = -4; cx <= 4; cx++)
 			for (int cz = -4; cz <= 4; cz++) {

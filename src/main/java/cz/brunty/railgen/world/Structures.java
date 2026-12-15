@@ -1,7 +1,9 @@
 package cz.brunty.railgen.world;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.google.gson.JsonPrimitive;
 import com.simibubi.create.AllBlockEntityTypes;
@@ -20,15 +22,18 @@ import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.HubPlan;
 import cz.brunty.railgen.plan.Route;
+import cz.brunty.railgen.world.StationStyle.Roof;
+import cz.brunty.railgen.world.StationStyle.Wood;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
@@ -44,6 +49,7 @@ import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -51,11 +57,13 @@ import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.neoforged.neoforge.common.Tags;
 
 /**
  * Buildings of the network: stations of every hub kind, huts, ruins and derelict sidings along the routes. Each is
  * described in world coordinates and built only where it overlaps the chunk being generated; abandoned places are
- * built the same way and then weathered block by block from the world seed.
+ * built the same way and then weathered block by block from the world seed. A hub's buildings stand on a levelled lot
+ * (see {@link Lots}).
  */
 public final class Structures {
 
@@ -65,9 +73,10 @@ public final class Structures {
 	static final ResourceLocation ABANDONED_LOOT = CreateRailgen.id("chests/abandoned");
 
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
-	private static final BlockState PLATFORM = Blocks.POLISHED_ANDESITE.defaultBlockState();
-	private static final BlockState EDGE = Blocks.SMOOTH_STONE.defaultBlockState();
-	private static final BlockState BRICKS = Blocks.STONE_BRICKS.defaultBlockState();
+	/** Lots slope into the terrain around them over this many blocks. */
+	private static final int LOT_BAND = 10;
+	/** Salts of a hub's independent layout choices. */
+	private static final int TWO_STOREY = 1, WATER_TOWER = 2, SIGNAL_BOX_SIDE = 3;
 
 	public static BlockPos pos(HubPlan.StationSpot spot) {
 		return new BlockPos(spot.x(), spot.y(), spot.z());
@@ -81,17 +90,19 @@ public final class Structures {
 	private final ChunkWriter out;
 	private final long seed;
 	private final Biomes biomes;
+	private final Lots lots;
 	/** Share of blocks weathered while building something abandoned; 0 builds everything intact. */
 	private double decay;
-	/** Materials of the hub being built, from its biome and seed. */
+	/** Materials of the building being built, from its biome and seed. */
 	private StationStyle st = StationStyle.brick();
-	/** Layout variant of the hub being built, 0 to 3. */
-	private int variant;
+	/** Seed of the hub being built, for its layout choices. */
+	private long hubSeed;
 
-	Structures(ChunkWriter out, long seed, Biomes biomes) {
+	Structures(ChunkWriter out, long seed, Biomes biomes, List<PathModel> paths) {
 		this.out = out;
 		this.seed = seed;
 		this.biomes = biomes;
+		this.lots = new Lots(out, paths, seed);
 	}
 
 	void hub(HubPlan plan) {
@@ -99,16 +110,18 @@ public final class Structures {
 		int hx = hub.x();
 		int hz = hub.z();
 		int y = hub.y();
-		long hubSeed = mix(seed + hub.cellX() * 0x9E3779B97F4A7C15L + hub.cellZ() * 0xC2B2AE3D27D4EB4FL);
+		LotShape lot = lot(hub);
+		int reach = lot.band() + 1;
+		if (!out.overlaps(lot.x0() - reach, lot.z0() - reach, lot.x1() + reach, lot.z1() + reach))
+			return;
+		hubSeed = mix(seed + hub.cellX() * 0x9E3779B97F4A7C15L + hub.cellZ() * 0xC2B2AE3D27D4EB4FL);
 		boolean monumental = hub.kind() == Hub.Kind.GRAND || hub.kind() == Hub.Kind.MEGA;
 		st = StationStyle.pick(biomes.at(hx, y, hz), hubSeed, monumental);
-		variant = (int) (hubSeed >>> 40 & 3);
-		if (hub.kind() != Hub.Kind.ABANDONED)
-			clearLot(hx - hub.halfX() + 8, hx + hub.halfX() - 8, hz - hub.halfZ() * 3 / 5, hz + hub.halfZ() * 3 / 5, y);
+		lots.level(lot, st, hub.kind() == Hub.Kind.ABANDONED);
 		switch (hub.kind()) {
 		case HALT -> {
 			halt(hub, plan.stations());
-			if ((variant & 1) == 0)
+			if (choose(WATER_TOWER, 2) == 0)
 				waterTower(hx - 16, y, hz - 12);
 		}
 		case GRAND -> grand(hub, plan.stations());
@@ -129,6 +142,19 @@ public final class Structures {
 		for (HubPlan.StationSpot spot : plan.stations())
 			for (HubPlan.StationSpot way : spot.bothWays())
 				station(way);
+		lots.snow(lot.x0() - lot.band(), lot.z0() - lot.band(), lot.x1() + lot.band(), lot.z1() + lot.band());
+	}
+
+	/** The levelled ground of a hub: its buildings and the station tracks with room around them. */
+	private static LotShape lot(Hub hub) {
+		int[] box = switch (hub.kind()) {
+		case HALT -> new int[] { -34, -15, 34, 16 };
+		case ABANDONED -> new int[] { -36, -40, 36, 16 };
+		case GRAND -> new int[] { -36, -20, 36, 24 };
+		case FREIGHT -> new int[] { -36, -18, 36, 29 };
+		case MEGA -> new int[] { -68, -50, 68, 60 };
+		};
+		return new LotShape(hub.x() + box[0], hub.z() + box[1], hub.x() + box[2], hub.z() + box[3], hub.y(), LOT_BAND);
 	}
 
 	private void station(HubPlan.StationSpot spot) {
@@ -157,17 +183,17 @@ public final class Structures {
 		int y = hub.y();
 		int hz = hub.z();
 		ResourceLocation loot = decay > 0 ? ABANDONED_LOOT : STATION_LOOT;
-		boolean twoStorey = variant >= 2;
+		ResourceLocation goods = decay > 0 ? ABANDONED_LOOT : FREIGHT_LOOT;
+		boolean twoStorey = choose(TWO_STOREY, 2) == 1;
 
-		ground(hx - 21, hx + 21, hz + 2, hz + 16, y, twoStorey ? 16 : 12);
 		platform(hx - 20, hx + 20, hz + 2, hz + 4, y, hz + 2);
 		// the canopy starts a block back from the platform edge, clear of the loading gauge
 		for (int x = -19; x <= 19; x++)
 			for (int z = 3; z <= 5; z++)
-				put(hx + x, y + 5, hz + z, slab(st.roofSlab()));
+				put(hx + x, y + 5, hz + z, slab(st.roof().slab()));
 		for (int x : new int[] { -18, -12, 12, 18 })
 			for (int yy = y + 1; yy <= y + 4; yy++)
-				put(hx + x, yy, hz + 4, st.trim());
+				put(hx + x, yy, hz + 4, st.walls().trim());
 		for (int x : new int[] { -12, 12 })
 			nameBoard(hx + x, y + 3, hz + 3, Direction.NORTH, hub.name(), null);
 		for (int x : new int[] { -15, -9, 9, 15 })
@@ -180,25 +206,29 @@ public final class Structures {
 		pot(hx + 10, y + 1, hz + 4, 1);
 		for (int x : new int[] { -20, 20 })
 			lamp(hx + x, y + 1, hz + 3);
-		barrel(hx - 19, y + 1, hz + 4, decay > 0 ? ABANDONED_LOOT : FREIGHT_LOOT);
-		barrel(hx + 19, y + 1, hz + 4, FREIGHT_LOOT);
+		barrel(hx - 19, y + 1, hz + 4, goods);
+		barrel(hx + 19, y + 1, hz + 4, goods);
 
 		int x0 = hx - 7, x1 = hx + 7, z0 = hz + 5, z1 = twoStorey ? hz + 13 : hz + 11;
 		int top = twoStorey ? y + 8 : y + 4;
 		int mid = (z0 + z1) / 2;
-		shell(x0, x1, y, top, z0, z1, st.wall(), st.trim());
-		windowsX(x0 + 2, x1 - 2, z0, y + 2, y + 3, 3, st.window());
-		windowsX(x0 + 2, x1 - 2, z1, y + 2, y + 3, 3, st.window());
+		BlockState window = st.walls().window();
+		shell(x0, x1, y, top, z0, z1);
+		course(x0, x1, z0, z1, top, st.walls().accent());
+		// the departure board hangs over the middle of the front, so the front's windows are at its ends
+		for (int x : new int[] { x0 + 2, x1 - 3 })
+			windowsX(x, x, z0, y + 2, y + 3, 1, window);
+		windowsX(x0 + 2, x1 - 2, z1, y + 2, y + 3, 3, window);
 		if (twoStorey) {
 			for (int x = x0 + 1; x < x1; x++)
 				for (int z = z0 + 1; z < z1; z++)
-					put(x, y + 4, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
-			windowsX(x0 + 2, x1 - 2, z0, y + 6, y + 7, 3, st.window());
-			windowsX(x0 + 2, x1 - 2, z1, y + 6, y + 7, 3, st.window());
-			hip(x0 - 1, x1 + 1, z0 - 1, z1 + 1, top + 1, st.roofStairs(), st.roofBlock());
+					put(x, y + 4, z, st.wood().planks().defaultBlockState());
+			windowsX(x0 + 2, x1 - 2, z0, y + 6, y + 7, 3, window);
+			windowsX(x0 + 2, x1 - 2, z1, y + 6, y + 7, 3, window);
+			hip(x0 - 1, x1 + 1, z0 - 1, z1 + 1, top + 1, st.roof().stairs(), st.roof().block());
 			// a ladder from the ticket office up to the stationmaster's room
 			for (int yy = y + 1; yy <= y + 4; yy++)
-				put(x0 + 1, yy, z1 - 1, ladder(Direction.NORTH));
+				ladder(x0 + 1, yy, z1 - 1, Direction.NORTH, st.walls().wall());
 			chest(x1 - 1, y + 5, z1 - 1, Direction.NORTH, loot);
 			put(x1 - 1, y + 5, z0 + 1, Blocks.CRAFTING_TABLE.defaultBlockState());
 			lantern(hx - 3, y + 3, mid);
@@ -206,11 +236,11 @@ public final class Structures {
 			chandelier(hx, top + 5, mid, 5);
 			shelter(x1 + 2, x1 + 8, z0, z0 + 4, y);
 		} else {
-			gable(x0 - 1, x1 + 1, z0 - 1, z1 + 1, top + 1, st.roofStairs(), st.wall());
+			gable(x0 - 1, x1 + 1, z0 - 1, z1 + 1, top + 1, st.roof(), st.walls().wall());
 			chandelier(hx, top + 4, mid, 4);
 		}
 		for (int yy = top + 1; yy <= top + 5; yy++)
-			put(x1 - 2, yy, z1 - 1, Blocks.BRICKS.defaultBlockState());
+			put(x1 - 2, yy, z1 - 1, st.walls().base());
 		door(hx, y + 1, z0, Direction.SOUTH);
 		put(hx, y + 1, z0 + 1, AIR);
 		banner(hx - 6, y + 4, z0 - 1, Direction.NORTH);
@@ -233,14 +263,13 @@ public final class Structures {
 
 	/** An open-fronted waiting shelter facing the platform. */
 	private void shelter(int x0, int x1, int z0, int z1, int y) {
-		ground(x0, x1, z0, z1, y, 5);
 		for (int x = x0; x <= x1; x++)
 			for (int z = z0; z <= z1; z++) {
-				put(x, y, z, st.floor());
+				put(x, y, z, floor(x, y, z));
 				boolean wall = z != z0 && (z == z1 || x == x0 || x == x1);
 				for (int yy = y + 1; yy <= y + 3; yy++)
-					put(x, yy, z, wall ? st.wall() : AIR);
-				put(x, y + 4, z, slab(st.roofSlab()));
+					put(x, yy, z, wall ? st.walls().wall() : AIR);
+				put(x, y + 4, z, slab(st.roof().slab()));
 			}
 		for (int x = x0 + 1; x < x1; x++)
 			seat(x, y + 1, z1 - 1);
@@ -257,28 +286,20 @@ public final class Structures {
 		int hz = hub.z();
 		int s = HubPlan.TRACK_SPACING;
 
-		for (int x = -15; x <= 15; x++)
-			for (int z = -s - 5; z <= s + 5; z++)
-				for (int yy = y + 1; yy <= y + 10; yy++)
-					out.set(hx + x, yy, hz + z, AIR);
 		int[][] platforms = { { -s - 4, -s - 2 }, { -4, -2 }, { 2, 4 }, { s + 2, s + 4 } };
-		for (int[] p : platforms) {
-			ground(hx - 14, hx + 14, hz + p[0], hz + p[1], y, 7);
+		for (int[] p : platforms)
 			platform(hx - 14, hx + 14, hz + p[0], hz + p[1], y, Integer.MIN_VALUE);
-		}
 		int[] rows = { -s - 3, -3, 3, s + 3 };
-		trainShed(hx - 15, hx + 15, hz - s - 5, hz + s + 5, y, 7, 3, rows, 6);
+		Shed shed = new Shed(hz - s - 5, hz + s + 5, y, 7, 3);
+		trainShed(hx - 15, hx + 15, shed, rows, 6);
 		furnishPlatforms(hub, y, rows, new int[] { -12, -6, 0, 6, 12 }, new int[] { -9, 3 }, stations);
 
-		for (int x = -2; x <= 2; x++)
-			put(hx + x, y, hz + s + 5, PLATFORM);
+		for (int x = hx - 2; x <= hx + 2; x++)
+			put(x, y, hz + s + 5, pave(x, y, hz + s + 5));
 		BlockPos board = concourse(hx, y, hz + s + 6, 11, 10, hub.name());
-		displayLink(stations.get(stations.size() / 2), false, board, hub.name() + " *");
-		trackBoards(hub, stations, hx + 6);
-		if ((variant & 1) == 0)
-			signalBox(hx + 18, y, hz - s - 12);
-		else
-			signalBox(hx - 23, y, hz - s - 12);
+		displayLink(stations.get(stations.size() / 2).reverse(), true, board, hub.name() + " *");
+		trackBoards(hub, stations, hx + 6, shed);
+		signalBox(choose(SIGNAL_BOX_SIDE, 2) == 0 ? hx + 18 : hx - 23, y, hz - s - 12);
 	}
 
 	/**
@@ -291,37 +312,28 @@ public final class Structures {
 		int hz = hub.z();
 		int s = HubPlan.TRACK_SPACING;
 
-		for (int x = -36; x <= 36; x++)
-			for (int z = -3 * s; z <= 3 * s; z++)
-				for (int yy = y + 1; yy <= y + 16; yy++)
-					out.set(hx + x, yy, hz + z, AIR);
 		int[][] platforms = { { -2 * s - 4, -2 * s - 2 }, { -s - 4, -s - 2 }, { -4, -2 }, { 2, 4 }, { s + 2, s + 4 },
 			{ 2 * s + 2, 2 * s + 4 } };
-		for (int[] p : platforms) {
-			ground(hx - 32, hx + 32, hz + p[0], hz + p[1], y, 8);
+		for (int[] p : platforms)
 			platform(hx - 32, hx + 32, hz + p[0], hz + p[1], y, Integer.MIN_VALUE);
-		}
 		int[] rows = { -2 * s - 3, -s - 3, -3, 3, s + 3, 2 * s + 3 };
-		trainShed(hx - 36, hx + 36, hz - 3 * s, hz + 3 * s, y, 9, 6, rows, 8);
+		Shed shed = new Shed(hz - 3 * s, hz + 3 * s, y, 9, 6);
+		trainShed(hx - 36, hx + 36, shed, rows, 8);
 		furnishPlatforms(hub, y, rows, new int[] { -24, -16, -8, 0, 8, 16, 24 }, new int[] { -28, -12, 4, 20 },
 			stations);
 
 		int z0 = hz + 3 * s + 2;
-		for (int x = -3; x <= 3; x++)
-			put(hx + x, y, z0 - 1, PLATFORM);
 		BlockPos board = terminal(hx, y, z0, hub.name());
-		displayLink(stations.get(stations.size() / 2), false, board, hub.name() + " *");
-		trackBoards(hub, stations, hx + 8);
-		ground(hx - 3, hx + 3, hz + 2 * s + 5, z0 - 1, y, 0);
-		for (int x = -3; x <= 3; x++)
+		displayLink(stations.get(stations.size() / 2).reverse(), true, board, hub.name() + " *");
+		trackBoards(hub, stations, hx + 8, shed);
+		for (int x = hx - 3; x <= hx + 3; x++)
 			for (int z = hz + 2 * s + 5; z < z0; z++)
-				put(hx + x, y, z, PLATFORM);
+				put(x, y, z, pave(x, y, z));
 		// the square starts behind the corner towers, with a paved apron between them
 		int z1 = z0 + 22;
-		ground(hx - 25, hx + 25, z1 + 1, z1 + 2, y, 3);
-		for (int x = -25; x <= 25; x++)
+		for (int x = hx - 25; x <= hx + 25; x++)
 			for (int z = z1 + 1; z <= z1 + 2; z++)
-				put(hx + x, y, z, st.floor());
+				put(x, y, z, pave(x, y, z));
 		square(hx - 30, hx + 30, z1 + 3, z0 + 38, y);
 		warehouse(hx - 40, hx + 24, hz - 3 * s - 30, hz - 3 * s - 8, y, false);
 	}
@@ -376,16 +388,17 @@ public final class Structures {
 	private BlockPos concourse(int hx, int y, int z0, int halfWidth, int depth, String name) {
 		int x0 = hx - halfWidth, x1 = hx + halfWidth, z1 = z0 + depth;
 		int mid = z0 + depth / 2;
-		shell(x0, x1, y, y + 6, z0, z1, st.wall(), st.trim());
-		for (int x = x0 + 1; x < x1; x++)
-			for (int z = z0 + 1; z < z1; z++)
-				put(x, y, z, st.floor());
+		BlockPos board = new BlockPos(hx + 4, y + 5, z1 - 1);
+		if (!out.overlaps(x0 - 2, z0 - 2, x1 + 2, z1 + 2))
+			return board;
+		shell(x0, x1, y, y + 6, z0, z1);
+		course(x0, x1, z0, z1, y + 6, st.walls().accent());
 		for (int x = x0 - 1; x <= x1 + 1; x++)
 			for (int z = z0 - 1; z <= z1 + 1; z++)
-				put(x, y + 7, z, x == x0 - 1 || x == x1 + 1 || z == z0 - 1 || z == z1 + 1 ? st.roofBlock()
-					: slab(st.roofSlab()));
-		windowsX(x0 + 2, x1 - 2, z0, y + 2, y + 5, 3, st.window());
-		windowsX(x0 + 2, x1 - 2, z1, y + 2, y + 5, 3, st.window());
+				put(x, y + 7, z, x == x0 - 1 || x == x1 + 1 || z == z0 - 1 || z == z1 + 1 ? st.roof().block()
+					: slab(st.roof().slab()));
+		windowsX(x0 + 2, x1 - 2, z0, y + 2, y + 5, 3, st.walls().window());
+		windowsX(x0 + 2, x1 - 2, z1, y + 2, y + 5, 3, st.walls().window());
 		for (int x = -1; x <= 1; x++)
 			for (int yy = y + 1; yy <= y + 4; yy++)
 				put(hx + x, yy, z0, AIR);
@@ -415,8 +428,7 @@ public final class Structures {
 		// the board covers the back wall opposite the entrance, so no windows behind it
 		for (int x = hx - 4; x <= hx + 4; x++)
 			for (int yy = y + 2; yy <= y + 5; yy++)
-				put(x, yy, z1, st.wall());
-		BlockPos board = new BlockPos(hx + 4, y + 5, z1 - 1);
+				put(x, yy, z1, st.walls().wall());
 		board(board, Direction.NORTH, 9, 3, name);
 		clock(hx, y + 6, z1 - 1, Direction.NORTH);
 		clock(hx + 2, y + 6, z0 - 1, Direction.NORTH);
@@ -429,42 +441,41 @@ public final class Structures {
 	 */
 	private BlockPos terminal(int hx, int y, int z0, String name) {
 		int x0 = hx - 30, x1 = hx + 30, z1 = z0 + 22;
-		ground(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y, 24);
-		shell(x0, x1, y, y + 14, z0, z1, st.wall(), st.trim());
-		for (int x = x0; x <= x1; x++)
-			for (int z = z0; z <= z1; z++) {
-				boolean inside = x > x0 && x < x1 && z > z0 && z < z1;
-				put(x, y, z, inside && (x == x0 + 1 || x == x1 - 1 || z == z0 + 1 || z == z1 - 1) ? st.trim()
-					: st.floor());
-				// the front of the hall is open to the roof; the upper floors start behind it
-				if (inside && z > z0 + 6)
-					put(x, y + 9, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
+		BlockPos board = new BlockPos(hx - 4, y + 7, z0 + 7);
+		if (!out.overlaps(x0 - 3, z0 - 3, x1 + 3, z1 + 3))
+			return board;
+		BlockState planks = st.wood().planks().defaultBlockState();
+		shell(x0, x1, y, y + 14, z0, z1);
+		for (int x = x0 + 1; x < x1; x++)
+			for (int z = z0 + 1; z < z1; z++) {
+				if (x == x0 + 1 || x == x1 - 1 || z == z0 + 1 || z == z1 - 1)
+					put(x, y, z, st.walls().trim());
+				// the front of the hall is open to the roof; the upper floor starts behind it
+				if (z > z0 + 6)
+					put(x, y + 9, z, planks);
 			}
-		for (int x = x0; x <= x1; x++) {
-			put(x, y + 5, z0, st.trim());
-			put(x, y + 5, z1, st.trim());
-			put(x, y + 10, z0, st.trim());
-			put(x, y + 10, z1, st.trim());
-		}
+		course(x0, x1, z0, z1, y + 5, st.walls().trim());
+		course(x0, x1, z0, z1, y + 10, st.walls().accent());
 		for (int x = x0 + 3; x <= x1 - 3; x += 4)
 			for (int[] band : new int[][] { { y + 1, y + 4 }, { y + 6, y + 8 }, { y + 11, y + 13 } })
 				for (int yy = band[0]; yy <= band[1]; yy++) {
-					put(x, yy, z0, st.window());
-					put(x, yy, z1, st.window());
+					put(x, yy, z0, st.walls().window());
+					put(x, yy, z1, st.walls().window());
 				}
 		for (int x = -2; x <= 2; x++)
 			for (int yy = y + 1; yy <= y + 5; yy++) {
 				put(hx + x, yy, z0, AIR);
 				put(hx + x, yy, z1, AIR);
 			}
-		hip(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y + 15, st.roofStairs(), st.roofBlock());
+		hip(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y + 15, st.roof().stairs(), st.roof().block());
 		for (int[] corner : new int[][] { { x0 - 2, z0 - 2 }, { x1 - 4, z0 - 2 }, { x0 - 2, z1 - 4 }, { x1 - 4, z1 - 4 } })
 			tower(corner[0], corner[0] + 6, corner[1], corner[1] + 6, y, 20, true);
 		tower(hx - 4, hx + 4, z0 - 2, z0 + 6, y, 26, true);
 		for (int x = hx - 3; x <= hx + 3; x++)
 			for (int z = z0 - 1; z <= z0 + 5; z++)
-				put(x, y + 21, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
+				put(x, y + 21, z, planks);
 		put(hx, y + 22, z0 + 2, Blocks.BELL.defaultBlockState());
+		put(hx + 2, y + 22, z0 + 4, Blocks.LANTERN.defaultBlockState());
 		// the clock tower stands over the entrance: open its front and the passages into the hall
 		for (int x = -2; x <= 2; x++)
 			for (int yy = y + 1; yy <= y + 5; yy++)
@@ -508,9 +519,12 @@ public final class Structures {
 			}
 		for (int x = x0 + 6; x <= x1 - 6; x += 8)
 			chandelier(x, y + 8, z0 + 12, 2);
+		// the upper floor is lit by lanterns standing on it
+		for (int x = x0 + 4; x <= x1 - 4; x += 8)
+			for (int z = z0 + 9; z < z1 - 1; z += 6)
+				put(x, y + 10, z, Blocks.LANTERN.defaultBlockState());
 		barrel(x0 + 4, y + 1, z0 + 10, FREIGHT_LOOT);
 		barrel(x1 - 4, y + 1, z0 + 10, FREIGHT_LOOT);
-		BlockPos board = new BlockPos(hx - 4, y + 7, z0 + 7);
 		board(board, Direction.SOUTH, 9, 3, name);
 		clock(hx, y + 8, z0 + 7, Direction.SOUTH);
 		clock(hx, y + 9, z0 - 3, Direction.NORTH);
@@ -518,24 +532,29 @@ public final class Structures {
 		return board;
 	}
 
-	/** A paved square with a fountain, lamps, seats and flower beds. */
+	/**
+	 * A square paved in the style's pattern with a border and two cross axes in colour, a fountain, lamps, seats and
+	 * flower beds, and steps down to the lot around it.
+	 */
 	private void square(int x0, int x1, int z0, int z1, int y) {
-		ground(x0, x1, z0, z1, y, 6);
-		for (int x = x0; x <= x1; x++)
-			for (int z = z0; z <= z1; z++)
-				put(x, y, z, (x + z & 1) == 0 ? PLATFORM : st.floor());
+		if (!out.overlaps(x0 - 1, z0 - 1, x1 + 1, z1 + 1))
+			return;
 		int cx = (x0 + x1) / 2;
 		int cz = (z0 + z1) / 2;
+		for (int x = x0; x <= x1; x++)
+			for (int z = z0; z <= z1; z++)
+				put(x, y, z, x == x0 || x == x1 || z == z0 || z == z1 ? st.walls().trim()
+					: x == cx || z == cz ? st.walls().accent() : pave(x, y, z));
 		for (int x = cx - 3; x <= cx + 3; x++)
 			for (int z = cz - 3; z <= cz + 3; z++) {
 				boolean rim = Math.abs(x - cx) == 3 || Math.abs(z - cz) == 3;
-				put(x, y, z, rim ? st.trim() : Blocks.WATER.defaultBlockState());
+				put(x, y, z, rim || x == cx && z == cz ? st.walls().trim() : Blocks.WATER.defaultBlockState());
 				if (rim)
-					put(x, y + 1, z, slab(Blocks.SMOOTH_STONE_SLAB));
+					put(x, y + 1, z, slab(st.walls().step()));
 			}
 		for (int yy = y + 1; yy <= y + 3; yy++)
-			put(cx, yy, cz, st.trim());
-		put(cx, y + 4, cz, Blocks.LANTERN.defaultBlockState());
+			put(cx, yy, cz, st.walls().trim());
+		put(cx, y + 4, cz, st.dress().lampHead());
 		for (int x = x0 + 2; x <= x1 - 2; x += 8) {
 			lamp(x, y + 1, z0 + 2);
 			lamp(x, y + 1, z1 - 2);
@@ -545,35 +564,35 @@ public final class Structures {
 				flowerBed(x + 2, x + 5, z1 - 3, y);
 			}
 		}
+		steps(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y);
 	}
 
 	/**
-	 * A roof of girder ribs and glass over platforms: flat at {@code eaves} above the track at the sides, rising by
-	 * {@code rise} towards the middle; columns stand on the platforms at the given offsets, every {@code bay} blocks.
+	 * A roof of girder ribs and glass over platforms, shaped as {@code shed}; columns stand on the platforms' middle
+	 * rows, given as offsets from the middle of the shed, every {@code bay} blocks.
 	 */
-	private void trainShed(int x0, int x1, int z0, int z1, int y, int eaves, int rise, int[] columnRows, int bay) {
-		int hz = (z0 + z1) / 2;
-		int half = Math.max(1, (z1 - z0) / 2);
+	private void trainShed(int x0, int x1, Shed shed, int[] columnRows, int bay) {
 		BlockState glass = Palette.state("create:framed_glass", Blocks.GLASS);
-		for (int z = z0; z <= z1; z++) {
-			int top = y + eaves + (int) Math.round(rise * Math.cos(Math.PI / 2 * (z - hz) / half));
+		for (int z = shed.z0(); z <= shed.z1(); z++) {
+			int top = shed.top(z);
 			for (int x = x0; x <= x1; x++) {
 				boolean rib = (x - x0) % bay == 0 || x == x1;
-				boolean edge = z == z0 || z == z1;
+				boolean edge = z == shed.z0() || z == shed.z1();
 				if (rib)
 					out.setConnected(x, top, z, girder(Direction.Axis.Z));
 				else
-					put(x, top, z, edge ? st.roofBlock() : glass);
+					put(x, top, z, edge ? st.roof().block() : glass);
 			}
 		}
 		// columns only between the end bays, where the platform tracks run straight
-		for (int z : columnRows) {
-			int top = y + eaves + (int) Math.round(rise * Math.cos(Math.PI / 2 * z / (double) half));
+		for (int row : columnRows) {
+			int z = shed.middle() + row;
+			int top = shed.top(z);
 			for (int x = x0 + bay; x <= x1 - bay; x += bay) {
-				for (int yy = y + 1; yy < top; yy++)
-					out.setConnected(x, yy, hz + z, girder(Direction.Axis.Y));
+				for (int yy = shed.y() + 1; yy < top; yy++)
+					out.setConnected(x, yy, z, girder(Direction.Axis.Y));
 				if (x + bay <= x1 - bay)
-					lantern(x + bay / 2, top - 1, hz + z);
+					lantern(x + bay / 2, top - 1, z);
 			}
 		}
 	}
@@ -581,81 +600,93 @@ public final class Structures {
 	/** A two-storey signal box with a lookout over the line. */
 	private void signalBox(int x0, int y, int z0) {
 		int x1 = x0 + 5, z1 = z0 + 5;
-		ground(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y, 11);
-		shell(x0, x1, y, y + 3, z0, z1, st.wall(), st.trim());
+		if (!out.overlaps(x0 - 2, z0 - 2, x1 + 2, z1 + 2))
+			return;
+		Wood wood = st.wood();
+		BlockState planks = wood.planks().defaultBlockState();
+		shell(x0, x1, y, y + 3, z0, z1);
 		for (int x = x0; x <= x1; x++)
 			for (int z = z0; z <= z1; z++) {
-				put(x, y + 4, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
+				put(x, y + 4, z, planks);
 				boolean side = x == x0 || x == x1 || z == z0 || z == z1;
 				boolean corner = (x == x0 || x == x1) && (z == z0 || z == z1);
 				for (int yy = y + 5; yy <= y + 7; yy++)
-					put(x, yy, z, corner ? log(Blocks.STRIPPED_SPRUCE_LOG) : side
-						? Blocks.SPRUCE_PLANKS.defaultBlockState() : AIR);
+					put(x, yy, z, corner ? log(wood.strippedLog()) : side ? planks : AIR);
 			}
 		for (int x = x0 + 1; x <= x1 - 1; x++)
 			for (int yy = y + 5; yy <= y + 6; yy++) {
-				put(x, yy, z0, st.window());
-				put(x, yy, z1, st.window());
+				put(x, yy, z0, st.walls().window());
+				put(x, yy, z1, st.walls().window());
 			}
-		gable(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y + 8, st.roofStairs(), Blocks.SPRUCE_PLANKS.defaultBlockState());
+		gable(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y + 8, st.roof(), planks);
 		door(x0 + 2, y + 1, z1, Direction.NORTH);
+		steps(x0 + 2, x0 + 2, z1 + 1, z1 + 1, y);
 		for (int yy = y + 1; yy <= y + 4; yy++)
-			put(x1 - 1, yy, z1 - 1, ladder(Direction.NORTH));
+			ladder(x1 - 1, yy, z1 - 1, Direction.NORTH, yy <= y + 3 ? st.walls().wall() : planks);
 		chest(x0 + 1, y + 5, z0 + 1, Direction.SOUTH, STATION_LOOT);
 		for (int x = x0 + 2; x <= x1 - 2; x++)
 			put(x, y + 5, z0 + 1, Blocks.LEVER.defaultBlockState()
 				.setValue(BlockStateProperties.ATTACH_FACE, AttachFace.FLOOR)
 				.setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.NORTH));
+		lantern(x0 + 2, y + 3, z0 + 2);
 		// the gable's stairs over this spot are at y + 11
 		chandelier(x0 + 3, y + 10, z0 + 3, 3);
 	}
 
-	/** A water tower: a timber tank on four log legs. */
+	/** A water tower: a timber tank on four log legs; an abandoned one is dry and mossy inside. */
 	private void waterTower(int x0, int y, int z0) {
-		ground(x0 - 1, x0 + 5, z0 - 1, z0 + 5, y, 14);
-		for (int[] leg : new int[][] { { 0, 0 }, { 4, 0 }, { 0, 4 }, { 4, 4 } })
+		if (!out.overlaps(x0 - 2, z0 - 2, x0 + 6, z0 + 6))
+			return;
+		Wood wood = st.wood();
+		BlockState planks = wood.planks().defaultBlockState();
+		BlockState leg = log(wood.strippedLog());
+		BlockState band = Blocks.IRON_BLOCK.defaultBlockState();
+		for (int[] corner : new int[][] { { 0, 0 }, { 4, 0 }, { 0, 4 }, { 4, 4 } })
 			for (int yy = y; yy <= y + 6; yy++)
-				put(x0 + leg[0], yy, z0 + leg[1], log(Blocks.STRIPPED_SPRUCE_LOG));
-		for (int x = 0; x <= 4; x++)
-			for (int z = 0; z <= 4; z++) {
-				put(x0 + x, y + 7, z0 + z, Blocks.SPRUCE_PLANKS.defaultBlockState());
-				boolean rim = x == 0 || x == 4 || z == 0 || z == 4;
+				put(x0 + corner[0], yy, z0 + corner[1], leg);
+		for (int x = x0; x <= x0 + 4; x++)
+			for (int z = z0; z <= z0 + 4; z++) {
+				put(x, y + 7, z, planks);
+				boolean rim = x == x0 || x == x0 + 4 || z == z0 || z == z0 + 4;
 				for (int yy = y + 8; yy <= y + 11; yy++)
-					put(x0 + x, yy, z0 + z, rim ? (yy == y + 9 ? Blocks.IRON_BLOCK.defaultBlockState()
-						: Blocks.SPRUCE_PLANKS.defaultBlockState()) : yy < y + 11 ? Blocks.WATER.defaultBlockState()
-							: Blocks.SPRUCE_PLANKS.defaultBlockState());
+					put(x, yy, z, rim ? (yy == y + 9 ? band : planks) : yy == y + 11 ? planks
+						: decay > 0 ? AIR : Blocks.WATER.defaultBlockState());
+				if (!rim && decay > 0 && chance(x, y + 8, z, 63, 0.6) && out.contains(x, y + 7, z)
+					&& !out.get(x, y + 7, z).isAir())
+					put(x, y + 8, z, Blocks.MOSS_CARPET.defaultBlockState());
 			}
-		pyramid(x0 - 1, x0 + 5, z0 - 1, z0 + 5, y + 12, Blocks.DARK_OAK_STAIRS);
+		pyramid(x0 - 1, x0 + 5, z0 - 1, z0 + 5, y + 12, wood.roof());
 		// up the corner leg and the tank's side
 		for (int yy = y + 1; yy <= y + 11; yy++)
-			put(x0 - 1, yy, z0, ladder(Direction.WEST));
+			ladder(x0 - 1, yy, z0, Direction.WEST, yy <= y + 6 ? leg : yy == y + 9 ? band : planks);
 	}
 
-	/** A long goods shed of brick and timber with a loading dock, crates and barrels; ruined when decaying. */
+	/** A long goods shed with a loading dock, crates and barrels; ruined when decaying. */
 	private void warehouse(int x0, int x1, int z0, int z1, int y, boolean ruined) {
+		if (!out.overlaps(x0 - 2, z0 - 2, x1 + 2, z1 + 3))
+			return;
 		double saved = decay;
 		if (ruined)
 			decay = 1;
-		ground(x0 - 1, x1 + 1, z0 - 1, z1 + 2, y, 12);
-		shell(x0, x1, y, y + 6, z0, z1, Blocks.BRICKS.defaultBlockState(), log(Blocks.STRIPPED_SPRUCE_LOG));
-		for (int x = x0; x <= x1; x++)
-			for (int z = z0; z <= z1; z++)
-				put(x, y, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
-		gable(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y + 7, Blocks.DARK_OAK_STAIRS, Blocks.BRICKS.defaultBlockState());
+		ResourceLocation goods = ruined ? ABANDONED_LOOT : FREIGHT_LOOT;
+		shell(x0, x1, y, y + 6, z0, z1);
+		course(x0, x1, z0, z1, y + 6, st.walls().accent());
+		gable(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y + 7, st.roof(), st.walls().wall());
 		for (int x = x0 + 4; x <= x1 - 4; x += 8)
 			for (int xx = x; xx <= x + 2; xx++)
 				for (int yy = y + 1; yy <= y + 4; yy++)
 					put(xx, yy, z1, AIR);
-		windowsX(x0 + 2, x1 - 2, z0, y + 3, y + 5, 4, ironWindow());
+		windowsX(x0 + 2, x1 - 2, z0, y + 3, y + 5, 4, st.walls().window());
 		for (int x = x0; x <= x1; x++)
-			put(x, y, z1 + 1, Palette.state("create:polished_cut_andesite", Blocks.POLISHED_ANDESITE));
+			put(x, y, z1 + 1, pave(x, y, z1 + 1));
+		steps(x0, x1, z1 + 2, z1 + 2, y);
 		for (int x = x0 + 2; x <= x1 - 2; x += 3) {
-			barrel(x, y + 1, z0 + 1, ruined ? ABANDONED_LOOT : FREIGHT_LOOT);
+			barrel(x, y + 1, z0 + 1, goods);
 			put(x + 1, y + 1, z0 + 1, Blocks.HAY_BLOCK.defaultBlockState());
 			if ((x - x0) % 6 == 2)
 				put(x, y + 2, z0 + 1, Blocks.HAY_BLOCK.defaultBlockState());
 		}
-		chest((x0 + x1) / 2, y + 1, z0 + 2, Direction.SOUTH, ruined ? ABANDONED_LOOT : FREIGHT_LOOT);
+		chest((x0 + x1) / 2, y + 1, z0 + 2, Direction.SOUTH, goods);
 		int mid = (z0 + z1) / 2;
 		int roof = y + 7 + Math.min(mid - z0 + 1, z1 + 1 - mid);
 		for (int x = x0 + 4; x <= x1 - 4; x += 8)
@@ -664,43 +695,44 @@ public final class Structures {
 		decay = saved;
 	}
 
-	/** A passing loop and sidings with a goods shed, a loading dock and stacked freight. */
+	/** A passing loop and sidings with a goods shed, a loading dock, a paved yard and stacked freight. */
 	private void freight(Hub hub, List<HubPlan.StationSpot> stations) {
 		int hx = hub.x();
 		int y = hub.y();
 		int hz = hub.z();
 		int s = HubPlan.TRACK_SPACING;
 
-		ground(hx - 14, hx + 14, hz - 4, hz - 2, y, 6);
-		platform(hx - 14, hx + 14, hz - 4, hz - 2, y, hz - 2);
+		platform(hx - 14, hx + 14, hz - 5, hz - 2, y, hz - 2);
 		warehouse(hx - 16, hx + 16, hz - 16, hz - 7, y, false);
-		// on the goods shed between its doors, facing the platform
+		// on the goods shed between its doors, facing the platform, with the clock above it
 		BlockPos board = new BlockPos(hx - 1, y + 4, hz - 6);
-		board(board, Direction.SOUTH, 4, 2, hub.name());
+		board(board, Direction.SOUTH, 5, 2, hub.name());
 		displayLink(stations.getFirst(), true, board, stations.getFirst().name());
-		clock(hx + 3, y + 4, hz - 6, Direction.SOUTH);
+		clock(hx + 1, y + 5, hz - 6, Direction.SOUTH);
 
-		ground(hx - 26, hx - 6, hz + s + 2, hz + s + 4, y, 4);
-		platform(hx - 26, hx - 6, hz + s + 2, hz + s + 4, y, hz + s + 4);
+		platform(hx - 26, hx - 6, hz + s + 2, hz + s + 4, y, Integer.MIN_VALUE);
 		for (int x = -25; x <= -7; x += 3) {
 			barrel(hx + x, y + 1, hz + s + 3, FREIGHT_LOOT);
 			put(hx + x + 1, y + 1, hz + s + 3, Blocks.HAY_BLOCK.defaultBlockState());
 		}
 
 		int yard = hz + 3 * s + 3;
-		ground(hx - 27, hx + 2, yard, yard + 7, y, 6);
+		for (int x = hx - 27; x <= hx + 2; x++)
+			for (int z = yard; z <= yard + 7; z++)
+				put(x, y, z, pave(x, y, z));
 		for (int x = -27; x <= -12; x += 3)
 			for (int yy = y + 1; yy <= y + 2; yy++) {
-				put(hx + x, yy, yard + 1, log(Blocks.OAK_LOG, Direction.Axis.X));
-				put(hx + x + 1, yy, yard + 1, log(Blocks.OAK_LOG, Direction.Axis.X));
+				put(hx + x, yy, yard + 1, log(st.wood().log(), Direction.Axis.X));
+				put(hx + x + 1, yy, yard + 1, log(st.wood().log(), Direction.Axis.X));
 				put(hx + x, yy, yard + 3, Blocks.HAY_BLOCK.defaultBlockState());
 			}
 		int ox0 = hx - 8, ox1 = hx - 2, oz0 = yard + 1, oz1 = yard + 6;
-		shell(ox0, ox1, y, y + 3, oz0, oz1, st.wall(), st.trim());
-		gable(ox0 - 1, ox1 + 1, oz0 - 1, oz1 + 1, y + 4, st.roofStairs(), st.wall());
+		shell(ox0, ox1, y, y + 3, oz0, oz1);
+		course(ox0, ox1, oz0, oz1, y + 3, st.walls().accent());
+		gable(ox0 - 1, ox1 + 1, oz0 - 1, oz1 + 1, y + 4, st.roof(), st.walls().wall());
 		door(hx - 5, y + 1, oz0, Direction.NORTH);
 		nameBoard(hx - 5, y + 3, oz0 - 1, Direction.NORTH, hub.name(), null);
-		windowsX(ox0 + 1, ox1 - 1, oz0, y + 2, y + 2, 5, st.window());
+		windowsX(ox0 + 1, ox1 - 1, oz0, y + 2, y + 2, 5, st.walls().window());
 		chest(ox0 + 1, y + 1, oz1 - 1, Direction.NORTH, FREIGHT_LOOT);
 		put(ox1 - 1, y + 1, oz1 - 1, Blocks.CRAFTING_TABLE.defaultBlockState());
 		// the gable's stairs over this spot are at y + 7
@@ -719,43 +751,75 @@ public final class Structures {
 
 	// ---- architecture ---------------------------------------------------------------------------------------------
 
-	/** Removes trees and plants over an area so a station stands in a clearing. */
-	private void clearLot(int x0, int x1, int z0, int z1, int y) {
-		for (int x = Math.max(x0, out.chunk.getMinBlockX()); x <= Math.min(x1, out.chunk.getMaxBlockX()); x++)
-			for (int z = Math.max(z0, out.chunk.getMinBlockZ()); z <= Math.min(z1, out.chunk.getMaxBlockZ()); z++)
-				for (int yy = y - 2; yy <= y + 24; yy++)
-					// stripped logs are the generator's own timber trestles, not trees
-					if (ChunkWriter.isVegetation(out.get(x, yy, z)) && !out.get(x, yy, z).is(Blocks.STRIPPED_SPRUCE_LOG))
-						out.set(x, yy, z, AIR);
-	}
-
-	/** Platform surface at {@code y} with a smooth stone edge along {@code edgeZ}, or both long sides if none given. */
+	/**
+	 * Platform paving at {@code y} with a coloured edge along {@code edgeZ}, or both long sides if none given, and
+	 * steps down at the ends of the rows behind the edge.
+	 */
 	private void platform(int x0, int x1, int z0, int z1, int y, int edgeZ) {
-		for (int x = x0; x <= x1; x++)
-			for (int z = z0; z <= z1; z++) {
-				boolean edge = edgeZ == Integer.MIN_VALUE ? z == z0 || z == z1 : z == edgeZ;
-				put(x, y, z, edge ? EDGE : PLATFORM);
+		for (int z = z0; z <= z1; z++) {
+			boolean edge = edgeZ == Integer.MIN_VALUE ? z == z0 || z == z1 : z == edgeZ;
+			for (int x = x0; x <= x1; x++)
+				put(x, y, z, edge ? st.floors().edge() : pave(x, y, z));
+			if (!edge) {
+				steps(x0 - 1, x0 - 1, z, z, y);
+				steps(x1 + 1, x1 + 1, z, z, y);
 			}
+		}
 	}
 
-	/** Walls from {@code y + 1} to {@code y1} with corner posts, a floor at {@code y} and air inside. */
-	private void shell(int x0, int x1, int y, int y1, int z0, int z1, BlockState wall, BlockState corner) {
-		ground(x0 - 1, x1 + 1, z0 - 1, z1 + 1, y, y1 - y + 1);
+	/** Steps down from {@code y} to the lot: slabs round the box wherever nothing stands on the ground. */
+	private void steps(int x0, int x1, int z0, int z1, int y) {
 		for (int x = x0; x <= x1; x++)
-			for (int z = z0; z <= z1; z++) {
-				put(x, y, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
-				boolean side = x == x0 || x == x1 || z == z0 || z == z1;
-				boolean isCorner = (x == x0 || x == x1) && (z == z0 || z == z1);
-				for (int yy = y + 1; yy <= y1; yy++)
-					put(x, yy, z, isCorner ? corner : side ? wall : AIR);
-			}
+			for (int z = z0; z <= z1; z++)
+				if ((x == x0 || x == x1 || z == z0 || z == z1) && out.contains(x, y, z) && out.get(x, y, z).isAir()
+					&& ChunkWriter.isGround(out.get(x, y - 1, z)))
+					put(x, y, z, slab(st.walls().step()));
+	}
+
+	/** The style's paving at a position. */
+	private BlockState pave(int x, int y, int z) {
+		StationStyle.Floors floors = st.floors();
+		return floors.pattern().second(x, z, hash(x, y, z, 41)) ? floors.paveB() : floors.paveA();
+	}
+
+	/** The style's floor at a position, laid in herringbone. */
+	private BlockState floor(int x, int y, int z) {
+		StationStyle.Floors floors = st.floors();
+		return Paving.HERRINGBONE.second(x, z, 0) ? floors.floorB() : floors.floorA();
 	}
 
 	/**
-	 * A pitched roof over the box from {@code y}: stairs climb from the two long sides to a ridge, and the two short
-	 * ends are closed with {@code gableFill}.
+	 * Walls in the style from {@code y + 1} to {@code y1} with corner posts on a plinth of its masonry, a floor at
+	 * {@code y} and air inside.
 	 */
-	private void gable(int x0, int x1, int z0, int z1, int y, Block stairs, BlockState gableFill) {
+	private void shell(int x0, int x1, int y, int y1, int z0, int z1) {
+		for (int x = x0; x <= x1; x++)
+			for (int z = z0; z <= z1; z++) {
+				boolean side = x == x0 || x == x1 || z == z0 || z == z1;
+				boolean isCorner = (x == x0 || x == x1) && (z == z0 || z == z1);
+				put(x, y, z, side ? st.walls().base() : floor(x, y, z));
+				for (int yy = y + 1; yy <= y1; yy++)
+					put(x, yy, z, isCorner ? st.walls().trim() : side ? st.walls().wall() : AIR);
+			}
+	}
+
+	/** A band of {@code state} round the walls of a box at {@code y}, between its corner posts. */
+	private void course(int x0, int x1, int z0, int z1, int y, BlockState state) {
+		for (int x = x0 + 1; x < x1; x++) {
+			put(x, y, z0, state);
+			put(x, y, z1, state);
+		}
+		for (int z = z0 + 1; z < z1; z++) {
+			put(x0, y, z, state);
+			put(x1, y, z, state);
+		}
+	}
+
+	/**
+	 * A pitched roof over the box from {@code y}: stairs climb from the two long sides to a ridge of the roof's slabs,
+	 * and the two short ends are closed with {@code gableFill}.
+	 */
+	private void gable(int x0, int x1, int z0, int z1, int y, Roof roof, BlockState gableFill) {
 		boolean ridgeAlongX = x1 - x0 >= z1 - z0;
 		int width = ridgeAlongX ? z1 - z0 : x1 - x0;
 		for (int k = 0; k <= width / 2; k++) {
@@ -763,9 +827,9 @@ public final class Structures {
 			boolean middle = 2 * k == width;
 			if (ridgeAlongX) {
 				for (int x = x0; x <= x1; x++) {
-					put(x, yy, z0 + k, middle ? slab(Blocks.SPRUCE_SLAB) : stairs(stairs, Direction.SOUTH));
+					put(x, yy, z0 + k, middle ? slab(roof.slab()) : stairs(roof.stairs(), Direction.SOUTH));
 					if (!middle)
-						put(x, yy, z1 - k, stairs(stairs, Direction.NORTH));
+						put(x, yy, z1 - k, stairs(roof.stairs(), Direction.NORTH));
 				}
 				for (int z = z0 + k + 1; z <= z1 - k - 1; z++) {
 					put(x0 + 1, yy, z, gableFill);
@@ -773,9 +837,9 @@ public final class Structures {
 				}
 			} else {
 				for (int z = z0; z <= z1; z++) {
-					put(x0 + k, yy, z, middle ? slab(Blocks.SPRUCE_SLAB) : stairs(stairs, Direction.EAST));
+					put(x0 + k, yy, z, middle ? slab(roof.slab()) : stairs(roof.stairs(), Direction.EAST));
 					if (!middle)
-						put(x1 - k, yy, z, stairs(stairs, Direction.WEST));
+						put(x1 - k, yy, z, stairs(roof.stairs(), Direction.WEST));
 				}
 				for (int x = x0 + k + 1; x <= x1 - k - 1; x++) {
 					put(x, yy, z0 + 1, gableFill);
@@ -806,36 +870,50 @@ public final class Structures {
 		}
 	}
 
-	private void pyramid(int x0, int x1, int z0, int z1, int y, Block stairs) {
-		hip(x0, x1, z0, z1, y, stairs, slab(Blocks.SPRUCE_SLAB));
+	/** A hipped roof capped with the roof's slabs. */
+	private void pyramid(int x0, int x1, int z0, int z1, int y, Roof roof) {
+		hip(x0, x1, z0, z1, y, roof.stairs(), slab(roof.slab()));
 	}
 
-	/** A square tower from {@code y} up {@code height} blocks with windows and a spire, in the station's style. */
+	/**
+	 * A square tower from {@code y} up {@code height} blocks with windows and a spire, in the station's style. One
+	 * standing on the ground walls off a part of the rooms beside it, which is lit so monsters do not spawn there.
+	 */
 	private void tower(int x0, int x1, int z0, int z1, int y, int height, boolean onGround) {
 		int top = y + height;
-		if (onGround) {
-			ground(x0, x1, z0, z1, y, 0);
+		if (onGround)
 			for (int x = x0; x <= x1; x++)
 				for (int z = z0; z <= z1; z++)
-					put(x, y, z, x == x0 || x == x1 || z == z0 || z == z1 ? st.wall() : st.floor());
-		}
+					put(x, y, z, x == x0 || x == x1 || z == z0 || z == z1 ? st.walls().base() : floor(x, y, z));
 		for (int x = x0; x <= x1; x++)
 			for (int z = z0; z <= z1; z++) {
 				boolean side = x == x0 || x == x1 || z == z0 || z == z1;
 				for (int yy = y + 1; yy <= top; yy++)
 					if (side)
-						put(x, yy, z, (x == x0 || x == x1) && (z == z0 || z == z1) ? st.trim() : st.wall());
+						put(x, yy, z, (x == x0 || x == x1) && (z == z0 || z == z1) ? st.walls().trim()
+							: st.walls().wall());
 			}
 		int mx = (x0 + x1) / 2;
 		int mz = (z0 + z1) / 2;
 		for (int yy = top - 4; yy <= top - 2; yy++) {
-			put(mx, yy, z0, st.window());
-			put(mx, yy, z1, st.window());
-			put(x0, yy, mz, st.window());
-			put(x1, yy, mz, st.window());
+			put(mx, yy, z0, st.walls().window());
+			put(mx, yy, z1, st.walls().window());
+			put(x0, yy, mz, st.walls().window());
+			put(x1, yy, mz, st.walls().window());
 		}
-		hip(x0 - 1, x1 + 1, z0 - 1, z1 + 1, top + 1, st.roofStairs(), st.roofBlock());
+		hip(x0 - 1, x1 + 1, z0 - 1, z1 + 1, top + 1, st.roof().stairs(), st.roof().block());
 		put(mx, top + 1 + (x1 - x0 + 2) / 2 + 1, mz, Blocks.LIGHTNING_ROD.defaultBlockState());
+		if (onGround)
+			for (int yy = y + 1; yy < top; yy += 6)
+				for (int[] spot : new int[][] { { x0 + 1, z0 + 1 }, { x1 - 1, z0 + 1 }, { x0 + 1, z1 - 1 },
+					{ x1 - 1, z1 - 1 }, { mx, mz } })
+					light(spot[0], yy, spot[1]);
+	}
+
+	/** An invisible light source in an empty space. */
+	private void light(int x, int y, int z) {
+		if (out.contains(x, y, z) && out.get(x, y, z).isAir())
+			out.set(x, y, z, Blocks.LIGHT.defaultBlockState());
 	}
 
 	/** Windows set into a wall along x at {@code z}, every {@code step} blocks. */
@@ -845,19 +923,22 @@ public final class Structures {
 				put(x, yy, z, pane);
 	}
 
-	/** A lamp post: a three-block andesite post with a lantern on top. */
+	/** A lamp post in the style: a three-block post with a lamp on top; a weathered one ends where it broke. */
 	private void lamp(int x, int y, int z) {
-		for (int yy = y; yy <= y + 2; yy++)
-			out.setConnected(x, yy, z, Palette.state("create:andesite_bars", Blocks.IRON_BARS));
-		put(x, y + 3, z, Blocks.LANTERN.defaultBlockState());
+		for (int yy = y; yy <= y + 2; yy++) {
+			put(x, yy, z, st.dress().lampPost());
+			if (out.contains(x, yy, z) && out.get(x, yy, z).isAir())
+				return;
+		}
+		put(x, y + 3, z, st.dress().lampHead());
 	}
 
-	private static BlockState ironWindow() {
-		return Palette.state("create:industrial_iron_window", Blocks.GLASS);
-	}
-
-	private static BlockState ladder(Direction facing) {
-		return Blocks.LADDER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
+	/** A ladder on the block behind it, {@code support}; left out where weathering took that block away. */
+	private void ladder(int x, int y, int z, Direction facing, BlockState support) {
+		Direction back = facing.getOpposite();
+		if (decay > 0 && weather(x + back.getStepX(), y, z + back.getStepZ(), support).isAir())
+			return;
+		put(x, y, z, Blocks.LADDER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing));
 	}
 
 	private static BlockState girder(Direction.Axis axis) {
@@ -876,13 +957,16 @@ public final class Structures {
 
 	/**
 	 * A small board high above each station's own platform, facing east along it, for the trains due at that track;
-	 * it spans the platform, so it hangs above the height of a train passing the platform edges.
+	 * it spans the platform, so it hangs above the loading gauge of the tracks at the platform edges, two rows high
+	 * where the shed's roof leaves room and one row where it comes down low.
 	 */
-	private void trackBoards(Hub hub, List<HubPlan.StationSpot> stations, int x) {
+	private void trackBoards(Hub hub, List<HubPlan.StationSpot> stations, int x, Shed shed) {
 		for (HubPlan.StationSpot spot : stations) {
 			int middle = spot.z() - Integer.signum(spot.targetDz());
-			BlockPos board = new BlockPos(x, spot.y() + 6, middle + 1);
-			board(board, Direction.EAST, 3, 2, "Track " + spot.name().substring(hub.name().length()).trim());
+			int bottom = spot.y() + TrackBuilder.CLEARANCE + 1;
+			int height = shed.above(middle - 1, middle + 1, bottom + 1) ? 2 : 1;
+			BlockPos board = new BlockPos(x, bottom + height - 1, middle + 1);
+			board(board, Direction.EAST, 3, height, "Track " + spot.name().substring(hub.name().length()).trim());
 			displayLink(spot, true, board, spot.name());
 		}
 	}
@@ -972,10 +1056,6 @@ public final class Structures {
 
 	/** Characters that fit on one line of a sign. */
 	private static final int SIGN_LINE = 15;
-	private static final Block[] POTS = { Blocks.POTTED_FERN, Blocks.POTTED_AZALEA, Blocks.POTTED_FLOWERING_AZALEA,
-		Blocks.POTTED_RED_TULIP, Blocks.POTTED_SPRUCE_SAPLING, Blocks.POTTED_BAMBOO };
-	private static final Block[] FLOWERS = { Blocks.POPPY, Blocks.DANDELION, Blocks.AZURE_BLUET, Blocks.OXEYE_DAISY,
-		Blocks.CORNFLOWER, Blocks.ALLIUM };
 
 	/** A board naming the station, with an optional line below such as the tracks beside a platform. */
 	private void nameBoard(int x, int y, int z, Direction facing, String name, String extra) {
@@ -1011,15 +1091,15 @@ public final class Structures {
 	private void sign(int x, int y, int z, Direction facing, String... lines) {
 		if (!supported(x, y, z, facing.getOpposite()))
 			return;
-		Block block = st.wallSign();
+		Block block = st.wood().wallSign();
 		put(x, y, z, block.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing));
 		if (!out.contains(x, y, z) || !out.get(x, y, z).is(block))
 			return;
-		boolean dark = block == Blocks.DARK_OAK_WALL_SIGN;
+		boolean light = st.wood().lightText();
 		CompoundTag tag = new CompoundTag();
 		tag.putString("id", "minecraft:sign");
-		tag.put("front_text", signText(lines, dark));
-		tag.put("back_text", signText(new String[0], dark));
+		tag.put("front_text", signText(lines, light));
+		tag.put("back_text", signText(new String[0], light));
 		tag.putBoolean("is_waxed", true);
 		out.setBlockEntity(new BlockPos(x, y, z), tag);
 	}
@@ -1035,32 +1115,29 @@ public final class Structures {
 		return text;
 	}
 
-	/** A wall banner in the station's colour with a white band and a black border. */
+	/** A wall banner in the station's colours and design. */
 	private void banner(int x, int y, int z, Direction facing) {
 		if (!supported(x, y, z, facing.getOpposite()))
 			return;
-		Block block = st.banner();
+		Block block = st.dress().banner();
 		put(x, y, z, block.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, facing));
 		if (!out.contains(x, y, z) || !out.get(x, y, z).is(block))
 			return;
 		ListTag patterns = new ListTag();
-		patterns.add(bannerLayer("minecraft:stripe_middle", "white"));
-		patterns.add(bannerLayer("minecraft:border", "black"));
+		for (StationStyle.BannerLayer layer : st.dress().bannerLayers()) {
+			CompoundTag tag = new CompoundTag();
+			tag.putString("pattern", layer.pattern());
+			tag.putString("color", layer.color());
+			patterns.add(tag);
+		}
 		CompoundTag tag = new CompoundTag();
 		tag.putString("id", "minecraft:banner");
 		tag.put("patterns", patterns);
 		out.setBlockEntity(new BlockPos(x, y, z), tag);
 	}
 
-	private static CompoundTag bannerLayer(String pattern, String color) {
-		CompoundTag layer = new CompoundTag();
-		layer.putString("pattern", pattern);
-		layer.putString("color", color);
-		return layer;
-	}
-
 	private void seat(int x, int y, int z) {
-		put(x, y, z, st.seat().defaultBlockState());
+		put(x, y, z, st.dress().seat().defaultBlockState());
 	}
 
 	private void bin(int x, int y, int z) {
@@ -1068,16 +1145,16 @@ public final class Structures {
 	}
 
 	private void pot(int x, int y, int z, int k) {
-		put(x, y, z, POTS[Math.floorMod(k, POTS.length)].defaultBlockState());
+		List<Block> pots = st.garden().pots();
+		put(x, y, z, pots.get(Math.floorMod(k, pots.size())).defaultBlockState());
 	}
 
-	/** A row of flowers in the ground at {@code y}; dead bushes in dry country. */
+	/** A raised bed of the style's soil and flowers along x at {@code z}; no flower where the soil has gone. */
 	private void flowerBed(int x0, int x1, int z, int y) {
-		boolean dry = "sandstone".equals(st.name());
 		for (int x = x0; x <= x1; x++) {
-			put(x, y, z, dry ? Blocks.COARSE_DIRT.defaultBlockState() : Blocks.GRASS_BLOCK.defaultBlockState());
-			Block plant = dry ? Blocks.DEAD_BUSH : FLOWERS[(int) (hash(x, y, z, 13) * FLOWERS.length)];
-			put(x, y + 1, z, plant.defaultBlockState());
+			put(x, y, z, st.garden().soil());
+			if (out.contains(x, y, z) && !out.get(x, y, z).isAir())
+				put(x, y + 1, z, pick(x, y, z, 13, st.garden().flowers()).defaultBlockState());
 		}
 	}
 
@@ -1091,24 +1168,24 @@ public final class Structures {
 	}
 
 	private void table(int x, int y, int z) {
-		put(x, y, z, Blocks.SPRUCE_FENCE.defaultBlockState());
-		put(x, y + 1, z, Blocks.SPRUCE_PRESSURE_PLATE.defaultBlockState());
+		put(x, y, z, st.wood().fence().defaultBlockState());
+		put(x, y + 1, z, st.wood().pressurePlate().defaultBlockState());
 	}
 
 	/** A chair beside a table: stairs with their back away from it. */
 	private void chair(int x, int y, int z, Direction toTable) {
-		put(x, y, z, stairs(Blocks.SPRUCE_STAIRS, toTable.getOpposite()));
+		put(x, y, z, stairs(st.wood().stairs(), toTable.getOpposite()));
 	}
 
 	/** A counter along x at {@code z} with glazed ticket windows and a board, served from the far side. */
 	private void ticketCounter(int x0, int x1, int z, int y, Direction facing) {
 		for (int x = x0; x <= x1; x++) {
-			put(x, y + 1, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
+			put(x, y + 1, z, st.wood().planks().defaultBlockState());
 			if ((x - x0) % 2 == 0)
 				put(x, y + 2, z, Blocks.GLASS_PANE.defaultBlockState());
 			else
 				put(x, y + 2, z, AIR);
-			put(x, y + 3, z, st.trim());
+			put(x, y + 3, z, st.walls().trim());
 		}
 		sign((x0 + x1) / 2, y + 3, z + facing.getStepZ(), facing, "", "Tickets", "", "");
 	}
@@ -1117,15 +1194,15 @@ public final class Structures {
 	private void kiosk(int x, int z, int y, boolean news) {
 		for (int dx = -1; dx <= 1; dx++) {
 			if (dx == 0)
-				put(x, y + 1, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
+				put(x, y + 1, z, st.wood().planks().defaultBlockState());
 			else
 				for (int yy = y + 1; yy <= y + 2; yy++)
-					put(x + dx, yy, z, Blocks.SPRUCE_FENCE.defaultBlockState());
+					put(x + dx, yy, z, st.wood().fence().defaultBlockState());
 			for (int yy = y + 1; yy <= y + 2; yy++)
 				put(x + dx, yy, z + 1, news ? Blocks.BOOKSHELF.defaultBlockState()
 					: Blocks.BARREL.defaultBlockState().setValue(BarrelBlock.FACING, Direction.NORTH));
 			for (int dz = -1; dz <= 1; dz++)
-				put(x + dx, y + 3, z + dz, slab(st.roofSlab()));
+				put(x + dx, y + 3, z + dz, slab(st.roof().slab()));
 		}
 		put(x, y + 2, z, Blocks.LANTERN.defaultBlockState());
 		sign(x, y + 3, z - 2, Direction.NORTH, "", news ? "Newspapers" : "Café", "", "");
@@ -1141,10 +1218,17 @@ public final class Structures {
 	private static final Block[] RUIN_WALLS = { Blocks.COBBLESTONE, Blocks.SPRUCE_PLANKS, Blocks.MUD_BRICKS };
 	private static final Block[] LARGE_RUIN_WALLS = { Blocks.STONE_BRICKS, Blocks.BRICKS, Blocks.DEEPSLATE_BRICKS };
 
+	/** The style of the biome at a building along a route, for its wood and masonry. */
+	private StationStyle localStyle(int x, int y, int z) {
+		return StationStyle.pick(biomes.at(x, y, z), mix(seed ^ BlockPos.asLong(x, y, z)), false);
+	}
+
 	void hut(Route.Hut hut) {
 		Dir f = hut.facing();
 		Dir s = f.rotate(2);
 		int y = hut.y();
+		st = localStyle(hut.x(), y, hut.z());
+		Wood wood = st.wood();
 		int kind = (int) (hash(hut.x(), y, hut.z(), 21) * HUT_WALLS.length);
 		BlockState wallBlock = HUT_WALLS[kind].defaultBlockState();
 		BlockState roof = slab(HUT_ROOFS[(kind + (int) (hash(hut.x(), y, hut.z(), 22) * 2)) % HUT_ROOFS.length]);
@@ -1152,14 +1236,14 @@ public final class Structures {
 			for (int v = -2; v <= 2; v++) {
 				int x = hut.x() + u * s.dx + v * f.dx;
 				int z = hut.z() + u * s.dz + v * f.dz;
-				foundation(x, y - 1, z, Blocks.COBBLESTONE.defaultBlockState(), 12);
-				put(x, y - 1, z, Blocks.SPRUCE_PLANKS.defaultBlockState());
+				foundation(x, y - 1, z, st.walls().base(), 12);
+				put(x, y - 1, z, wood.planks().defaultBlockState());
 				boolean wall = Math.abs(u) == 2 || Math.abs(v) == 2;
 				boolean corner = Math.abs(u) == 2 && Math.abs(v) == 2;
 				for (int yy = y; yy <= y + 6; yy++) {
 					BlockState state = AIR;
 					if (yy <= y + 2 && wall)
-						state = corner ? log(Blocks.STRIPPED_SPRUCE_LOG) : wallBlock;
+						state = corner ? log(wood.strippedLog()) : wallBlock;
 					else if (yy == y + 3)
 						state = roof;
 					put(x, yy, z, state);
@@ -1177,13 +1261,15 @@ public final class Structures {
 			put(hut.x() - s.dx - f.dx, y, hut.z() - s.dz - f.dz, Blocks.FURNACE.defaultBlockState()
 				.setValue(BlockStateProperties.HORIZONTAL_FACING, facing));
 			for (int yy = y + 3; yy <= y + 5; yy++)
-				put(hut.x() - s.dx - f.dx, yy, hut.z() - s.dz - f.dz, Blocks.BRICKS.defaultBlockState());
+				put(hut.x() - s.dx - f.dx, yy, hut.z() - s.dz - f.dz, st.walls().base());
 		}
 		if (kind >= 2 && out.contains(hut.x() + 3 * f.dx + s.dx, y, hut.z() + 3 * f.dz + s.dz)
 			&& out.get(hut.x() + 3 * f.dx + s.dx, y, hut.z() + 3 * f.dz + s.dz).isAir()
 			&& ChunkWriter.isGround(out.get(hut.x() + 3 * f.dx + s.dx, y - 1, hut.z() + 3 * f.dz + s.dz)))
 			put(hut.x() + 3 * f.dx + s.dx, y, hut.z() + 3 * f.dz + s.dz, Blocks.WATER_CAULDRON.defaultBlockState()
 				.setValue(BlockStateProperties.LEVEL_CAULDRON, 3));
+		lots.snow(hut.x() - Route.Hut.HALF - 1, hut.z() - Route.Hut.HALF - 1, hut.x() + Route.Hut.HALF + 1,
+			hut.z() + Route.Hut.HALF + 1);
 	}
 
 	void ruin(Route.Ruin ruin) {
@@ -1193,6 +1279,8 @@ public final class Structures {
 		int a = ruin.halfAlong();
 		int c = ruin.halfAcross();
 		int y = ruin.y();
+		st = localStyle(ruin.x(), y, ruin.z());
+		Wood wood = st.wood();
 		Block[] walls = ruin.large() ? LARGE_RUIN_WALLS : RUIN_WALLS;
 		BlockState wallBlock = walls[(int) (hash(ruin.x(), y, ruin.z(), 23) * walls.length)].defaultBlockState();
 		int height = ruin.large() ? 5 : 3;
@@ -1200,17 +1288,17 @@ public final class Structures {
 			for (int v = -c; v <= c; v++) {
 				int x = ruin.x() + u * s.dx + v * f.dx;
 				int z = ruin.z() + u * s.dz + v * f.dz;
-				foundation(x, y - 1, z, Blocks.COBBLESTONE.defaultBlockState(), 12);
+				foundation(x, y - 1, z, st.walls().base(), 12);
 				put(x, y - 1, z, ruin.large() ? Blocks.STONE_BRICKS.defaultBlockState()
-					: Blocks.SPRUCE_PLANKS.defaultBlockState());
+					: wood.planks().defaultBlockState());
 				boolean wall = Math.abs(u) == a || Math.abs(v) == c;
 				boolean corner = Math.abs(u) == a && Math.abs(v) == c;
 				for (int yy = y; yy <= y + height + 3; yy++) {
 					BlockState state = AIR;
 					if (yy < y + height && wall)
-						state = corner ? log(Blocks.STRIPPED_SPRUCE_LOG) : wallBlock;
+						state = corner ? log(wood.strippedLog()) : wallBlock;
 					else if (yy == y + height)
-						state = slab(ruin.large() ? Blocks.DARK_OAK_SLAB : Blocks.SPRUCE_SLAB);
+						state = slab(wood.slab());
 					put(x, yy, z, state);
 				}
 			}
@@ -1223,7 +1311,7 @@ public final class Structures {
 		if (ruin.large())
 			for (int u = -a + 2; u <= a - 2; u += 2)
 				barrel(ruin.x() + u * s.dx - (c - 1) * f.dx + f.dx, y, ruin.z() + u * s.dz - (c - 1) * f.dz + f.dz,
-					FREIGHT_LOOT);
+					ABANDONED_LOOT);
 		int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
 		for (int u : new int[] { -a, a })
 			for (int v : new int[] { -c, c }) {
@@ -1233,6 +1321,7 @@ public final class Structures {
 				maxZ = Math.max(maxZ, ruin.z() + u * s.dz + v * f.dz);
 			}
 		cobwebs(minX + 1, maxX - 1, y, y + height - 1, minZ + 1, maxZ - 1);
+		lots.snow(minX - 1, minZ - 1, maxX + 1, maxZ + 1);
 		decay = 0;
 	}
 
@@ -1292,30 +1381,6 @@ public final class Structures {
 
 	// ---- building blocks -------------------------------------------------------------------------------------------
 
-	/**
-	 * Levels an area at height {@code y}: foundation below, air above up to {@code y + height}, and water or falling
-	 * blocks left in the cut faces around it sealed so they cannot pour in.
-	 */
-	private void ground(int x0, int x1, int z0, int z1, int y, int height) {
-		for (int x = x0; x <= x1; x++)
-			for (int z = z0; z <= z1; z++) {
-				foundation(x, y - 1, z, BRICKS, 24);
-				for (int yy = y + 1; yy <= y + height; yy++)
-					out.set(x, yy, z, AIR);
-				seal(x, y + height + 1, z);
-			}
-		for (int x = x0 - 1; x <= x1 + 1; x++)
-			for (int z = z0 - 1; z <= z1 + 1; z++)
-				if (x < x0 || x > x1 || z < z0 || z > z1)
-					for (int yy = y; yy <= y + height + 1; yy++)
-						seal(x, yy, z);
-	}
-
-	private void seal(int x, int y, int z) {
-		if (out.contains(x, y, z) && ChunkWriter.isUnstable(out.get(x, y, z)))
-			out.set(x, y, z, BRICKS);
-	}
-
 	/** Fills the column below {@code top} down to the ground, so buildings do not float. */
 	private void foundation(int x, int top, int z, BlockState state, int maxDepth) {
 		if (!out.contains(x, z))
@@ -1337,13 +1402,14 @@ public final class Structures {
 						out.set(x, yy, z, Blocks.COBWEB.defaultBlockState());
 	}
 
+	/** A door in the style's wood; a weathered doorway may have lost it, and has where its sill is gone. */
 	private void door(int x, int y, int z, Direction facing) {
-		if (decay > 0 && hash(x, y, z, 5) < 0.5 * decay) {
+		if (decay > 0 && (chance(x, y, z, 5, 0.5 * decay) || out.contains(x, y, z) && out.get(x, y - 1, z).isAir())) {
 			put(x, y, z, AIR);
 			put(x, y + 1, z, AIR);
 			return;
 		}
-		BlockState lower = Blocks.SPRUCE_DOOR.defaultBlockState().setValue(DoorBlock.FACING, facing);
+		BlockState lower = st.wood().door().defaultBlockState().setValue(DoorBlock.FACING, facing);
 		out.set(x, y, z, lower.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
 		out.set(x, y + 1, z, lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
 	}
@@ -1394,32 +1460,84 @@ public final class Structures {
 			out.set(x, y, z, placed);
 	}
 
-	/** Missing, cracked and mossy blocks, decided per position from the world seed so every chunk agrees. */
+	/** Missing and aged blocks, decided per position from the world seed so every chunk agrees. */
 	private BlockState weather(int x, int y, int z, BlockState state) {
 		if (state.isAir())
 			return state;
-		double missing = state.is(Blocks.GLASS_PANE) || state.is(Blocks.GLASS) || state.is(Blocks.LANTERN) ? 0.75
-			: state.getBlock() instanceof SlabBlock || state.getBlock() instanceof StairBlock
-				|| state.is(Blocks.SPRUCE_PLANKS) || state.is(Blocks.DARK_OAK_PLANKS) ? 0.35 : 0.15;
-		if (hash(x, y, z, 1) < missing * decay)
+		if (chance(x, y, z, 1, fragility(state) * decay))
 			return AIR;
-		double roll = hash(x, y, z, 2);
-		if (state.is(Blocks.STONE_BRICKS))
-			return roll < 0.35 ? Blocks.MOSSY_STONE_BRICKS.defaultBlockState()
-				: roll < 0.6 ? Blocks.CRACKED_STONE_BRICKS.defaultBlockState() : state;
-		if (state.is(Blocks.STONE_BRICK_SLAB) && roll < 0.4)
-			return Blocks.MOSSY_STONE_BRICK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE,
-				state.getValue(SlabBlock.TYPE));
-		if (state.is(Blocks.COBBLESTONE) && roll < 0.4)
-			return Blocks.MOSSY_COBBLESTONE.defaultBlockState();
-		if (state.is(Blocks.POLISHED_ANDESITE) && roll < 0.3)
-			return Blocks.ANDESITE.defaultBlockState();
-		if (state.is(Blocks.SMOOTH_STONE) && roll < 0.3)
-			return Blocks.COBBLESTONE.defaultBlockState();
-		return state;
+		Aging aging = Aging.TABLE.get(state.getBlock());
+		if (aging == null || !chance(x, y, z, 2, aging.share()))
+			return state;
+		return pick(x, y, z, 3, aging.into()).withPropertiesOf(state);
+	}
+
+	/** Share of the blocks of this kind that weathering takes away: glass and lamps break first, wood before stone. */
+	private static double fragility(BlockState state) {
+		Block block = state.getBlock();
+		if (block instanceof LanternBlock || block instanceof TransparentBlock || state.is(Tags.Blocks.GLASS_PANES))
+			return 0.75;
+		if (block instanceof SlabBlock || block instanceof StairBlock || state.is(BlockTags.PLANKS))
+			return 0.35;
+		return 0.15;
+	}
+
+	/** How weathering ages a block: this share of them turn into one of {@code into}, keeping their shape. */
+	private record Aging(double share, List<Block> into) {
+
+		static final Map<Block, Aging> TABLE = table();
+
+		private static Map<Block, Aging> table() {
+			Map<Block, Aging> table = new HashMap<>();
+			table.put(Blocks.STONE_BRICKS, new Aging(0.6, List.of(Blocks.MOSSY_STONE_BRICKS, Blocks.CRACKED_STONE_BRICKS)));
+			table.put(Blocks.STONE_BRICK_SLAB, new Aging(0.4, List.of(Blocks.MOSSY_STONE_BRICK_SLAB)));
+			table.put(Blocks.STONE_BRICK_STAIRS, new Aging(0.4, List.of(Blocks.MOSSY_STONE_BRICK_STAIRS)));
+			table.put(Blocks.STONE_BRICK_WALL, new Aging(0.4, List.of(Blocks.MOSSY_STONE_BRICK_WALL)));
+			table.put(Blocks.COBBLESTONE, new Aging(0.4, List.of(Blocks.MOSSY_COBBLESTONE)));
+			table.put(Blocks.COBBLESTONE_SLAB, new Aging(0.4, List.of(Blocks.MOSSY_COBBLESTONE_SLAB)));
+			table.put(Blocks.COBBLESTONE_STAIRS, new Aging(0.4, List.of(Blocks.MOSSY_COBBLESTONE_STAIRS)));
+			table.put(Blocks.COBBLESTONE_WALL, new Aging(0.4, List.of(Blocks.MOSSY_COBBLESTONE_WALL)));
+			table.put(Blocks.POLISHED_ANDESITE, new Aging(0.3, List.of(Blocks.ANDESITE)));
+			table.put(Blocks.SMOOTH_STONE, new Aging(0.3, List.of(Blocks.COBBLESTONE)));
+			table.put(Blocks.DEEPSLATE_BRICKS, new Aging(0.3, List.of(Blocks.CRACKED_DEEPSLATE_BRICKS)));
+			table.put(Blocks.DEEPSLATE_TILES, new Aging(0.3, List.of(Blocks.CRACKED_DEEPSLATE_TILES)));
+			table.put(Blocks.POLISHED_BLACKSTONE_BRICKS, new Aging(0.3,
+				List.of(Blocks.CRACKED_POLISHED_BLACKSTONE_BRICKS)));
+			Block rusted = Palette.block("create:weathered_iron_block", Blocks.IRON_BLOCK);
+			table.put(Blocks.IRON_BLOCK, new Aging(0.7, List.of(rusted)));
+			table.put(Palette.block("create:industrial_iron_block", Blocks.IRON_BLOCK), new Aging(0.7, List.of(rusted)));
+			for (String window : new String[] { "window", "window_pane" })
+				table.put(Palette.block("create:industrial_iron_" + window, Blocks.GLASS), new Aging(0.6,
+					List.of(Palette.block("create:weathered_iron_" + window, Blocks.GLASS))));
+			for (String copper : new String[] { "copper_shingles", "copper_shingle_slab", "copper_shingle_stairs",
+				"copper_tiles", "copper_tile_slab", "copper_tile_stairs" })
+				table.put(Palette.block("create:" + copper, Blocks.COPPER_BLOCK), new Aging(0.8, List.of(
+					Palette.block("create:weathered_" + copper, Blocks.WEATHERED_COPPER),
+					Palette.block("create:oxidized_" + copper, Blocks.OXIDIZED_COPPER))));
+			return Map.copyOf(table);
+		}
+	}
+
+	/** One of {@code options}, picked per position. */
+	private <T> T pick(int x, int y, int z, int salt, List<T> options) {
+		return options.get((int) (hash(x, y, z, salt) * options.size()));
+	}
+
+	private boolean chance(int x, int y, int z, int salt, double share) {
+		return hash(x, y, z, salt) < share;
+	}
+
+	/** One of {@code n} layouts for the hub being built; every salt chooses independently of the others. */
+	private int choose(int salt, int n) {
+		return (int) Math.floorMod(mix(hubSeed + salt * 0x9E3779B97F4A7C15L), (long) n);
 	}
 
 	private double hash(int x, int y, int z, int salt) {
+		return hash(seed, x, y, z, salt);
+	}
+
+	/** A number in [0, 1) from the world seed and a position, the same in every chunk. */
+	static double hash(long seed, int x, int y, int z, int salt) {
 		long h = mix(seed * 0x9E3779B97F4A7C15L + BlockPos.asLong(x, y, z) + salt * 0xC2B2AE3D27D4EB4FL);
 		return (h >>> 11) * 0x1.0p-53;
 	}
@@ -1428,13 +1546,6 @@ public final class Structures {
 		h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
 		h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
 		return h ^ (h >>> 31);
-	}
-
-	private static boolean contains(int[] values, int v) {
-		for (int value : values)
-			if (value == v)
-				return true;
-		return false;
 	}
 
 	private static BlockState slab(Block block) {

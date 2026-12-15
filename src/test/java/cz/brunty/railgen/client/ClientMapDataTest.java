@@ -23,6 +23,7 @@ import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.Journeys;
 import cz.brunty.railgen.plan.NetworkPlan;
+import cz.brunty.railgen.plan.PlanRules;
 import cz.brunty.railgen.plan.Route;
 import cz.brunty.railgen.plan.RouteSummary;
 import cz.brunty.railgen.plan.SyntheticTerrain;
@@ -38,7 +39,7 @@ class ClientMapDataTest {
 
 	@BeforeAll
 	static void plan() {
-		plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
 		hubs = new ArrayList<>();
 		for (int cx = AREA[0]; cx <= AREA[2]; cx++)
 			for (int cz = AREA[1]; cz <= AREA[3]; cz++)

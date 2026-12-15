@@ -55,6 +55,12 @@ public final class NetworkQueries {
 		});
 	}
 
+	/** The stations at most {@code blocks} from (x, z), nearest first. */
+	public static CompletableFuture<List<Hub>> stationsWithin(NetworkPlan plan, double x, double z, double blocks) {
+		return stationsAround(plan, x, z, (int) Math.ceil(blocks / NetworkPlan.CELL)).thenApply(hubs -> hubs.stream()
+			.filter(hub -> distance(hub, x, z) <= blocks).toList());
+	}
+
 	/** The station called {@code name} nearest to (x, z); the future holds null if there is none. */
 	public static CompletableFuture<Hub> locate(NetworkPlan plan, String name, double x, double z) {
 		return CompletableFuture.supplyAsync(() -> plan.locate(name, NetworkPlan.cellOf((int) Math.floor(x)),
