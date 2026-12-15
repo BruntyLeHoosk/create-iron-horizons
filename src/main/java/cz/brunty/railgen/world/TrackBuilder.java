@@ -431,21 +431,21 @@ final class TrackBuilder {
 			return;
 		}
 		if (spanned(i)) {
-			open(i, x, z, y, false);
+			open(i, x, z, Math.min(y, gaugeFloor(i)), false);
 			underbridge(i, x, y, z, stone, gauge);
 			return;
 		}
 		// the cess lies level with the ballast in a cutting and a step below it on an embankment
 		int level = d <= GAUGE || top[i] >= y - 1 ? y - 1 : y - 2;
-		open(i, x, z, level + 1, false);
+		open(i, x, z, Math.min(level + 1, gaugeFloor(i)), false);
 		for (int yy = ground[i] + 1; yy < level; yy++)
-			out.set(x, yy, z, stone.block());
+			carry(i, x, yy, z, stone.block());
 		if (d <= GAUGE) {
-			out.set(x, level, z, LineMaterials.BALLAST);
+			carry(i, x, level, z, LineMaterials.BALLAST);
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 			return;
 		}
-		out.set(x, level, z, LineMaterials.cess(Cover.cess(x, z, snow[i])));
+		carry(i, x, level, z, LineMaterials.cess(Cover.cess(x, z, snow[i])));
 		snow(i, x, level, z);
 	}
 
@@ -454,19 +454,19 @@ final class TrackBuilder {
 	 * is ground to stand on, piers.
 	 */
 	private void underbridge(int i, int x, int y, int z, Stone stone, List<Integer> gauge) {
-		out.set(x, y - 3, z, stone.block());
-		out.set(x, y - 2, z, stone.block());
+		carry(i, x, y - 3, z, stone.block());
+		carry(i, x, y - 2, z, stone.block());
 		if (dist[i] <= GAUGE) {
-			out.set(x, y - 1, z, LineMaterials.BALLAST);
+			carry(i, x, y - 1, z, LineMaterials.BALLAST);
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 		} else {
-			out.set(x, y - 1, z, stone.block());
+			carry(i, x, y - 1, z, stone.block());
 			if (railing(i, y + 1))
 				out.setConnected(x, y, z, stone.wall());
 		}
 		if (ground[i] != NONE && spanPosition(i, UNDERBRIDGE_SPAN) < 2)
 			for (int yy = y - 4; yy > ground[i]; yy--)
-				out.set(x, yy, z, stone.block());
+				carry(i, x, yy, z, stone.block());
 	}
 
 	/**
@@ -608,7 +608,7 @@ final class TrackBuilder {
 			out.set(x, y + CLEARANCE + 1, z, LineMaterials.stone(style[i]).block());
 			wallOff(i, x, z, sky[i]);
 		} else
-			open(i, x, z, y, false);
+			open(i, x, z, Math.min(y, gaugeFloor(i)), false);
 		if (d <= GAUGE)
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 		switch (bridgeStyle(i)) {
@@ -632,9 +632,9 @@ final class TrackBuilder {
 	private void truss(int i, int x, int y, int z, double d) {
 		Direction.Axis along = axisAlong(i);
 		boolean post = spanPosition(i, 4) < slice[i];
-		out.set(x, y - 1, z, d <= CORE ? LineMaterials.DECK : LineMaterials.DECK_EDGE);
+		carry(i, x, y - 1, z, d <= CORE ? LineMaterials.DECK : LineMaterials.DECK_EDGE);
 		if (d > CORE && d <= GAUGE)
-			out.setConnected(x, y - 2, z, LineMaterials.girder(along, false));
+			carryConnected(i, x, y - 2, z, LineMaterials.girder(along, false));
 		if (railing(i, y + CLEARANCE + 1)) {
 			for (int yy = y; yy <= y + CLEARANCE; yy++)
 				if (post)
@@ -646,13 +646,13 @@ final class TrackBuilder {
 			out.setConnected(x, y + CLEARANCE + 2, z, LineMaterials.girder(across(along), false));
 		if (spanPosition(i, 24) < 2 && ground[i] != NONE && d <= GAUGE)
 			for (int yy = y - 3; yy > ground[i]; yy--)
-				out.set(x, yy, z, LineMaterials.CASING);
+				carry(i, x, yy, z, LineMaterials.CASING);
 	}
 
 	/** A masonry viaduct of tall piers and round arches between them, with parapets. */
 	private void arch(int i, int x, int y, int z) {
 		Stone m = LineMaterials.stone(style[i]);
-		out.set(x, y - 1, z, m.block());
+		carry(i, x, y - 1, z, m.block());
 		if (railing(i, y + 1))
 			out.setConnected(x, y, z, m.wall());
 		if (ground[i] == NONE)
@@ -669,34 +669,34 @@ final class TrackBuilder {
 			bottom = y - 3 - (int) Math.round(radius - Math.sqrt(Math.max(0, radius * radius - c * c)));
 		}
 		for (int yy = y - 2; yy >= Math.max(bottom, ground[i] + 1); yy--)
-			out.set(x, yy, z, m.block());
+			carry(i, x, yy, z, m.block());
 	}
 
 	/** A deck on Create girders with railings of andesite bars, carried by girder towers. */
 	private void steel(int i, int x, int y, int z, double d) {
 		boolean pier = spanPosition(i, 16) < slice[i];
-		out.set(x, y - 1, z, d <= CORE ? LineMaterials.DECK : LineMaterials.DECK_EDGE);
+		carry(i, x, y - 1, z, d <= CORE ? LineMaterials.DECK : LineMaterials.DECK_EDGE);
 		if (railing(i, y + 1))
 			out.setConnected(x, y, z, LineMaterials.BARS);
 		Direction.Axis along = axisAlong(i);
 		if (d > CORE && d <= GAUGE)
-			out.setConnected(x, y - 2, z, along == null ? LineMaterials.CASING : LineMaterials.girder(along, false));
+			carryConnected(i, x, y - 2, z, along == null ? LineMaterials.CASING : LineMaterials.girder(along, false));
 		if (!pier || ground[i] == NONE)
 			return;
 		if (d > CORE && d <= GAUGE) {
 			for (int yy = y - 3; yy > ground[i]; yy--)
-				out.setConnected(x, yy, z, LineMaterials.girder(Direction.Axis.Y,
+				carryConnected(i, x, yy, z, LineMaterials.girder(Direction.Axis.Y,
 					out.get(x, yy, z).getFluidState().isSourceOfType(Fluids.WATER)));
-			out.set(x, ground[i] + 1, z, LineMaterials.CASING);
+			carry(i, x, ground[i] + 1, z, LineMaterials.CASING);
 		} else if (d <= CORE)
-			out.setConnected(x, y - 2, z, along == null ? LineMaterials.CASING
+			carryConnected(i, x, y - 2, z, along == null ? LineMaterials.CASING
 				: LineMaterials.girder(across(along), false));
 	}
 
 	/** A masonry viaduct: parapets at the edges, piers with arches between them. */
 	private void stone(int i, int x, int y, int z) {
 		Stone m = LineMaterials.stone(style[i]);
-		out.set(x, y - 1, z, m.block());
+		carry(i, x, y - 1, z, m.block());
 		if (railing(i, y + 1))
 			out.setConnected(x, y, z, m.wall());
 		if (ground[i] == NONE)
@@ -711,22 +711,22 @@ final class TrackBuilder {
 			bottom = y - 2 - (int) Math.round(4 * (1 - Math.sin(Math.PI * u)));
 		}
 		for (int yy = y - 2; yy >= Math.max(bottom, ground[i] + 1); yy--)
-			out.set(x, yy, z, m.block());
+			carry(i, x, yy, z, m.block());
 	}
 
 	/** A timber trestle: plank deck, fence railings, log bents; over lava the bents are masonry, which does not burn. */
 	private void timber(int i, int x, int y, int z, double d) {
-		out.set(x, y - 1, z, d <= GAUGE ? LineMaterials.PLANKS : LineMaterials.TIMBER);
+		carry(i, x, y - 1, z, d <= GAUGE ? LineMaterials.PLANKS : LineMaterials.TIMBER);
 		if (railing(i, y + 1))
 			out.setConnected(x, y, z, LineMaterials.FENCE);
 		boolean bent = spanPosition(i, 8) < slice[i];
 		if (!bent || ground[i] == NONE)
 			return;
 		if (d <= CORE)
-			out.set(x, y - 2, z, LineMaterials.PLANKS);
+			carry(i, x, y - 2, z, LineMaterials.PLANKS);
 		else if (d <= SIDE)
 			for (int yy = y - 2; yy > ground[i]; yy--)
-				out.set(x, yy, z, lava[i] ? LineMaterials.stone(style[i]).block() : LineMaterials.TIMBER);
+				carry(i, x, yy, z, lava[i] ? LineMaterials.stone(style[i]).block() : LineMaterials.TIMBER);
 	}
 
 	// ---- tunnels ----------------------------------------------------------------------------------------------------
@@ -744,7 +744,8 @@ final class TrackBuilder {
 			return;
 		}
 		int crown = d <= GAUGE ? y + TUNNEL_CLEARANCE : y + TUNNEL_CLEARANCE - 1;
-		out.set(x, y - 1, z, d <= CORE && ChunkWriter.isGround(out.get(x, y - 2, z)) ? LineMaterials.BALLAST : m.block());
+		carry(i, x, y - 1, z,
+			d <= CORE && ChunkWriter.isGround(out.get(x, y - 2, z)) ? LineMaterials.BALLAST : m.block());
 		for (int yy = y; yy <= crown; yy++)
 			if (!out.get(x, yy, z).isAir())
 				out.set(x, yy, z, AIR);
@@ -757,8 +758,9 @@ final class TrackBuilder {
 	}
 
 	/**
-	 * Records the columns beside the gauge from which a whole block would still reach into it with a corner, with the
-	 * gauge of each path they reach: the runtime sweeps what trees of neighbouring chunks grow into them as well.
+	 * Records the columns beside the gauge from which a whole block would still reach into it with a corner, and those
+	 * in the gauge of a path other than their nearest, with the gauge of each path they reach: the runtime sweeps what
+	 * trees of neighbouring chunks grow into them as well.
 	 */
 	private void reach(List<Integer> gauge) {
 		for (int lz = 0; lz < 16; lz++)
@@ -769,7 +771,7 @@ final class TrackBuilder {
 					if (s == null)
 						continue;
 					double d = Math.sqrt(pathDist[p][i]);
-					if (d > GAUGE && !Grading.clears(d, Chainage.slice(s[4], s[5]), 0.5))
+					if ((d > GAUGE || s != point[i]) && !Grading.clears(d, Chainage.slice(s[4], s[5]), 0.5))
 						gauge.add(RailChunkData.gaugeColumn(lx, lz, (int) Math.floor(s[1] + 1e-4) + 1, CLEARANCE - 1));
 				}
 			}
@@ -822,6 +824,31 @@ final class TrackBuilder {
 		return true;
 	}
 
+	/**
+	 * The lowest row of the gauge of any path that a whole block in column i would reach into: a column is opened down
+	 * to it even where a higher track lies nearer and decides the column.
+	 */
+	private int gaugeFloor(int i) {
+		int floor = Integer.MAX_VALUE;
+		for (int p = 0; p < paths.size(); p++) {
+			double[] s = pathPoint[p][i];
+			if (s != null && !Grading.clears(Math.sqrt(pathDist[p][i]), Chainage.slice(s[4], s[5]), 0.5))
+				floor = Math.min(floor, (int) Math.floor(s[1] + 1e-4) + 1);
+		}
+		return floor;
+	}
+
+	/** Sets a whole block of a bed, a fill, a deck or a pier, unless it would stand in the gauge of another track. */
+	private void carry(int i, int x, int y, int z, BlockState state) {
+		if (clear(i, y, y, 0.5))
+			out.set(x, y, z, state);
+	}
+
+	private void carryConnected(int i, int x, int y, int z, BlockState state) {
+		if (clear(i, y, y, 0.5))
+			out.setConnected(x, y, z, state);
+	}
+
 	/** Whether column i carries the railing of its bridge, which stands from the track up to row {@code top}. */
 	private boolean railing(int i, int top) {
 		return Grading.railing(dist[i], slice[i]) && clear(i, trackY[i], top, Grading.POST);
@@ -860,7 +887,7 @@ final class TrackBuilder {
 				int y = trackY[i];
 				BlockState slab = LineMaterials.slabOn(out.get(x, y - 1, z), LineMaterials.stone(style[i]));
 				if (slab != null && out.get(x, y, z).isAir())
-					out.set(x, y, z, slab);
+					carry(i, x, y, z, slab);
 			}
 	}
 
