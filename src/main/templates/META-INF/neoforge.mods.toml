@@ -1,13 +1,20 @@
 modLoader = "javafml"
 loaderVersion = "[1,)"
 license = "All Rights Reserved"
+issueTrackerURL = "https://github.com/BruntyLeHoosk/create-railgen/issues"
 
 [[mods]]
 modId = "${mod_id}"
 version = "${mod_version}"
 displayName = "${mod_name}"
+displayURL = "https://github.com/BruntyLeHoosk/create-railgen"
+authors = "BruntyLeHoosk"
 description = '''
-Generates a connected, terrain-aware Create railway network with stations, bridges and tunnels as the world generates.
+Generates a connected Create railway network while the world generates.
+
+Stations of five kinds, from country halts to great terminals, stand about a kilometre apart wherever the land allows, each built in a style picked from its biome. Routes join every station to its neighbours, following valleys over embankments, cuttings, bridges and tunnels. The track is ordinary Create track, so trains can run on it straight away, and the mod runs regional trains and the Colossus express on the network near the spawn.
+
+Press N for a map of the planned network with stations, lines, trains and journeys, and use /railgen to find stations and plan journeys in chat.
 '''
 
 [[mixins]]
