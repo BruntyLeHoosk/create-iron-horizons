@@ -85,8 +85,8 @@ public final class NetworkQueries {
 	private static final int[] MARGINS = { 1, 2, 4 };
 
 	/**
-	 * The shortest journey between two stations. Every route in the search area is planned at once, on all cores,
-	 * before the search, and the area widens when no way is found; the future fails with {@link TooFar} beyond
+	 * The shortest journey between two stations. Every route in the search area is planned at once, on the planning
+	 * threads, before the search, and the area widens when no way is found; the future fails with {@link TooFar} beyond
 	 * {@link Journeys#MAX_CELLS} and holds null where no way joins them.
 	 */
 	public static CompletableFuture<Journeys.Journey> journey(NetworkPlan plan, Hub from, Hub to) {

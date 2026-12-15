@@ -45,6 +45,7 @@ public final class PlanAhead {
 	private static final int SPARED_CORES = 2;
 	/** The most planning threads, however many cores there are. */
 	private static final int MAX_THREADS = 8;
+	private static final int THREADS = threads(Runtime.getRuntime().availableProcessors());
 
 	private static final Set<Long> requested = ConcurrentHashMap.newKeySet();
 	private static ExecutorService pool;
@@ -115,6 +116,15 @@ public final class PlanAhead {
 		}
 	}
 
+	/** How many planning threads there are, for those who share them out. */
+	public static int threads() {
+		return THREADS;
+	}
+
+	static int threads(int cores) {
+		return Math.clamp(cores - SPARED_CORES, 1, MAX_THREADS);
+	}
+
 	/** The planning threads, for other planning that should run beside the server too: maps, journeys, look-ups. */
 	public static synchronized Executor executor() {
 		return pool();
@@ -130,8 +140,7 @@ public final class PlanAhead {
 	private static ExecutorService pool() {
 		if (pool == null) {
 			AtomicInteger count = new AtomicInteger();
-			int threads = Math.clamp(Runtime.getRuntime().availableProcessors() - SPARED_CORES, 1, MAX_THREADS);
-			pool = Executors.newFixedThreadPool(threads, task -> {
+			pool = Executors.newFixedThreadPool(THREADS, task -> {
 				Thread thread = new Thread(task, "railgen-planner-" + count.incrementAndGet());
 				thread.setDaemon(true);
 				thread.setPriority(Thread.NORM_PRIORITY - 1);

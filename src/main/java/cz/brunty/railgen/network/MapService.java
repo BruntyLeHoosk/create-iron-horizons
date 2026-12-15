@@ -44,7 +44,7 @@ public final class MapService {
 	 */
 	public static final int MAX_CELLS_AWAY = 32;
 	/** Planning threads the map may use at once; the others stay free for world generation. */
-	private static final int SHARE = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+	private static final int SHARE = Math.max(1, PlanAhead.threads() / 2);
 	/** Map tasks of all players together that may wait for a planning thread. */
 	private static final int MAX_WAITING = 4096;
 
