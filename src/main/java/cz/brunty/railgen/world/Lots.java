@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.MangroveRootsBlock;
 import net.minecraft.world.level.block.SnowyDirtBlock;
 import net.minecraft.world.level.block.SugarCaneBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.neoforge.common.Tags;
@@ -111,6 +112,15 @@ final class Lots {
 					blend(lot, x, z, st);
 				if (d > 0 && d <= reach)
 					seal(lot, x, z, st);
+			}
+		// once every cut in this chunk is made, so that a vine knows whether the leaves beside it are still there
+		for (int x = Math.max(lot.x0() - reach, out.chunk.getMinBlockX()); x <= Math.min(lot.x1() + reach,
+			out.chunk.getMaxBlockX()); x++)
+			for (int z = Math.max(lot.z0() - reach, out.chunk.getMinBlockZ()); z <= Math.min(lot.z1() + reach,
+				out.chunk.getMaxBlockZ()); z++) {
+				double d = lot.distance(x, z);
+				if (d > 0 && d <= lot.band())
+					dropLooseVines(lot, x, z);
 			}
 	}
 
@@ -225,6 +235,36 @@ final class Lots {
 				LeavesBlock.DISTANCE) >= toLot && !logWithin(lot, x, yy, z, state.getValue(LeavesBlock.DISTANCE)))
 				out.set(x, yy, z, AIR);
 		}
+	}
+
+	/**
+	 * Takes away the vines over the column that hung on leaves the levelling took away, from the top down, so that a
+	 * vine hanging from a vine that goes goes too. One held by a block in the next chunk stays.
+	 */
+	private void dropLooseVines(LotShape lot, int x, int z) {
+		int top = out.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+		for (int yy = top - 1; yy >= lot.y(); yy--) {
+			BlockState state = out.get(x, yy, z);
+			if (state.is(Blocks.VINE) && !held(x, yy, z, state))
+				out.set(x, yy, z, AIR);
+		}
+	}
+
+	private boolean held(int x, int y, int z, BlockState vine) {
+		BlockState above = out.get(x, y + 1, z);
+		if (above.is(Blocks.VINE) || vine.getValue(VineBlock.UP) && !above.isAir())
+			return true;
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			if (!vine.getValue(VineBlock.getPropertyForFace(side)))
+				continue;
+			int nx = x + side.getStepX(), nz = z + side.getStepZ();
+			if (!out.contains(nx, nz))
+				return true;
+			BlockState beside = out.get(nx, y, nz);
+			if (!beside.isAir() && !beside.is(Blocks.VINE))
+				return true;
+		}
+		return false;
 	}
 
 	/** Whether a log stands within {@code reach} steps of the position in this chunk, outside the lot. */
