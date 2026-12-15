@@ -19,7 +19,7 @@ import net.minecraft.world.level.saveddata.SavedData;
  */
 public final class GraphedChunks extends SavedData {
 
-	static final String ID = "create_railgen_graphed_chunks";
+	public static final String ID = "create_railgen_graphed_chunks";
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
 
 	private final LongOpenHashSet chunks;

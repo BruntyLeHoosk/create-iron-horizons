@@ -56,7 +56,7 @@ class PlanQueriesTest {
 
 	@Test
 	void locateFindsTheNearestStationOfThatName() {
-		NetworkPlan plan = new NetworkPlan(77L, new SyntheticTerrain(18));
+		NetworkPlan plan = new NetworkPlan(77L, new SyntheticTerrain(18), PlanRules.NEWEST);
 		Hub hub = null;
 		for (int cx = 0; cx < 3 && hub == null; cx++)
 			for (int cz = 0; cz < 3 && hub == null; cz++)
@@ -70,7 +70,7 @@ class PlanQueriesTest {
 
 	@Test
 	void journeyFollowsPlannedRoutes() {
-		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
 		Hub from = null;
 		Hub to = null;
 		for (int cx = 0; cx < 3; cx++)
@@ -99,7 +99,7 @@ class PlanQueriesTest {
 
 	@Test
 	void summaryMeasuresTheRoute() {
-		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24));
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
 		Route route = plan.route(0, 0, Dir.E);
 		assertNotNull(route);
 		RouteSummary summary = RouteSummary.of(route);
