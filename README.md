@@ -20,11 +20,14 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
   station; names are unique and say what kind of station it is.
 - **Routes** connect every station to its neighbours east, west, north and south. They follow valleys and avoid
   lakes where they can (A* over the generator's terrain), climb with gentle ramps, and turn with 45° curves.
-- **Engineering** around the track: ballast on embankments, cuttings, and five kinds of bridge picked per
-  route: steel trestles of Create girders with andesite railings, through truss bridges with cross bracing on
-  casing piers, masonry viaducts, tall viaducts of round arches, and timber trestles. Tunnels are vaulted, with
-  portals, lined in the route's masonry and lit on some routes. Water and sand next to the cleared gauge are sealed off, and trees
-  along the line are felled.
+- **Engineering** around the track: a ballast bed with a cess beside it, on embankments with sloped sides and in
+  cuttings open to the sky whose sides slope up to the ground, steeper in rock. The slopes are covered again with
+  the ground they were made in (grass, sand, snow, terracotta), soil that would stand too high gets a retaining
+  wall of the route's masonry, and a cave under the bed is crossed on a small masonry bridge. Five kinds of bridge
+  are picked per route: steel trestles of Create girders with andesite railings, through truss bridges with cross
+  bracing on casing piers, masonry viaducts, tall viaducts of round arches, and timber trestles. Tunnels are
+  vaulted, with portals, lined in the route's masonry and lit on some routes. Water and lava the works would let
+  out are walled off, and trees along the line are felled.
 - **Along the line**: lineman's huts and abandoned buildings in varied materials, and derelict sidings, with
   loot.
 - The track is ordinary Create track. It joins Create's train graph as chunks load, so trains can run on it right
@@ -101,8 +104,10 @@ Names of stations complete with Tab. Station names in chat show their kind on ho
 - `/railgen trains` – the trains the mod runs, their lines and where they are.
 - `/railgen stats` (operator) – what the planner and the graph builder are doing.
 - `/railgen selftest [repair]` (operator) – generates the station nearest to spawn with its routes, checks every
-  track block, the curves, that the stations are connected on Create's graph and named, and writes route maps into
-  `railgen-selftest/` in the server directory.
+  track block, the curves, that the stations are connected on Create's graph and named, and how each route sits
+  in the terrain: nothing in the loading gauge, no hill left hanging over open track, no raw face beside the cess,
+  no girder standing dry in water, no railing post left unjoined. It writes route maps and sheets of
+  cross-sections into `railgen-selftest/` in the server directory.
 
 ## Development
 
