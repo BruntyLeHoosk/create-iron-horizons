@@ -16,11 +16,11 @@ final class Grading {
 	static final double TOE = 5.5;
 	/** The earthworks end here. */
 	static final double CORRIDOR = 9.5;
-	/** Ground higher than this above its cut level is not opened: over the track it is roofed, beside it it stays. */
+	/** Ground higher than this above the formation is not opened: over the track it is roofed, beside it it stays. */
 	static final int MAX_CUT = 14;
 	/** A deeper gap is not filled: under the track it is bridged, beside it it stays. */
 	static final int MAX_FILL = 8;
-	/** Soil left standing higher than this at the outer edge of a cutting is held by a retaining wall. */
+	/** Soil left standing higher than this beside a cutting is held by a retaining wall. */
 	static final int MAX_FACE = 3;
 	/** Tallest retaining wall. */
 	static final int WALL_HEIGHT = 6;
@@ -51,17 +51,18 @@ final class Grading {
 		return rock ? 2 * steps : steps;
 	}
 
-	/** The height a column of natural height {@code ground} ends up with. */
-	static int grade(double d, int ground, boolean rock) {
-		return Math.max(fillLevel(d), Math.min(cutLevel(d, rock), ground));
+	/** Whether a column of natural height {@code ground} stands too high to be opened. */
+	static boolean capped(int ground) {
+		return ground > MAX_CUT;
 	}
 
 	/**
-	 * Whether a column of the outermost ring of a cutting in soil stays behind a retaining wall instead of being
-	 * cut: the slope cannot go on there, and the soil beyond it would be left as a tall bare face.
+	 * Whether a column in soil stays behind a retaining wall instead of being cut: in the outermost ring of a
+	 * cutting, where the slope cannot go on, and where the ground stands too high to be opened. Either way the soil
+	 * would be left as a tall bare face.
 	 */
 	static boolean retained(double d, int ground, boolean rock) {
-		return !rock && d > CORRIDOR - 1 && d <= CORRIDOR && ground - cutLevel(d, false) > MAX_FACE;
+		return !rock && ground - cutLevel(d, false) > MAX_FACE && (d > CORRIDOR - 1 && d <= CORRIDOR || capped(ground));
 	}
 
 	/** The top of the retaining wall of a column of natural height {@code ground}; its foot is the cut level. */

@@ -346,20 +346,38 @@ final class TrackBuilder {
 
 	/**
 	 * Leaves left beside a felled tree take their distance to a trunk afresh when the chunk loads; the crown that
-	 * lost its trunk then decays instead of hanging over the line for ever.
+	 * lost its trunk then decays instead of hanging over the line for ever. A tree felled in the next chunk is not
+	 * seen from here, so at the edge of the chunk the leaves beside every column the plan opens there are woken.
 	 */
 	private void wakeLeaves() {
 		LongOpenHashSet woken = new LongOpenHashSet();
 		for (int k = 0; k < felled.size(); k++) {
 			long at = felled.getLong(k);
-			for (Direction side : Direction.values()) {
-				int x = BlockPos.getX(at) + side.getStepX();
-				int y = BlockPos.getY(at) + side.getStepY();
-				int z = BlockPos.getZ(at) + side.getStepZ();
-				if (out.contains(x, y, z) && out.get(x, y, z).is(BlockTags.LEAVES) && woken.add(BlockPos.asLong(x, y, z)))
-					out.updateOnLoad(x, y, z);
-			}
+			for (Direction side : Direction.values())
+				wake(BlockPos.getX(at) + side.getStepX(), BlockPos.getY(at) + side.getStepY(),
+					BlockPos.getZ(at) + side.getStepZ(), woken);
 		}
+		for (int edge = 0; edge < 16; edge++) {
+			wakeBeside(cell(edge, 0), -GRID, woken);
+			wakeBeside(cell(edge, 15), GRID, woken);
+			wakeBeside(cell(0, edge), -1, woken);
+			wakeBeside(cell(15, edge), 1, woken);
+		}
+	}
+
+	private void wakeBeside(int i, int outward, LongOpenHashSet woken) {
+		if (openTo(i + outward) == Integer.MAX_VALUE)
+			return;
+		int x = x(i);
+		int z = z(i);
+		int trunk = out.top(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+		for (int yy = out.top(Heightmap.Types.WORLD_SURFACE, x, z); yy > trunk; yy--)
+			wake(x, yy, z, woken);
+	}
+
+	private void wake(int x, int y, int z, LongOpenHashSet woken) {
+		if (out.contains(x, y, z) && out.get(x, y, z).is(BlockTags.LEAVES) && woken.add(BlockPos.asLong(x, y, z)))
+			out.updateOnLoad(x, y, z);
 	}
 
 	/**
@@ -367,7 +385,7 @@ final class TrackBuilder {
 	 * sky, or water or lava lies over it.
 	 */
 	private boolean roofed(int i) {
-		return top[i] != NONE && top[i] - (trackY[i] - 1) > Grading.MAX_CUT || dam[i] > trackY[i] + TUNNEL_CLEARANCE;
+		return top[i] != NONE && Grading.capped(top[i] - (trackY[i] - 1)) || dam[i] > trackY[i] + TUNNEL_CLEARANCE;
 	}
 
 	// ---- open ground ------------------------------------------------------------------------------------------------
@@ -443,14 +461,24 @@ final class TrackBuilder {
 		if (natural != NONE && natural > soilCut) {
 			boolean rock = !LineMaterials.soil(out.get(x, soilCut, z));
 			int level = formation + Grading.cutLevel(d, rock);
-			if (natural - level > Grading.MAX_CUT || natural <= level)
+			boolean capped = Grading.capped(natural - formation);
+			BlockState stone = LineMaterials.stone(style[i]).block();
+			if (natural <= level)
 				fellBeside(i, x, z);
+			else if (capped && d <= TUNNEL_WALL)
+				// the wall of the gallery beside it, or of a cutting whose side stands too high to be opened
+				for (int yy = formation; yy <= formation + TUNNEL_CLEARANCE; yy++)
+					out.set(x, yy, z, stone);
 			else if (Grading.retained(d, natural - formation, rock))
 				for (int yy = soilCut; yy <= formation + Grading.wallTop(d, natural - formation); yy++)
-					out.set(x, yy, z, LineMaterials.stone(style[i]).block());
-			else if (dam[i] > level)
+					out.set(x, yy, z, stone);
+			else if (dam[i] > level) {
+				// what holds water or lava back stays, as a wall
 				open(i, x, z, dam[i] + 1, false);
-			else {
+				for (int yy = level + 1; yy < dam[i]; yy++)
+					if (LineMaterials.ground(out.get(x, yy, z)))
+						out.set(x, yy, z, stone);
+			} else if (!capped) {
 				open(i, x, z, level + 1, false);
 				surface(i, x, level, z, true);
 			}

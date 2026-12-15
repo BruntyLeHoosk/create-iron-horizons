@@ -39,24 +39,22 @@ class GradingTest {
 	}
 
 	@Test
-	void onlyGroundOutsideTheProfileIsMoved() {
-		assertEquals(1, Grading.grade(5, 1, false), "ground between the two levels stays");
-		assertEquals(-3, Grading.grade(5, -3, false));
-		assertEquals(2, Grading.grade(5, 10, false), "a hill is cut down to the side of the cutting");
-		assertEquals(4, Grading.grade(5, 10, true), "rock stands steeper");
-		assertEquals(-3, Grading.grade(5, -10, false), "a hollow is filled up to the slope");
-		assertEquals(0, Grading.grade(1, 7, false), "the ballast is level");
-		assertEquals(0, Grading.grade(1, -7, false));
-	}
-
-	@Test
 	void tallSoilAtTheEdgeOfACuttingIsRetained() {
 		assertTrue(Grading.retained(9, 10, false));
 		assertFalse(Grading.retained(9, 9, false), "a face of three blocks is left to stand");
 		assertFalse(Grading.retained(9, 20, true), "rock needs no wall");
-		assertFalse(Grading.retained(8, 20, false), "inside the outermost ring the slope goes on");
+		assertFalse(Grading.retained(8, 14, false), "inside the outermost ring the slope goes on");
 		assertEquals(10, Grading.wallTop(9, 10));
 		assertEquals(12, Grading.wallTop(9, 20), "a wall is at most six blocks tall");
+	}
+
+	@Test
+	void groundTooHighToOpenStaysBehindAWall() {
+		assertFalse(Grading.capped(Grading.MAX_CUT));
+		assertTrue(Grading.capped(Grading.MAX_CUT + 1));
+		assertTrue(Grading.retained(6, Grading.MAX_CUT + 1, false), "soil that is not opened is not left bare");
+		assertFalse(Grading.retained(6, Grading.MAX_CUT + 1, true));
+		assertEquals(3 + Grading.WALL_HEIGHT, Grading.wallTop(6, Grading.MAX_CUT + 1));
 	}
 
 	@Test
