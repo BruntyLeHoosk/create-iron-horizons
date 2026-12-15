@@ -94,6 +94,17 @@ class GradingTest {
 	}
 
 	@Test
+	void aPierBesideAnotherTrackClearsItsGaugeOnlyBelowOrAboveIt() {
+		double diagonal = Math.sqrt(2);
+		assertTrue(Grading.clears(3, 1, 0.5, 0, -1, 8), "the pier of a portal beside its own straight track");
+		assertFalse(Grading.clears(3, diagonal, 0.5, 0, -1, 8), "the same pier beside a track leaving on a diagonal");
+		assertTrue(Grading.clears(3, diagonal, 0.5, 0, -1, 0), "the row of the track's bottom lies below its gauge");
+		assertFalse(Grading.clears(3, diagonal, 0.5, 0, Grading.HEADROOM, 8), "a tunnel's gauge reaches its crown");
+		assertTrue(Grading.clears(3, diagonal, 0.5, 0, Grading.HEADROOM + 1, 8), "the lintel above it");
+		assertTrue(Grading.clears(3, diagonal, 0.5, 10, -1, 8), "a track crossing above on a bridge");
+	}
+
+	@Test
 	void groundTooHighToOpenStaysBehindAWall() {
 		assertFalse(Grading.capped(Grading.MAX_CUT));
 		assertTrue(Grading.capped(Grading.MAX_CUT + 1));

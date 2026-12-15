@@ -54,7 +54,7 @@ final class TrackBuilder {
 
 	/** Air kept above the bottom of the track outside tunnels: room for Create trains. */
 	static final int CLEARANCE = 5;
-	static final int TUNNEL_CLEARANCE = 6;
+	static final int TUNNEL_CLEARANCE = Grading.HEADROOM;
 	static final double CORE = 1.5;
 	static final double GAUGE = Grading.GAUGE;
 	static final double SIDE = Grading.CESS;
@@ -89,6 +89,9 @@ final class TrackBuilder {
 	private final int baseZ;
 	private final double[] dist = new double[GRID * GRID];
 	private final double[][] point = new double[GRID * GRID][];
+	/** For each path, the squared distance from every column to its nearest point, and that point. */
+	private final double[][] pathDist;
+	private final double[][][] pathPoint;
 	private final int[] style = new int[GRID * GRID];
 	private final int[] trackY = new int[GRID * GRID];
 	private final double[] lift = new double[GRID * GRID];
@@ -108,6 +111,8 @@ final class TrackBuilder {
 	TrackBuilder(ChunkWriter out, List<PathModel> paths) {
 		this.out = out;
 		this.paths = paths;
+		this.pathDist = new double[paths.size()][GRID * GRID];
+		this.pathPoint = new double[paths.size()][GRID * GRID][];
 		this.baseX = out.chunk.getMinBlockX();
 		this.baseZ = out.chunk.getMinBlockZ();
 	}
@@ -157,7 +162,10 @@ final class TrackBuilder {
 	private boolean measure() {
 		Arrays.fill(dist, FAR);
 		boolean any = false;
-		for (PathModel path : paths)
+		for (int p = 0; p < paths.size(); p++) {
+			PathModel path = paths.get(p);
+			double[] own = pathDist[p];
+			Arrays.fill(own, FAR);
 			for (int index : path.samplesNear(out.chunk)) {
 				double[] s = path.sample(index);
 				int x0 = Math.max(baseX - MARGIN, (int) Math.floor(s[0] - Grading.CORRIDOR));
@@ -170,7 +178,13 @@ final class TrackBuilder {
 						double dx = x + 0.5 - s[0];
 						double squared = dx * dx + dz * dz;
 						int i = cell(x - baseX, z - baseZ);
-						if (squared > CORRIDOR_SQUARED || squared >= dist[i])
+						if (squared > CORRIDOR_SQUARED)
+							continue;
+						if (squared < own[i]) {
+							own[i] = squared;
+							pathPoint[p][i] = s;
+						}
+						if (squared >= dist[i])
 							continue;
 						dist[i] = squared;
 						point[i] = s;
@@ -179,6 +193,7 @@ final class TrackBuilder {
 					}
 				}
 			}
+		}
 		if (!any)
 			return false;
 		boolean unplanned = false;
@@ -445,7 +460,7 @@ final class TrackBuilder {
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 		} else {
 			out.set(x, y - 1, z, stone.block());
-			if (Grading.railing(dist[i], slice[i]))
+			if (railing(i, y + 1))
 				out.setConnected(x, y, z, stone.wall());
 		}
 		if (ground[i] != NONE && spanPosition(i, UNDERBRIDGE_SPAN) < 2)
@@ -603,8 +618,8 @@ final class TrackBuilder {
 			else
 				truss(i, x, y, z, d);
 		}
-		case STONE -> stone(i, x, y, z, d);
-		case ARCH -> arch(i, x, y, z, d);
+		case STONE -> stone(i, x, y, z);
+		case ARCH -> arch(i, x, y, z);
 		case TIMBER -> timber(i, x, y, z, d);
 		}
 	}
@@ -619,7 +634,7 @@ final class TrackBuilder {
 		out.set(x, y - 1, z, d <= CORE ? LineMaterials.DECK : LineMaterials.DECK_EDGE);
 		if (d > CORE && d <= GAUGE)
 			out.setConnected(x, y - 2, z, LineMaterials.girder(along, false));
-		if (Grading.railing(d, slice[i])) {
+		if (railing(i, y + CLEARANCE + 1)) {
 			for (int yy = y; yy <= y + CLEARANCE; yy++)
 				if (post)
 					out.setConnected(x, yy, z, LineMaterials.girder(Direction.Axis.Y, false));
@@ -634,10 +649,10 @@ final class TrackBuilder {
 	}
 
 	/** A masonry viaduct of tall piers and round arches between them, with parapets. */
-	private void arch(int i, int x, int y, int z, double d) {
+	private void arch(int i, int x, int y, int z) {
 		Stone m = LineMaterials.stone(style[i]);
 		out.set(x, y - 1, z, m.block());
-		if (Grading.railing(d, slice[i]))
+		if (railing(i, y + 1))
 			out.setConnected(x, y, z, m.wall());
 		if (ground[i] == NONE)
 			return;
@@ -660,7 +675,7 @@ final class TrackBuilder {
 	private void steel(int i, int x, int y, int z, double d) {
 		boolean pier = spanPosition(i, 16) < slice[i];
 		out.set(x, y - 1, z, d <= CORE ? LineMaterials.DECK : LineMaterials.DECK_EDGE);
-		if (Grading.railing(d, slice[i]))
+		if (railing(i, y + 1))
 			out.setConnected(x, y, z, LineMaterials.BARS);
 		Direction.Axis along = axisAlong(i);
 		if (d > CORE && d <= GAUGE)
@@ -678,10 +693,10 @@ final class TrackBuilder {
 	}
 
 	/** A masonry viaduct: parapets at the edges, piers with arches between them. */
-	private void stone(int i, int x, int y, int z, double d) {
+	private void stone(int i, int x, int y, int z) {
 		Stone m = LineMaterials.stone(style[i]);
 		out.set(x, y - 1, z, m.block());
-		if (Grading.railing(d, slice[i]))
+		if (railing(i, y + 1))
 			out.setConnected(x, y, z, m.wall());
 		if (ground[i] == NONE)
 			return;
@@ -701,7 +716,7 @@ final class TrackBuilder {
 	/** A timber trestle: plank deck, fence railings, log bents; over lava the bents are masonry, which does not burn. */
 	private void timber(int i, int x, int y, int z, double d) {
 		out.set(x, y - 1, z, d <= GAUGE ? LineMaterials.PLANKS : LineMaterials.TIMBER);
-		if (Grading.railing(d, slice[i]))
+		if (railing(i, y + 1))
 			out.setConnected(x, y, z, LineMaterials.FENCE);
 		boolean bent = spanPosition(i, 8) < slice[i];
 		if (!bent || ground[i] == NONE)
@@ -736,13 +751,13 @@ final class TrackBuilder {
 		if (d <= GAUGE)
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, crown - y));
 		boolean lit = Math.floorMod(style[i] >> 8, 10) < 5;
-		if (lit && Grading.clears(d, slice[i], LANTERN) && spanPosition(i, LIGHT_SPACING) < slice[i])
+		if (lit && clear(i, crown, crown, LANTERN) && spanPosition(i, LIGHT_SPACING) < slice[i])
 			out.set(x, crown, z, LineMaterials.LAMP);
 	}
 
 	/**
 	 * Frames each tunnel mouth: open columns beside a tunnel column get masonry piers at the sides, where a whole
-	 * block stands clear of the gauge, and a lintel over the rest, level with the tunnel's crown.
+	 * block stands clear of the gauge of every track, and a lintel over the rest, level with the tunnel's crown.
 	 */
 	private void portals() {
 		for (int lz = 0; lz < 16; lz++)
@@ -753,9 +768,12 @@ final class TrackBuilder {
 				int x = x(i);
 				int z = z(i);
 				int y = trackY[i];
+				int top = y + TUNNEL_CLEARANCE + 2;
+				int from = clear(i, y - 1, top, 0.5) ? y - 1 : y + TUNNEL_CLEARANCE + 1;
+				if (!clear(i, from, top, 0.5))
+					continue;
 				BlockState stone = LineMaterials.stone(style[i]).block();
-				int from = Grading.clears(dist[i], slice[i], 0.5) ? y - 1 : y + TUNNEL_CLEARANCE + 1;
-				for (int yy = from; yy <= y + TUNNEL_CLEARANCE + 2; yy++)
+				for (int yy = from; yy <= top; yy++)
 					out.set(x, yy, z, stone);
 			}
 	}
@@ -768,6 +786,26 @@ final class TrackBuilder {
 	}
 
 	// ---- helpers ----------------------------------------------------------------------------------------------------
+
+	/**
+	 * Whether a piece reaching {@code half} from the centre of column i, in rows {@code from} to {@code to}, stays
+	 * outside the gauge of every path near the column, not only of the track it is built for: at a junction or in a
+	 * station another track can run within reach of it.
+	 */
+	private boolean clear(int i, int from, int to, double half) {
+		for (int p = 0; p < paths.size(); p++) {
+			double[] s = pathPoint[p][i];
+			if (s != null && !Grading.clears(Math.sqrt(pathDist[p][i]), Chainage.slice(s[4], s[5]), half,
+				(int) Math.floor(s[1] + 1e-4), from, to))
+				return false;
+		}
+		return true;
+	}
+
+	/** Whether column i carries the railing of its bridge, which stands from the track up to row {@code top}. */
+	private boolean railing(int i, int top) {
+		return Grading.railing(dist[i], slice[i]) && clear(i, trackY[i], top, Grading.POST);
+	}
 
 	/** Position within the repeating span of a bridge, in blocks of track from the last pier. */
 	private double spanPosition(int i, int spacing) {

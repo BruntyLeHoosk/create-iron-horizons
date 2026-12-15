@@ -10,6 +10,8 @@ final class Grading {
 
 	/** Half the width of the ballast, which is the loading gauge. */
 	static final double GAUGE = 2.5;
+	/** Rows of the gauge above the bottom of the track, as many as a tunnel keeps clear. */
+	static final int HEADROOM = 6;
 	/** The cess, the level strip beside the ballast, ends here and the slopes begin. */
 	static final double CESS = 3.5;
 	/** Where the slope of an embankment turns from one in one to one in two. */
@@ -95,6 +97,14 @@ final class Grading {
 	 */
 	static boolean clears(double d, double slice, double half) {
 		return d - half * slice >= GAUGE;
+	}
+
+	/**
+	 * Whether such a box, standing in rows {@code from} to {@code to}, stays outside the gauge of a track whose bottom
+	 * lies in row {@code track}: below the gauge, above it or beside it.
+	 */
+	static boolean clears(double d, double slice, double half, int track, int from, int to) {
+		return to <= track || from > track + HEADROOM || clears(d, slice, half);
 	}
 
 	/**
