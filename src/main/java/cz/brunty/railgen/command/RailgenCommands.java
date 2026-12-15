@@ -198,13 +198,13 @@ public final class RailgenCommands {
 	private static int stations(CommandContext<CommandSourceStack> ctx, int radius) {
 		CommandSourceStack source = ctx.getSource();
 		Vec3 at = overworld(source);
-		later(source, NetworkQueries.stationsAround(plan(source), at.x, at.z, radius), hubs -> {
+		double reach = (radius + 0.5) * NetworkPlan.CELL;
+		later(source, NetworkQueries.stationsWithin(plan(source), at.x, at.z, reach), hubs -> {
 			if (hubs.isEmpty()) {
 				source.sendFailure(Chat.bad("railgen.chat.no_station_nearby"));
 				return;
 			}
-			MutableComponent text = Chat.title("railgen.chat.stations.title", hubs.size(),
-				Chat.distance((radius + 0.5) * NetworkPlan.CELL));
+			MutableComponent text = Chat.title("railgen.chat.stations.title", hubs.size(), Chat.distance(reach));
 			int shown = 0;
 			for (Hub hub : hubs) {
 				if (shown++ == MAX_LISTED) {

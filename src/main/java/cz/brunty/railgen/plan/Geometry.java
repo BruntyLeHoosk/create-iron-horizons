@@ -2,7 +2,20 @@ package cz.brunty.railgen.plan;
 
 public final class Geometry {
 
-	private static final double TAN_PI_8 = Math.tan(Math.PI / 8);
+	/** By {@link StrictMath}: every curve length depends on it, and it must be the same on every machine. */
+	private static final double TAN_PI_8 = StrictMath.tan(Math.PI / 8);
+
+	private static final int RADII = Move.Radius.values().length;
+	/** A curve is as long wherever it lies, so its length is worked out once for each heading, side and radius. */
+	private static final double[] TURN_LENGTHS = new double[Dir.values().length * 2 * RADII];
+
+	static {
+		for (Dir dir : Dir.values())
+			for (int side = -1; side <= 1; side += 2)
+				for (Move.Radius radius : Move.Radius.values())
+					TURN_LENGTHS[(dir.ordinal() * 2 + (side + 1) / 2) * RADII + radius.ordinal()] = turnLength(new Cursor(0,
+						0, dir), new Move.Turn(side, radius));
+	}
 
 	private Geometry() {}
 
@@ -52,6 +65,11 @@ public final class Geometry {
 	public static double length(Cursor c, Move m) {
 		if (m instanceof Move.Straight s)
 			return s.steps() * c.dir().stepLength();
+		Move.Turn turn = (Move.Turn) m;
+		return TURN_LENGTHS[(c.dir().ordinal() * 2 + (turn.side() + 1) / 2) * RADII + turn.radius().ordinal()];
+	}
+
+	private static double turnLength(Cursor c, Move.Turn m) {
 		Cursor end = c.advance(m);
 		double[] tan = tangents(c, end);
 		if (tan == null)

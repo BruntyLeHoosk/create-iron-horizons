@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -96,16 +98,145 @@ class NetworkPlanTest {
 		}
 	}
 
+	/**
+	 * Chunks ask for the plan in any order and from any thread, and the terrain kept for a world is forgotten piece by
+	 * piece. None of that may change what is planned.
+	 */
 	@Test
-	void planIsDeterministic() {
-		NetworkPlan a = new NetworkPlan(99L, new SyntheticTerrain(18), PlanRules.NEWEST);
-		NetworkPlan b = new NetworkPlan(99L, new SyntheticTerrain(18), PlanRules.NEWEST);
-		Route ra = a.route(0, 0, Dir.E);
-		Route rb = b.route(0, 0, Dir.E);
-		assertNotNull(ra);
-		assertEquals(ra.layout().blocks(), rb.layout().blocks());
-		assertEquals(ra.layout().links(), rb.layout().links());
-		assertEquals(ra.huts(), rb.huts());
+	void planDoesNotDependOnOrderThreadsOrWhatTheLatticeStillKeeps() {
+		for (PlanRules rules : PlanRules.all()) {
+			String expected = PlanDigest.of(new NetworkPlan(99L, new SyntheticTerrain(18), rules), -2, -1, 0, 0);
+			NetworkPlan plan = new NetworkPlan(99L, new SyntheticTerrain(18), rules, 1);
+			List<Runnable> queries = new ArrayList<>();
+			for (int cx = 0; cx >= -2; cx--)
+				for (int cz = 0; cz >= -1; cz--) {
+					int x = cx, z = cz;
+					queries.add(() -> plan.hubPlan(x, z));
+					queries.add(() -> plan.route(x, z, Dir.S));
+					queries.add(() -> plan.route(x, z, Dir.E));
+					queries.add(() -> plan.hub(x, z));
+				}
+			queries.parallelStream().forEach(Runnable::run);
+			assertEquals(expected, PlanDigest.of(plan, -2, -1, 0, 0), "version " + rules.version());
+		}
+	}
+
+	/**
+	 * A chunk builds what {@code nearby} hands it and nothing else, so it must be handed every route and station with
+	 * track or a trackside structure in it: one left out is a line cut at the chunk's border.
+	 */
+	@Test
+	void nearbyFindsEverythingThatReachesAChunk() {
+		NetworkPlan plan = new NetworkPlan(12345L, new SyntheticTerrain(24), PlanRules.NEWEST);
+		int routes = 0;
+		int stations = 0;
+		for (int cx = -2; cx <= 1; cx++)
+			for (int cz = -2; cz <= 1; cz++) {
+				for (Dir dir : new Dir[] { Dir.E, Dir.S }) {
+					Route route = plan.route(cx, cz, dir);
+					if (route == null)
+						continue;
+					routes++;
+					Set<Long> chunks = new HashSet<>();
+					for (Layout.Block block : route.layout().blocks())
+						chunks.add(chunk(block.x(), block.z()));
+					for (Route.Hut hut : route.huts())
+						chunks.add(chunk(hut.x(), hut.z()));
+					for (Route.Ruin ruin : route.ruins())
+						chunks.add(chunk(ruin.x(), ruin.z()));
+					for (Route.Spur spur : route.spurs()) {
+						chunks.add(chunk(spur.x(), spur.z()));
+						chunks.add(chunk(spur.x() + spur.dir().dx * (spur.length() - 1), spur.z() + spur.dir().dz * (spur
+							.length() - 1)));
+					}
+					for (long chunk : chunks)
+						assertTrue(nearby(plan, chunk).routes().contains(route), "the route from cell " + cx + "," + cz + " "
+							+ dir + " is missing in chunk " + (int) (chunk >> 32) + "," + (int) chunk);
+				}
+				HubPlan station = plan.hubPlan(cx, cz);
+				if (station == null)
+					continue;
+				stations++;
+				Set<Long> chunks = new HashSet<>();
+				for (Layout path : station.paths())
+					for (Layout.Block block : path.blocks())
+						chunks.add(chunk(block.x(), block.z()));
+				for (long chunk : chunks)
+					assertTrue(nearby(plan, chunk).hubs().contains(station), "the station of cell " + cx + "," + cz
+						+ " is missing in chunk " + (int) (chunk >> 32) + "," + (int) chunk);
+			}
+		assertTrue(routes > 20 && stations > 10, routes + " routes and " + stations + " stations are too few to tell");
+	}
+
+	private static long chunk(int x, int z) {
+		return ((long) (x >> 4) << 32) | ((z >> 4) & 0xFFFFFFFFL);
+	}
+
+	private static NetworkPlan.Nearby nearby(NetworkPlan plan, long chunk) {
+		int x = (int) (chunk >> 32) << 4;
+		int z = (int) chunk << 4;
+		return plan.nearby(x, z, x + 15, z + 15);
+	}
+
+	/** With nothing in the way a line is a line: a jog onto the next station's axis and no more. */
+	@Test
+	void routesOverLevelGroundAreNearlyStraight() {
+		NetworkPlan plan = new NetworkPlan(3L, new LakeTerrain(), PlanRules.NEWEST);
+		int routes = 0;
+		for (int cx = -2; cx <= 1; cx++)
+			for (int cz = -2; cz <= 1; cz++)
+				for (Dir dir : new Dir[] { Dir.E, Dir.S }) {
+					Route route = plan.route(cx, cz, dir);
+					assertNotNull(route, plan.attempt(cx, cz, dir).failure());
+					routes++;
+					int curves = 0;
+					for (Layout.Link link : route.layout().links())
+						curves += link == Layout.Link.TURN ? 1 : 0;
+					assertTrue(curves <= 4, "the route from cell " + cx + "," + cz + " " + dir + " has " + curves + " curves");
+					for (Layout.Block block : route.layout().blocks())
+						assertTrue(Math.abs(dir.stepsTo(block.dir())) <= 1, "the route from cell " + cx + "," + cz + " " + dir
+							+ " heads " + block.dir() + " at " + block);
+				}
+		assertEquals(32, routes);
+	}
+
+	@Test
+	void aCellWithoutRoomForATerminalGetsACentralStation() {
+		NetworkPlan level = new NetworkPlan(3L, new LakeTerrain(), PlanRules.NEWEST);
+		int cx = 0;
+		while (level.hub(cx, 0).kind() != Hub.Kind.MEGA)
+			cx++;
+		// an island in the middle of the cell, wide enough for any station but a terminal
+		int x = cx * NetworkPlan.CELL + 512;
+		int z = 512;
+		int land = 75;
+		Terrain island = new LakeTerrain(new int[] { x - 2000, -2000, x - land - 1, 2000 },
+			new int[] { x + land + 1, -2000, x + 2000, 2000 }, new int[] { x - land, -2000, x + land, z - land - 1 },
+			new int[] { x - land, z + land + 1, x + land, 2000 });
+		Hub hub = new NetworkPlan(3L, island, PlanRules.NEWEST).hub(cx, 0);
+		assertNotNull(hub, "the island has room for a station");
+		assertEquals(Hub.Kind.GRAND, hub.kind());
+		assertEquals(StationNames.name(3L, cx, 0, Hub.Kind.GRAND), hub.name());
+		assertEquals(x, hub.x());
+		assertEquals(z, hub.z());
+	}
+
+	/** A status report must not count the borders of cells without a station as lines that failed. */
+	@Test
+	void statsCountOnlyLinesBetweenTwoStationsAsMissing() {
+		// sea west of the origin, and a strait too wide to bridge between the stations of cells 0,0 and 1,0
+		Terrain terrain = new LakeTerrain(new int[] { -4000, -4000, -1, 4000 }, new int[] { 800, -4000, 1320, 4000 });
+		for (PlanRules rules : PlanRules.all()) {
+			NetworkPlan plan = new NetworkPlan(5L, terrain, rules);
+			assertEquals(NetworkPlan.Missing.NO_STATION, plan.attempt(-1, 0, Dir.E).reason());
+			assertEquals(NetworkPlan.Missing.OPEN_WATER, plan.attempt(0, 0, Dir.E).reason());
+			assertNotNull(plan.route(0, 0, Dir.S));
+			NetworkPlan.Stats stats = plan.stats();
+			assertEquals(3, stats.hubs(), "version " + rules.version());
+			assertEquals(1, stats.emptyCells());
+			assertEquals(1, stats.routes());
+			assertEquals(1, stats.missingRoutes());
+		}
 	}
 
 	@Test

@@ -149,7 +149,8 @@ distances in the overworld.
                                               # without generating them, and writes tables of what the stations and
                                               # routes are like and what planning costs, with an overview image, into
                                               # run/selftest/railgen-selftest/survey-*
-./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7   # for other seeds, a smaller square
+./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7 -PsurveyVersions=2
+                                              # for other seeds, a smaller square, one version of the rules only
 ./gradlew runSelftest -PselftestMode=styles   # builds a station of every kind in every style near spawn, without the
                                               # routes, checks them like the self test and writes their images and a
                                               # tour of them for runTour

@@ -92,6 +92,8 @@ final class RouteSearch {
 					moves.addAll(tail);
 					return new Result(mergeStraights(moves), expansions, finishAttempts, 0);
 				}
+				if (finishAttempts == MAX_FINISH_ATTEMPTS)
+					break;
 			}
 
 			for (Move move : macroMoves(c.dir())) {
