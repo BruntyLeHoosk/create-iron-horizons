@@ -154,6 +154,8 @@ distances in the overworld.
                                               # routes, checks them like the self test and writes their images and a
                                               # tour of them for runTour
 ./gradlew runSelftest -PselftestMode=styles -PshowStyles=brick,slate -PshowKinds=halt,mega   # only these
+./gradlew runSelftest -PselftestMode=styles -PshowKinds=halt -PshowNatural=true   # only stations whose own biome
+                                              # chose their style, looked for further from spawn
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the

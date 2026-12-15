@@ -82,8 +82,8 @@ neoForge {
                     systemProperty "railgen.survey.${it.toLowerCase()}", project.property("survey${it}").toString()
             }
             // -PselftestMode=styles builds a station of every kind in every style, or of -PshowKinds=<kind,kind,...>
-            // in -PshowStyles=<style,style,...>
-            ['Styles', 'Kinds'].each {
+            // in -PshowStyles=<style,style,...>; -PshowNatural=true only where the biome chose the style
+            ['Styles', 'Kinds', 'Natural'].each {
                 if (project.hasProperty("show${it}"))
                     systemProperty "railgen.show.${it.toLowerCase()}", project.property("show${it}").toString()
             }

@@ -40,7 +40,8 @@ import net.minecraft.world.level.ChunkPos;
  * like the self test's: the track, the loading gauge, the stations on Create's graph, the boards and clocks. Each gets
  * an isometric image and four camera stops for {@code ./gradlew runTour}, named {@code <style>-<kind>-}, with
  * {@code -natural} where the biome chose the style. Started with {@code -Drailgen.selftest=styles};
- * {@code railgen.show.styles} and {@code railgen.show.kinds} name the styles and kinds to show instead of all.
+ * {@code railgen.show.styles} and {@code railgen.show.kinds} name the styles and kinds to show instead of all, and
+ * {@code railgen.show.natural} shows only hubs whose biome chose their style, looking further out for them.
  */
 public final class StyleShow {
 
@@ -99,6 +100,15 @@ public final class StyleShow {
 			Util.backgroundExecutor()));
 	}
 
+	/** Whether the hubs found give every style a hub of each kind, or with {@code onlyNatural} one of its own biome. */
+	private static boolean enough(Map<Hub.Kind, List<Hub>> found, Map<Hub, String> natural, List<String> styles,
+		boolean onlyNatural) {
+		for (List<Hub> hubs : found.values())
+			if (onlyNatural ? !hubs.stream().map(natural::get).toList().containsAll(styles) : hubs.size() < styles.size())
+				return false;
+		return true;
+	}
+
 	private static List<String> list(String property, List<String> all) {
 		if (property == null || property.isBlank())
 			return all;
@@ -112,10 +122,12 @@ public final class StyleShow {
 	 */
 	private static List<Exhibit> plan(ServerLevel level, NetworkPlan plan, BlockPos spawn, List<String> styles,
 		List<Hub.Kind> kinds) {
+		boolean onlyNatural = Boolean.parseBoolean(System.getProperty("railgen.show.natural"));
 		int scx = NetworkPlan.cellOf(spawn.getX());
 		int scz = NetworkPlan.cellOf(spawn.getZ());
 		Map<Hub.Kind, List<Hub>> found = new EnumMap<>(Hub.Kind.class);
 		kinds.forEach(kind -> found.put(kind, new ArrayList<>()));
+		Map<Hub, String> natural = new HashMap<>();
 		AtomicInteger count = new AtomicInteger();
 		ExecutorService pool = Executors.newFixedThreadPool(PLANNING_THREADS, task -> {
 			Thread worker = new Thread(task, "railgen-styles-" + count.incrementAndGet());
@@ -123,8 +135,7 @@ public final class StyleShow {
 			return worker;
 		});
 		try {
-			for (int ring = 0; ring <= RINGS && found.values().stream().anyMatch(hubs -> hubs.size() < styles
-				.size()); ring++) {
+			for (int ring = 0; ring <= RINGS && !enough(found, natural, styles, onlyNatural); ring++) {
 				List<CompletableFuture<Hub>> cells = new ArrayList<>();
 				for (int dx = -ring; dx <= ring; dx++)
 					for (int dz = -ring; dz <= ring; dz++) {
@@ -136,15 +147,15 @@ public final class StyleShow {
 					}
 				for (CompletableFuture<Hub> cell : cells) {
 					Hub hub = cell.join();
-					if (hub != null && found.containsKey(hub.kind()))
+					if (hub != null && found.containsKey(hub.kind())) {
 						found.get(hub.kind()).add(hub);
+						natural.put(hub, StationStyles.natural(level, hub));
+					}
 				}
 			}
 			List<CompletableFuture<Exhibit>> exhibits = new ArrayList<>();
 			for (Hub.Kind kind : kinds) {
 				List<Hub> hubs = found.get(kind);
-				Map<Hub, String> natural = new HashMap<>();
-				hubs.forEach(hub -> natural.put(hub, StationStyles.natural(level, hub)));
 				Hub[] chosen = new Hub[styles.size()];
 				Set<Hub> used = new HashSet<>();
 				for (int i = 0; i < chosen.length; i++) {
@@ -157,6 +168,11 @@ public final class StyleShow {
 				for (int i = 0; i < chosen.length; i++) {
 					String style = styles.get(i);
 					boolean isNatural = chosen[i] != null;
+					if (!isNatural && onlyNatural) {
+						LOGGER.warn("Style show: no {} within {} cells of spawn has the style {} from its biome", kind,
+							RINGS, style);
+						continue;
+					}
 					if (!isNatural) {
 						chosen[i] = hubs.stream().filter(hub -> !used.contains(hub)).findFirst().orElse(null);
 						if (chosen[i] == null) {
