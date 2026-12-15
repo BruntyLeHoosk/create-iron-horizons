@@ -294,7 +294,7 @@ final class TrackBuilder {
 		}
 		int level = sealLevel(i);
 		dam[i] = NONE;
-		for (yy = sky[i]; yy > level && dam[i] == NONE; yy--)
+		for (yy = sky[i]; yy >= level && dam[i] == NONE; yy--)
 			if (!out.get(x, yy, z).getFluidState().isEmpty())
 				dam[i] = yy;
 	}
@@ -315,7 +315,10 @@ final class TrackBuilder {
 		return lowest;
 	}
 
-	/** Water and lava of a column above this level could pour into an opening beside it. */
+	/**
+	 * Water and lava of a column at this level or above could pour into an opening beside it: the cess of an
+	 * embankment lies a block below the level, and a cave or recess can leave the new top there missing.
+	 */
 	private int sealLevel(int i) {
 		return openTo(lowestBeside(i));
 	}
@@ -327,7 +330,7 @@ final class TrackBuilder {
 	private void wallOff(int i, int x, int z, int from) {
 		int beside = lowestBeside(i);
 		int level = openTo(beside);
-		for (int yy = from; yy > level; yy--)
+		for (int yy = from; yy >= level; yy--)
 			if (!out.get(x, yy, z).getFluidState().isEmpty())
 				out.set(x, yy, z, LineMaterials.stone(style[beside]).block());
 	}
