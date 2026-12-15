@@ -59,12 +59,29 @@ final class Grading {
 	}
 
 	/**
-	 * Whether a column in soil stays behind a retaining wall instead of being cut: in the outermost ring of a
-	 * cutting, where the slope cannot go on, and where the ground stands too high to be opened. Either way the soil
-	 * would be left as a tall bare face.
+	 * Whether a column lies in the outermost ring of the earthworks. The column beyond it keeps its height, which can
+	 * be far above a cut, so soil here is never cut down.
+	 */
+	static boolean edge(double d) {
+		return d > CORRIDOR - 1;
+	}
+
+	/** Whether a column standing above its cut level is cut down to it: everywhere but soil in the outermost ring. */
+	static boolean cuts(double d, boolean rock) {
+		return rock || !edge(d);
+	}
+
+	/**
+	 * Whether a column in soil stays behind a retaining wall instead of being left as a tall bare face: where the
+	 * ground stands too high to be opened, and in the outermost ring where it would stand more than
+	 * {@link #MAX_FACE} over the ring cut inside it.
 	 */
 	static boolean retained(double d, int ground, boolean rock) {
-		return !rock && ground - cutLevel(d, false) > MAX_FACE && (d > CORRIDOR - 1 && d <= CORRIDOR || capped(ground));
+		if (rock)
+			return false;
+		if (edge(d))
+			return ground - (cutLevel(d, false) - 1) > MAX_FACE;
+		return capped(ground) && ground - cutLevel(d, false) > MAX_FACE;
 	}
 
 	/** The top of the retaining wall of a column of natural height {@code ground}; its foot is the cut level. */

@@ -453,7 +453,7 @@ final class TrackBuilder {
 
 	/**
 	 * A column beside the formation: cut down to the side of the cutting, filled up to the slope of the embankment,
-	 * or left as it is where it lies between the two.
+	 * or left as it is where it lies between the two. Soil in the outermost ring is not cut.
 	 */
 	private void slope(int i) {
 		int x = x(i);
@@ -478,13 +478,13 @@ final class TrackBuilder {
 			else if (Grading.retained(d, natural - formation, rock))
 				for (int yy = soilCut; yy <= formation + Grading.wallTop(d, natural - formation); yy++)
 					out.set(x, yy, z, stone);
-			else if (dam[i] > level) {
+			else if (Grading.cuts(d, rock) && dam[i] > level) {
 				// what holds water or lava back stays, as a wall
 				open(i, x, z, dam[i] + 1, false);
 				for (int yy = level + 1; yy < dam[i]; yy++)
 					if (LineMaterials.ground(out.get(x, yy, z)))
 						out.set(x, yy, z, stone);
-			} else if (!capped) {
+			} else if (Grading.cuts(d, rock) && !capped) {
 				open(i, x, z, level + 1, false);
 				surface(i, x, level, z, true);
 			}

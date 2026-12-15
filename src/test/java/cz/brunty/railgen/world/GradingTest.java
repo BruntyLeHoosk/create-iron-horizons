@@ -41,11 +41,29 @@ class GradingTest {
 	@Test
 	void tallSoilAtTheEdgeOfACuttingIsRetained() {
 		assertTrue(Grading.retained(9, 10, false));
-		assertFalse(Grading.retained(9, 9, false), "a face of three blocks is left to stand");
+		assertTrue(Grading.retained(9, 9, false), "four blocks over the ring cut inside it");
+		assertFalse(Grading.retained(9, 8, false), "a face of three blocks over the ring inside is left to stand");
 		assertFalse(Grading.retained(9, 20, true), "rock needs no wall");
 		assertFalse(Grading.retained(8, 14, false), "inside the outermost ring the slope goes on");
 		assertEquals(10, Grading.wallTop(9, 10));
 		assertEquals(12, Grading.wallTop(9, 20), "a wall is at most six blocks tall");
+	}
+
+	/**
+	 * Ground beyond the corridor keeps its height, which can rise far above the outermost ring: cut there, the ring
+	 * would leave a face of any height against it. Soil in that ring is therefore never cut, only walled.
+	 */
+	@Test
+	void soilInTheOutermostRingIsNotCut() {
+		assertFalse(Grading.cuts(9, false));
+		assertFalse(Grading.cuts(Grading.CORRIDOR, false));
+		assertTrue(Grading.cuts(Grading.CORRIDOR - 1, false));
+		assertTrue(Grading.cuts(9, true), "rock is cut to its steeper slope, its face is a bluff");
+		for (int ground = 7; ground <= 9 + Grading.MAX_FACE; ground++) {
+			int inside = Grading.cutLevel(8, false);
+			boolean walled = Grading.retained(9, ground, false);
+			assertEquals(ground - inside > Grading.MAX_FACE, walled, "soil " + ground + " high in the outermost ring");
+		}
 	}
 
 	@Test
