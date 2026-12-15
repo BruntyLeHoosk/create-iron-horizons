@@ -22,6 +22,8 @@ final class Halt extends Builder {
 	private static final int FORM = 1, CANOPY = 4, SIDE = 5, SHELTER = 6, GARDEN = 7;
 	/** Furniture spots along the platform's back row, as x offsets; seats stand between the canopy posts. */
 	private static final int[] SLOTS = { -19, -14, -10, 10, 14, 19 };
+	/** Where the canopy's posts stand along the platform, from its middle. */
+	private static final int[] POSTS = { -18, -12, 12, 18 };
 
 	/**
 	 * The station house: a cottage, a two-storey house, a chalet with its gable to the track, or a cottage with a
@@ -87,14 +89,17 @@ final class Halt extends Builder {
 
 	/**
 	 * The canopy over the platform's back two rows, a block back from the edge so it stays clear of the loading gauge,
-	 * on posts that carry the name boards.
+	 * on posts that carry the name boards. Fallen, its cloth has rotted away and scraps of its roof are left on the
+	 * posts that stand.
 	 */
 	private void canopy(Hub hub, Canopy canopy) {
 		int hx = hub.x(), y = hub.y(), hz = hub.z();
 		for (int x = -19; x <= 19; x++) {
+			if (decay > 0 && !nearStandingPost(hx, x, y, hz))
+				continue;
 			int stripe = Math.floorDiv(x + 19, 2);
 			for (int z = 3; z <= 5; z++) {
-				boolean cloth = canopy == Canopy.STRIPED || canopy == Canopy.FASCIA && z == 3;
+				boolean cloth = decay <= 0 && (canopy == Canopy.STRIPED || canopy == Canopy.FASCIA && z == 3);
 				put(hx + x, y + 5, hz + z, cloth ? StationStyle.Paint.stripe(st.paint().wool(), stripe)
 					: slab(st.roof().slab()));
 			}
@@ -104,7 +109,7 @@ final class Halt extends Builder {
 				&& chance(hx + x, y, hz, 72, 0.6) && supported(hx + x, y + 4, hz + 5, Direction.UP))
 				put(hx + x, y + 4, hz + 5, st.garden().hanging());
 		}
-		for (int x : new int[] { -18, -12, 12, 18 })
+		for (int x : POSTS)
 			for (int yy = y + 1; yy <= y + 4; yy++)
 				put(hx + x, yy, hz + 4, st.walls().trim());
 		for (int x : new int[] { -12, 12 })
@@ -114,6 +119,14 @@ final class Halt extends Builder {
 				banner(hx + x, y + 3, hz + 3, Direction.NORTH);
 		for (int x : new int[] { -15, -9, 9, 15 })
 			lantern(hx + x, y + 4, hz + 4);
+	}
+
+	/** Whether a canopy post within two blocks of this offset along the platform stands to its full height. */
+	private boolean nearStandingPost(int hx, int x, int y, int hz) {
+		for (int post : POSTS)
+			if (Math.abs(x - post) <= 2 && !gone(hx + post, y + 4, hz + 4))
+				return true;
+		return false;
 	}
 
 	/** Seats between the canopy posts, lamps at the platform's ends, and bins, planters and barrels by turns. */

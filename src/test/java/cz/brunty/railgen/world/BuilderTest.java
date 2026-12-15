@@ -50,6 +50,22 @@ class BuilderTest {
 	}
 
 	@Test
+	void anEaveStandsOnlyOnAWallThatStandsAndARoofOnlyOverARoomThatDoes() {
+		Collapse collapse = Collapse.of(42, 0, 0, 20, 10, 64, 70, 0.6);
+		for (int x = -1; x <= 21; x++)
+			for (int z = -1; z <= 11; z++) {
+				if (collapse.gone(x, 71, z))
+					continue;
+				int wx = Math.clamp(x, 0, 20), wz = Math.clamp(z, 0, 10);
+				int reach = wx > 0 && wx < 20 && wz > 0 && wz < 10 ? 1 : 0;
+				for (int dx = -reach; dx <= reach; dx++)
+					for (int dz = -reach; dz <= reach; dz++)
+						assertFalse(collapse.gone(wx + dx, 69, wz + dz), "roof at " + x + ", " + z
+							+ " over a fallen wall at " + (wx + dx) + ", " + (wz + dz));
+			}
+	}
+
+	@Test
 	void theSameSeedAndPlaceGiveTheSameCollapse() {
 		assertEquals(Collapse.of(5, 10, 20, 30, 40, 64, 72, 0.5), Collapse.of(5, 10, 20, 30, 40, 64, 72, 0.5));
 	}

@@ -5,11 +5,13 @@ import net.minecraft.core.BlockPos;
 /**
  * How an abandoned building has fallen in: from one corner, where the walls are down to the floor, less and less
  * with the distance from it, and through a hole in the roof. Every column loses its blocks from the top, so walls
- * end in ragged crests and not in a scatter of holes. All of it comes from the seed and the position, so the chunks
- * a building stands in agree, and whether a block still has what it hung on can be told without looking at it.
+ * end in ragged crests and not in a scatter of holes. Above the walls, the eaves and gables stand where the wall
+ * under them stands, and the roof over the room only where nothing around it has fallen. All of it comes from the
+ * seed and the position, so the chunks a building stands in agree, and whether a block still has what it hung on can
+ * be told without looking at it.
  */
-record Collapse(long seed, int floor, int top, int cornerX, int cornerZ, double reach, int holeX, int holeZ,
-	double holeRadius) {
+record Collapse(long seed, int x0, int z0, int x1, int z1, int floor, int top, int cornerX, int cornerZ, double reach,
+	int holeX, int holeZ, double holeRadius) {
 
 	/**
 	 * The collapse of the building over a box whose floor is at {@code floor} and whose walls end at {@code top}; it
@@ -21,8 +23,8 @@ record Collapse(long seed, int floor, int top, int cornerX, int cornerZ, double 
 		int cornerZ = (h & 2) == 0 ? z0 : z1;
 		int holeX = x0 + (int) Math.floorMod(h >>> 8, (long) (x1 - x0 + 1));
 		int holeZ = z0 + (int) Math.floorMod(h >>> 24, (long) (z1 - z0 + 1));
-		return new Collapse(seed, floor, top, cornerX, cornerZ, Math.max(1, share * Math.hypot(x1 - x0, z1 - z0)), holeX,
-			holeZ, 1.5 + (h >>> 40 & 3) * 0.5);
+		return new Collapse(seed, x0, z0, x1, z1, floor, top, cornerX, cornerZ, Math.max(1, share * Math.hypot(x1 - x0,
+			z1 - z0)), holeX, holeZ, 1.5 + (h >>> 40 & 3) * 0.5);
 	}
 
 	/** The share of its height that a column keeps; 1 and more where it stands whole. */
@@ -36,9 +38,26 @@ record Collapse(long seed, int floor, int top, int cornerX, int cornerZ, double 
 	boolean gone(int x, int y, int z) {
 		if (y <= floor)
 			return false;
-		double keep = keep(x, z);
-		if (keep < 1)
-			return y > floor + keep * (top - floor);
+		if (y > top) {
+			// an eave hangs on the wall under it
+			int wx = Math.clamp(x, x0, x1), wz = Math.clamp(z, z0, z1);
+			boolean overRoom = wx > x0 && wx < x1 && wz > z0 && wz < z1;
+			if (keep(wx, wz) < 1 || overRoom && fallenBeside(wx, wz))
+				return true;
+		} else {
+			double keep = keep(x, z);
+			if (keep < 1)
+				return y > floor + keep * (top - floor);
+		}
 		return y >= top && Math.hypot(x - holeX, z - holeZ) <= holeRadius;
+	}
+
+	/** Whether a column next to this one, diagonals too, has lost some of its walls. */
+	private boolean fallenBeside(int x, int z) {
+		for (int dx = -1; dx <= 1; dx++)
+			for (int dz = -1; dz <= 1; dz++)
+				if (keep(x + dx, z + dz) < 1)
+					return true;
+		return false;
 	}
 }
