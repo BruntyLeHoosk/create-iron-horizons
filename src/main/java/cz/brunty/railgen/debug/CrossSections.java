@@ -8,6 +8,7 @@ import java.util.List;
 
 import javax.imageio.ImageIO;
 
+import com.simibubi.create.content.trains.track.FakeTrackBlock;
 import com.simibubi.create.content.trains.track.ITrackBlock;
 
 import cz.brunty.railgen.plan.Route;
@@ -185,7 +186,7 @@ final class CrossSections {
 	private static int color(ServerLevel level, BlockPos pos, BlockState state) {
 		if (state.isAir())
 			return SKY;
-		if (state.getBlock() instanceof ITrackBlock)
+		if (state.getBlock() instanceof ITrackBlock || state.getBlock() instanceof FakeTrackBlock)
 			return TRACK;
 		MapColor map = state.getMapColor(level, pos);
 		return map == MapColor.NONE ? 0xB0B0B0 : map.col;

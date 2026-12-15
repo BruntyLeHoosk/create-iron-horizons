@@ -2,6 +2,7 @@ package cz.brunty.railgen.debug;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import com.simibubi.create.AllBlocks;
@@ -35,6 +36,10 @@ final class EarthworkMetrics {
 	/** Columns this far from the centre line are looked at; wider than the earthworks, for the trees beside them. */
 	private static final double REACH = 12;
 	private static final double GAUGE = 2.5;
+	private static final double CESS = 3.5;
+	/** The first columns of a slope lie between the cess and here. */
+	private static final double BESIDE = 4.5;
+	private static final double RAILING = GAUGE + 1.5;
 	private static final int CLEARANCE = 5;
 	private static final int TUNNEL_CLEARANCE = 6;
 	/** A natural face this tall right beside the gauge counts as raw. */
@@ -50,7 +55,7 @@ final class EarthworkMetrics {
 	final int[] length = new int[Mode.values().length];
 	int open;
 	int roofed;
-	int sides;
+	int beside;
 	int faces;
 	int shoulders;
 	int blocked;
@@ -92,20 +97,20 @@ final class EarthworkMetrics {
 
 	/** One line for the log. */
 	String summary() {
-		return String.format(java.util.Locale.ROOT, "track %d on the ground, %d on bridges, %d in tunnels; natural roof over "
-			+ "%d of %d open blocks (%.1f%%); natural face of %d or more beside the gauge on %d of %d sides (%.1f%%); "
-			+ "shoulder steps %d; gauge blocked %d; stale leaves %d; dry girders in water %d; railing posts %d "
+		return String.format(Locale.ROOT, "track %d on the ground, %d on bridges, %d in tunnels; natural roof over %d of "
+			+ "%d open gauge columns (%.1f%%); natural face of %d or more on %d of %d columns beside the cess (%.1f%%), "
+			+ "shoulder steps on %d; gauge blocked %d; stale leaves %d; dry girders in water %d; railing posts %d "
 			+ "unjoined, %d alone", length[Mode.GROUND.ordinal()], length[Mode.BRIDGE.ordinal()],
-			length[Mode.TUNNEL.ordinal()], roofed, open, percent(roofed, open), FACE, faces, sides, percent(faces, sides),
-			shoulders, blocked, staleLeaves, dryGirders, loosePosts, lonePosts);
+			length[Mode.TUNNEL.ordinal()], roofed, open, percent(roofed, open), FACE, faces, beside,
+			percent(faces, beside), shoulders, blocked, staleLeaves, dryGirders, loosePosts, lonePosts);
 	}
 
 	/** What must not occur at all on a line built by the present generator. */
 	void problems(String name, List<String> problems) {
 		if (roofed > 0)
-			problems.add(name + ": " + roofed + " blocks of open track under a natural roof, first at " + firstRoof);
+			problems.add(name + ": " + roofed + " columns of the open gauge under a natural roof, first at " + firstRoof);
 		if (faces > 0)
-			problems.add(name + ": " + faces + " natural faces of " + FACE + " or more beside the gauge, first at "
+			problems.add(name + ": " + faces + " natural faces of " + FACE + " or more beside the cess, first at "
 				+ firstFace);
 		if (blocked > 0)
 			problems.add(name + ": " + blocked + " blocks in the loading gauge, first " + firstBlocked);
@@ -120,8 +125,6 @@ final class EarthworkMetrics {
 		return whole == 0 ? 0 : 100.0 * part / whole;
 	}
 
-	// ---- one station per block of track -----------------------------------------------------------------------------
-
 	private void alongTheLine() {
 		int last = Integer.MIN_VALUE;
 		for (int i = 0; i < model.sampleCount(); i++) {
@@ -129,66 +132,8 @@ final class EarthworkMetrics {
 			if ((int) Math.floor(s[3]) == last)
 				continue;
 			last = (int) Math.floor(s[3]);
-			Mode mode = mode(s);
-			length[mode.ordinal()]++;
-			int x = (int) Math.floor(s[0]);
-			int z = (int) Math.floor(s[2]);
-			if (mode == Mode.TUNNEL || !loaded(x, z))
-				continue;
-			int y = trackY(s);
-			open++;
-			if (naturalRoof(x, y, z)) {
-				roofed++;
-				if (firstRoof == null)
-					firstRoof = x + " " + y + " " + z;
-			}
-			boolean alongX = Math.abs(s[4]) > 0.98;
-			if (mode != Mode.GROUND || !alongX && Math.abs(s[5]) <= 0.98)
-				continue;
-			for (int side = -1; side <= 1; side += 2) {
-				sides++;
-				int x3 = alongX ? x : x + 3 * side;
-				int z3 = alongX ? z + 3 * side : z;
-				int x4 = alongX ? x : x + 4 * side;
-				int z4 = alongX ? z + 4 * side : z;
-				if (naturalFace(x3, y - 1, z3) || naturalFace(x4, y - 1, z4)) {
-					faces++;
-					if (firstFace == null)
-						firstFace = x + " " + y + " " + z;
-				}
-				if (dropsAway(x4, y - 1, z4))
-					shoulders++;
-			}
+			length[mode(s).ordinal()]++;
 		}
-	}
-
-	/** Whether ground the generator did not line hangs over the gauge of an open column. */
-	private boolean naturalRoof(int x, int y, int z) {
-		int top = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-		for (int yy = y + CLEARANCE + 1; yy < top; yy++) {
-			BlockState state = level.getBlockState(at.set(x, yy, z));
-			if (solid(state))
-				return natural(state);
-		}
-		return false;
-	}
-
-	/** Whether natural ground stands {@link #FACE} blocks or more straight up from the formation in this column. */
-	private boolean naturalFace(int x, int formation, int z) {
-		for (int yy = formation + 1; yy <= formation + FACE; yy++) {
-			BlockState state = level.getBlockState(at.set(x, yy, z));
-			if (!solid(state) || !natural(state))
-				return false;
-		}
-		return true;
-	}
-
-	/** Whether the column a block beyond the cess lies more than a block below the slope of an embankment. */
-	private boolean dropsAway(int x, int formation, int z) {
-		for (int yy = formation; yy >= formation - 3; yy--)
-			if (solid(level.getBlockState(at.set(x, yy, z))))
-				return false;
-		return true;
 	}
 
 	// ---- every column near the line ---------------------------------------------------------------------------------
@@ -224,14 +169,57 @@ final class EarthworkMetrics {
 			double d = Math.sqrt(e.getValue().squared());
 			int y = trackY(s);
 			Mode mode = mode(s);
-			if (d <= GAUGE)
+			if (d <= GAUGE) {
 				gauge(x, y, z, s[1] - y, mode == Mode.TUNNEL ? TUNNEL_CLEARANCE : CLEARANCE);
-			if (mode == Mode.BRIDGE && d <= GAUGE)
-				girders(x, y, z);
-			if (mode == Mode.BRIDGE && d > GAUGE && d <= GAUGE + 1.5)
+				if (mode != Mode.TUNNEL)
+					roof(x, y, z);
+				if (mode == Mode.BRIDGE)
+					girders(x, y, z);
+			} else if (mode == Mode.GROUND && d > CESS && d <= BESIDE)
+				slope(x, y - 1, z);
+			else if (mode == Mode.BRIDGE && d <= RAILING)
 				post(x, y, z);
 			leaves(x, y, z);
 		}
+	}
+
+	/** Counts open columns of the gauge over which ground hangs that the generator did not line. */
+	private void roof(int x, int y, int z) {
+		open++;
+		int top = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+		for (int yy = y + CLEARANCE + 1; yy < top; yy++) {
+			BlockState state = level.getBlockState(at.set(x, yy, z));
+			if (!solid(state))
+				continue;
+			if (natural(state)) {
+				roofed++;
+				if (firstRoof == null)
+					firstRoof = x + " " + yy + " " + z;
+			}
+			return;
+		}
+	}
+
+	/**
+	 * Looks at a column where the slope begins: a face is natural ground standing {@link #FACE} blocks or more
+	 * straight up from the formation, a shoulder step is a drop of more than a block below the slope of an embankment.
+	 */
+	private void slope(int x, int formation, int z) {
+		beside++;
+		boolean face = true;
+		for (int yy = formation + 1; face && yy <= formation + FACE; yy++) {
+			BlockState state = level.getBlockState(at.set(x, yy, z));
+			face = solid(state) && natural(state);
+		}
+		if (face) {
+			faces++;
+			if (firstFace == null)
+				firstFace = x + " " + (formation + 1) + " " + z;
+		}
+		for (int yy = formation; yy >= formation - 3; yy--)
+			if (solid(level.getBlockState(at.set(x, yy, z))))
+				return;
+		shoulders++;
 	}
 
 	/** Counts what stands in the gauge of a column; a slab under a climbing track lies below the track, not in it. */
