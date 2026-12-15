@@ -81,6 +81,12 @@ neoForge {
                 if (project.hasProperty("survey${it}"))
                     systemProperty "railgen.survey.${it.toLowerCase()}", project.property("survey${it}").toString()
             }
+            // -PselftestMode=styles builds a station of every kind in every style, or of -PshowKinds=<kind,kind,...>
+            // in -PshowStyles=<style,style,...>
+            ['Styles', 'Kinds'].each {
+                if (project.hasProperty("show${it}"))
+                    systemProperty "railgen.show.${it.toLowerCase()}", project.property("show${it}").toString()
+            }
         }
         // ./gradlew runTraintest: a server that runs the trains of the config until each has gone round its line,
         // with drawings of the trains in run/traintest/railgen-traintest

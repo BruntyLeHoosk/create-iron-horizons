@@ -147,6 +147,10 @@ distances in the overworld.
                                               # routes are like and what planning costs, with an overview image, into
                                               # run/selftest/railgen-selftest/survey-*
 ./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7   # for other seeds, a smaller square
+./gradlew runSelftest -PselftestMode=styles   # builds a station of every kind in every style near spawn, without the
+                                              # routes, checks them like the self test and writes their images and a
+                                              # tour of them for runTour
+./gradlew runSelftest -PselftestMode=styles -PshowStyles=brick,slate -PshowKinds=halt,mega   # only these
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the

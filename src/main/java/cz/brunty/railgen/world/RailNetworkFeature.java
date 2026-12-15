@@ -15,12 +15,9 @@ import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.plan.Route;
 import cz.brunty.railgen.runtime.RailChunkData;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.QuartPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.WorldGenLevel;
-import net.minecraft.world.level.biome.BiomeSource;
-import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.levelgen.feature.Feature;
 import net.minecraft.world.level.levelgen.feature.FeaturePlaceContext;
 import net.minecraft.world.level.levelgen.feature.configurations.NoneFeatureConfiguration;
@@ -83,11 +80,7 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 
 		// buildings are decoration; a failure there must not cost the track its connection to Create's graph
 		try {
-			// the generator's own biome source, so every chunk of a hub picks the same style
-			BiomeSource biomeSource = server.getChunkSource().getGenerator().getBiomeSource();
-			Climate.Sampler sampler = server.getChunkSource().randomState().sampler();
-			Structures structures = new Structures(out, server.getSeed(), (x, y, z) -> biomeSource.getNoiseBiome(
-				QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), sampler), paths);
+			Structures structures = new Structures(out, server.getSeed(), Structures.biomes(server), paths);
 			for (HubPlan hubPlan : nearby.hubs())
 				structures.hub(hubPlan);
 			int midX = chunk.getMiddleBlockX();

@@ -27,18 +27,22 @@ import cz.brunty.railgen.world.StationStyle.Wood;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.block.BarrelBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -114,9 +118,8 @@ public final class Structures {
 		int reach = lot.band() + 1;
 		if (!out.overlaps(lot.x0() - reach, lot.z0() - reach, lot.x1() + reach, lot.z1() + reach))
 			return;
-		hubSeed = mix(seed + hub.cellX() * 0x9E3779B97F4A7C15L + hub.cellZ() * 0xC2B2AE3D27D4EB4FL);
-		boolean monumental = hub.kind() == Hub.Kind.GRAND || hub.kind() == Hub.Kind.MEGA;
-		st = StationStyle.pick(biomes.at(hx, y, hz), hubSeed, monumental);
+		hubSeed = hubSeed(seed, hub);
+		st = StationStyles.of(hub, biomes.at(hx, y, hz), hubSeed);
 		lots.level(lot, st, hub.kind() == Hub.Kind.ABANDONED);
 		switch (hub.kind()) {
 		case HALT -> {
@@ -143,6 +146,19 @@ public final class Structures {
 			for (HubPlan.StationSpot way : spot.bothWays())
 				station(way);
 		lots.snow(lot.x0() - lot.band(), lot.z0() - lot.band(), lot.x1() + lot.band(), lot.z1() + lot.band());
+	}
+
+	/** The seed of a hub's style and layout choices. */
+	static long hubSeed(long seed, Hub hub) {
+		return mix(seed + hub.cellX() * 0x9E3779B97F4A7C15L + hub.cellZ() * 0xC2B2AE3D27D4EB4FL);
+	}
+
+	/** The generator's own biome source, so every chunk of a hub picks the same style. */
+	static Biomes biomes(ServerLevel level) {
+		BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
+		Climate.Sampler sampler = level.getChunkSource().randomState().sampler();
+		return (x, y, z) -> source.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z),
+			sampler);
 	}
 
 	/** The levelled ground of a hub: its buildings and the station tracks with room around them. */
