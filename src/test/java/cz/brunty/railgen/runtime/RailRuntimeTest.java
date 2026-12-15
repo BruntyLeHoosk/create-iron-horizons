@@ -15,7 +15,8 @@ class RailRuntimeTest {
 	@Test
 	void whatNeighbouringTreesAndCavesGrowIntoTheGaugeIsSweptAway() {
 		for (Block block : new Block[] { Blocks.VINE, Blocks.MANGROVE_ROOTS, Blocks.MUDDY_MANGROVE_ROOTS,
-			Blocks.MOSS_CARPET, Blocks.DRIPSTONE_BLOCK, Blocks.POINTED_DRIPSTONE, Blocks.SHORT_GRASS })
+			Blocks.MOSS_CARPET, Blocks.RED_MUSHROOM_BLOCK, Blocks.BROWN_MUSHROOM_BLOCK, Blocks.MUSHROOM_STEM,
+			Blocks.DRIPSTONE_BLOCK, Blocks.POINTED_DRIPSTONE, Blocks.SHORT_GRASS })
 			assertTrue(RailRuntime.overgrowth(block.defaultBlockState()), block.toString());
 		assertTrue(RailRuntime.overgrowth(Blocks.MANGROVE_ROOTS.defaultBlockState().setValue(
 			BlockStateProperties.WATERLOGGED, true)));
