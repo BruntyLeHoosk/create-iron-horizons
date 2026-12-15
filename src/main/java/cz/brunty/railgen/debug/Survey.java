@@ -30,7 +30,6 @@ import org.slf4j.LoggerFactory;
 
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Earthworks;
-import cz.brunty.railgen.plan.Geometry;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.Layout;
 import cz.brunty.railgen.plan.Move;
@@ -62,6 +61,10 @@ public final class Survey {
 	/** The ground under a station is judged on columns this far apart. */
 	private static final int FOOTPRINT_GRID = 8;
 	private static final double WET_FOOTPRINT = 0.05;
+	/** A bridge or a tunnel shorter than this is counted as a stub. */
+	private static final int SHORT_WORKS = 12;
+	/** A cutting is counted as deep from this many blocks of ground above the bottom of the track. */
+	private static final int DEEP_CUTTING = 5;
 	private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
 
 	private final ServerLevel level;
@@ -201,6 +204,10 @@ public final class Survey {
 
 		int count() {
 			return values.size();
+		}
+
+		double sum() {
+			return values.stream().mapToDouble(Double::doubleValue).sum();
 		}
 
 		double mean() {
@@ -365,8 +372,9 @@ public final class Survey {
 
 		Samples curves = new Samples(), ratio = new Samples(), climb = new Samples(), ramps = new Samples();
 		Samples bridge = new Samples(), water = new Samples(), crossing = new Samples(), tunnel = new Samples();
+		Samples reversals = new Samples(), bridges = new Samples(), tunnels = new Samples(), cuttings = new Samples();
 		int[] byRadius = new int[Move.Radius.values().length];
-		int turnedBack = 0;
+		int turnedBack = 0, shortBridges = 0, shortTunnels = 0;
 		List<String> lines = new ArrayList<>();
 		for (Map.Entry<RouteKey, Route> e : routes.entrySet()) {
 			Shape shape = Shape.of(e.getValue().layout(), e.getKey().dir());
@@ -378,16 +386,23 @@ public final class Survey {
 				turnedBack++;
 			ratio.add(summary.length() / shape.beeline());
 			climb.add(shape.climb());
+			reversals.add(shape.reversals());
 			ramps.add(shape.ramps());
+			bridges.add(shape.bridges());
+			shortBridges += shape.shortBridges();
+			tunnels.add(shape.tunnels());
+			shortTunnels += shape.shortTunnels();
+			cuttings.add(shape.deepCutting());
 			bridge.add(summary.bridged());
 			tunnel.add(summary.tunnelled());
 			water.add(shape.water());
 			crossing.add(shape.widestWater());
-			lines.add(String.format(Locale.ROOT, "%d,%d %s: %d curves, %d blocks (%.2f of the straight line), climbs %d,"
-				+ " %d on bridges, %d over water, %d in tunnels, %d calls, %.0f ms: %s", e.getKey().cx(), e.getKey().cz(),
-				e.getKey().dir(), shape.curves(), summary.length(), summary.length() / shape.beeline(), shape.climb(),
-				summary.bridged(), shape.water(), summary.tunnelled(), costs.get(e.getKey()).calls(), costs.get(e.getKey())
-					.nanos() / 1e6, shape.moves()));
+			lines.add(String.format(Locale.ROOT, "%d,%d %s: %d curves, %d blocks (%.2f of the straight line), climbs %d"
+				+ " turning %d times, %d on %d bridges, %d over water, %d in %d tunnels, %d in deep cuttings, %d calls,"
+				+ " %.0f ms: %s", e.getKey().cx(), e.getKey().cz(), e.getKey().dir(), shape.curves(), summary.length(),
+				summary.length() / shape.beeline(), shape.climb(), shape.reversals(), summary.bridged(), shape.bridges(),
+				shape.water(), summary.tunnelled(), shape.tunnels(), shape.deepCutting(), costs.get(e.getKey()).calls(),
+				costs.get(e.getKey()).nanos() / 1e6, shape.moves()));
 		}
 		for (Map.Entry<RouteKey, String> e : failures.entrySet())
 			lines.add(e.getKey().cx() + "," + e.getKey().cz() + " " + e.getKey().dir() + ": none, " + e.getValue());
@@ -399,11 +414,17 @@ public final class Survey {
 		rows.put("routes heading more than 90 degrees off", turnedBack + " of " + routes.size());
 		rows.put("length against the straight line", ratio.meanWorst("%.2f"));
 		rows.put("climb plus descent per route", climb.meanWorst("%.0f"));
+		rows.put("  turns between up and down", reversals.meanWorst("%.1f"));
 		rows.put("ramps per route", ramps.meanWorst("%.0f"));
 		rows.put("blocks on bridges per route", bridge.meanWorst("%.0f"));
 		rows.put("  over water", water.meanWorst("%.0f"));
 		rows.put("  widest water crossed", crossing.meanWorst("%.0f"));
+		rows.put("bridges per route", bridges.meanWorst("%.1f"));
+		rows.put("  bridges shorter than " + SHORT_WORKS + " blocks", shortBridges + " of " + Math.round(bridges.sum()));
 		rows.put("blocks in tunnels per route", tunnel.meanWorst("%.0f"));
+		rows.put("tunnels per route", tunnels.meanWorst("%.1f"));
+		rows.put("  tunnels shorter than " + SHORT_WORKS + " blocks", shortTunnels + " of " + Math.round(tunnels.sum()));
+		rows.put("blocks in cuttings " + DEEP_CUTTING + " or deeper per route", cuttings.meanWorst("%.0f"));
 		rows.put("generator calls per route", routeCalls.spread("%.0f"));
 		rows.put("CPU ms per route", routeMillis.spread("%.0f"));
 		rows.put("  outside the generator", routeOwnMillis.spread("%.0f"));
@@ -481,27 +502,25 @@ public final class Survey {
 	}
 
 	/** What a route's line is like. */
-	private record Shape(int curves, int[] byRadius, int offCourse, double beeline, int climb, int ramps, int water,
-		int widestWater, String moves) {
+	private record Shape(int curves, int[] byRadius, int offCourse, double beeline, int climb, int reversals, int ramps,
+		int water, int widestWater, int bridges, int shortBridges, int tunnels, int shortTunnels, int deepCutting,
+		String moves) {
 
 		static Shape of(Layout layout, Dir course) {
 			List<Layout.Block> blocks = layout.blocks();
-			int curves = 0, offCourse = 0, climb = 0, ramps = 0, run = 0;
-			double water = 0, span = 0, widest = 0;
+			int curves = 0, offCourse = 0, climb = 0, reversals = 0, slope = 0, ramps = 0, run = 0;
 			int[] byRadius = new int[Move.Radius.values().length];
 			StringBuilder moves = new StringBuilder();
 			for (int i = 0; i + 1 < blocks.size(); i++) {
 				Layout.Block a = blocks.get(i);
 				Layout.Block b = blocks.get(i + 1);
-				double length = Math.hypot(b.x() - a.x(), b.z() - a.z());
 				offCourse = Math.max(offCourse, Math.abs(course.stepsTo(b.dir())));
 				climb += Math.abs(b.y() - a.y());
-				if (layout.hasGround() && layout.water(i) > 0 && layout.water(i + 1) > 0) {
-					water += length;
-					span += length;
-					widest = Math.max(widest, span);
-				} else
-					span = 0;
+				if (b.y() != a.y()) {
+					if (Integer.signum(b.y() - a.y()) == -slope)
+						reversals++;
+					slope = Integer.signum(b.y() - a.y());
+				}
 				switch (layout.links().get(i)) {
 				case ADJ -> run++;
 				case RAMP -> {
@@ -509,7 +528,7 @@ public final class Survey {
 					run += Math.max(Math.abs(b.x() - a.x()), Math.abs(b.z() - a.z()));
 				}
 				case TURN -> {
-					Move.Radius radius = radius(a, b);
+					Move.Radius radius = Layout.radius(a, b);
 					curves++;
 					byRadius[radius.ordinal()]++;
 					moves.append(a.dir()).append(run).append(' ').append(a.dir().stepsTo(b.dir()) > 0 ? 'R' : 'L')
@@ -518,21 +537,33 @@ public final class Survey {
 				}
 				}
 			}
+			// block by block along the line: the water under it, and the ground above it where it runs on the ground
+			List<Earthworks.Run> runs = layout.runs();
+			int water = 0, span = 0, widest = 0, deepCutting = 0;
+			int[] count = new int[Earthworks.Works.values().length], stubs = new int[count.length];
+			for (Earthworks.Run r : runs) {
+				count[r.works().ordinal()]++;
+				if (r.length() < SHORT_WORKS)
+					stubs[r.works().ordinal()]++;
+			}
+			int r = 0;
+			for (double at = 0.5; at < layout.length(); at++) {
+				while (runs.get(r).to() < at)
+					r++;
+				span = layout.ground().water(at) > 0 ? span + 1 : 0;
+				water += Math.min(span, 1);
+				widest = Math.max(widest, span);
+				if (runs.get(r).works() == Earthworks.Works.GROUND && layout.ground().surface(at) - layout.height(at)
+					>= DEEP_CUTTING)
+					deepCutting++;
+			}
 			Layout.Block first = blocks.getFirst();
 			Layout.Block last = blocks.getLast();
 			moves.append(last.dir()).append(run);
 			return new Shape(curves, byRadius, offCourse, Math.hypot(last.x() - first.x(), last.z() - first.z()), climb,
-				ramps, (int) Math.round(water), (int) Math.round(widest), moves.toString());
-		}
-
-		private static Move.Radius radius(Layout.Block a, Layout.Block b) {
-			int side = a.dir().stepsTo(b.dir());
-			for (Move.Radius radius : Move.Radius.values()) {
-				int[] offset = Geometry.turnOffset(a.dir(), side, radius);
-				if (a.x() + offset[0] == b.x() && a.z() + offset[1] == b.z())
-					return radius;
-			}
-			throw new IllegalStateException("no curve joins " + a + " and " + b);
+				reversals, ramps, water, widest, count[Earthworks.Works.BRIDGE.ordinal()],
+				stubs[Earthworks.Works.BRIDGE.ordinal()], count[Earthworks.Works.TUNNEL.ordinal()],
+				stubs[Earthworks.Works.TUNNEL.ordinal()], deepCutting, moves.toString());
 		}
 	}
 
@@ -578,11 +609,17 @@ public final class Survey {
 		for (Route route : planned.routes().values()) {
 			Layout layout = route.layout();
 			List<Layout.Block> track = layout.blocks();
-			for (int i = 0; i + 1 < track.size(); i++) {
+			List<Earthworks.Run> runs = layout.runs();
+			for (int i = 0, r = 0; i + 1 < track.size(); i++) {
 				Layout.Block a = track.get(i);
 				Layout.Block b = track.get(i + 1);
-				g.setColor(Earthworks.tunnel(a.y(), layout.ground(i)) ? new Color(0x9040D0)
-					: Earthworks.bridge(a.y(), layout.ground(i), layout.water(i)) ? Color.WHITE : Color.BLACK);
+				while (runs.get(r).to() < (layout.arc(i) + layout.arc(i + 1)) / 2)
+					r++;
+				g.setColor(switch (runs.get(r).works()) {
+				case GROUND -> Color.BLACK;
+				case BRIDGE -> Color.WHITE;
+				case TUNNEL -> new Color(0x9040D0);
+				});
 				g.drawLine((a.x() - x0) / SCALE, (a.z() - z0) / SCALE, (b.x() - x0) / SCALE, (b.z() - z0) / SCALE);
 			}
 			for (int i = 0; i + 1 < track.size(); i++) {
@@ -590,7 +627,7 @@ public final class Survey {
 					continue;
 				Layout.Block a = track.get(i);
 				Layout.Block b = track.get(i + 1);
-				g.setColor(switch (Shape.radius(a, b)) {
+				g.setColor(switch (Layout.radius(a, b)) {
 				case LARGE -> new Color(0xFFE000);
 				case MEDIUM -> new Color(0xFF8C00);
 				case SMALL -> new Color(0xFF0000);
