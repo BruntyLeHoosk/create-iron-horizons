@@ -3,6 +3,7 @@ package cz.brunty.railgen.mixin;
 import java.util.Map;
 
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -17,10 +18,11 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 
 /**
  * Keeps a curve from loading chunks. Every few seconds the track at the start of a curve looks at the block over each
- * column the curve crosses, to keep Create's invisible blocks there. It reads them through the level, which waits for
- * a chunk that is not loaded, with the whole server, until it is read from disk or generated. A curve reaches two
- * chunks from its start, a ticking chunk is only sure of the chunks next to it, and the generated network has curves
- * everywhere. So the columns in chunks that are not loaded are left out; they are looked after once they are.
+ * column the curve crosses, to keep Create's invisible blocks there, and places one where it is missing, which tells
+ * the blocks beside it. It reads them all through the level, which waits for a chunk that is not loaded, with the
+ * whole server, until it is read from disk or generated. A curve reaches two chunks from its start, a ticking chunk
+ * is only sure of the chunks next to it, and the generated network has curves everywhere. So the columns that are in
+ * a chunk that is not loaded, or right beside one, are left out; they are looked after once those chunks are loaded.
  */
 @Mixin(value = TrackBlockEntity.class, remap = false)
 public abstract class TrackBlockEntityMixin {
@@ -32,9 +34,18 @@ public abstract class TrackBlockEntityMixin {
 		Map<Pair<Integer, Integer>, Double> columns = original.call(curve);
 		if (((BlockEntity) (Object) this).getLevel() instanceof ServerLevel level) {
 			BlockPos origin = curve.bePositions.getFirst();
-			columns.keySet().removeIf(column -> level.getChunkSource().getChunkNow(
-				(origin.getX() + column.getFirst()) >> 4, (origin.getZ() + column.getSecond()) >> 4) == null);
+			columns.keySet().removeIf(column -> !create_railgen$loadedAround(level, origin.getX() + column.getFirst(),
+				origin.getZ() + column.getSecond()));
 		}
 		return columns;
+	}
+
+	@Unique
+	private static boolean create_railgen$loadedAround(ServerLevel level, int x, int z) {
+		for (int cx = (x - 1) >> 4; cx <= (x + 1) >> 4; cx++)
+			for (int cz = (z - 1) >> 4; cz <= (z + 1) >> 4; cz++)
+				if (level.getChunkSource().getChunkNow(cx, cz) == null)
+					return false;
+		return true;
 	}
 }
