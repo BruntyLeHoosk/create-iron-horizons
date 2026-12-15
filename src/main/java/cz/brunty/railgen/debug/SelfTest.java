@@ -52,6 +52,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -498,38 +499,70 @@ public final class SelfTest {
 	}
 
 	/**
-	 * Nothing a train could hit stands in the loading gauge above the track; each column is measured from its nearest
-	 * point of the centre line. Adds the columns checked and the blocks of trees found in them to {@code tally}: trees
-	 * of neighbouring chunks can grow into the gauge after it was cleared, and the runtime clears them again.
+	 * Nothing a train could hit stands in the loading gauge above the track: no collision box comes nearer to the
+	 * centre line than the gauge's half width, so the corner of a post beside a diagonal counts, not only the centre
+	 * of its block. Each column is measured from the stretch of the line around its nearest point. Adds the gauge
+	 * columns checked and the blocks of trees found reaching into the gauge to {@code tally}: trees of neighbouring
+	 * chunks can grow into it after it was cleared, and the runtime clears them again.
 	 */
 	private void checkGauge(Layout layout, String name, int[] tally, List<String> problems) {
 		PathModel model = PathModel.of(layout);
+		// a block whose centre lies this far from the line can still reach into the gauge with a corner
+		double reach = GAUGE_HALF_WIDTH + Math.sqrt(0.5);
 		Map<Long, double[]> nearest = new HashMap<>();
 		for (int i = 0; i < model.sampleCount(); i++) {
 			double[] s = model.sample(i);
-			for (int x = (int) Math.floor(s[0] - GAUGE_HALF_WIDTH); x <= (int) Math.floor(s[0] + GAUGE_HALF_WIDTH); x++)
-				for (int z = (int) Math.floor(s[2] - GAUGE_HALF_WIDTH); z <= (int) Math.floor(s[2] + GAUGE_HALF_WIDTH);
-					z++) {
+			for (int x = (int) Math.floor(s[0] - reach); x <= (int) Math.floor(s[0] + reach); x++)
+				for (int z = (int) Math.floor(s[2] - reach); z <= (int) Math.floor(s[2] + reach); z++) {
 					double d = Math.hypot(x + 0.5 - s[0], z + 0.5 - s[2]);
 					double[] best = nearest.get(ChunkPos.asLong(x, z));
-					if (d <= GAUGE_HALF_WIDTH && (best == null || d < best[0]))
-						nearest.put(ChunkPos.asLong(x, z), new double[] { d, Math.floor(s[1] + 1e-4) });
+					if (d <= reach && (best == null || d < best[0]))
+						nearest.put(ChunkPos.asLong(x, z), new double[] { d, Math.floor(s[1] + 1e-4), i });
 				}
 		}
 		for (Map.Entry<Long, double[]> column : nearest.entrySet()) {
 			int x = ChunkPos.getX(column.getKey());
 			int z = ChunkPos.getZ(column.getKey());
 			int y = (int) column.getValue()[1];
-			for (int yy = y + 1; yy <= y + GAUGE_HEIGHT; yy++) {
+			if (column.getValue()[0] <= GAUGE_HALF_WIDTH)
+				tally[0]++;
+			// a block in the row of the track can stand up into the gauge, as the post of a wall does
+			for (int yy = y; yy <= y + GAUGE_HEIGHT; yy++) {
 				BlockPos pos = new BlockPos(x, yy, z);
 				BlockState state = level.getBlockState(pos);
+				if (state.getBlock() instanceof TrackBlock
+					|| !intrudes(model, (int) column.getValue()[2], y, pos, state.getCollisionShape(level, pos)))
+					continue;
 				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS))
 					tally[1]++;
-				else if (!(state.getBlock() instanceof TrackBlock) && !state.getCollisionShape(level, pos).isEmpty())
+				else
 					problems.add(name + ": " + state + " in the loading gauge at " + pos.toShortString());
 			}
 		}
-		tally[0] += nearest.size();
+	}
+
+	/**
+	 * Whether a collision shape at {@code pos} reaches into the gauge over the track at {@code y} near sample
+	 * {@code near}. The gauge ends square where the path ends: beyond a buffer stop, or where another path takes over.
+	 */
+	private static boolean intrudes(PathModel model, int near, int y, BlockPos pos, VoxelShape shape) {
+		int last = model.sampleCount() - 1;
+		for (AABB box : shape.toAabbs()) {
+			if (pos.getY() + box.maxY <= y + 1 || pos.getY() + box.minY >= y + 1 + GAUGE_HEIGHT)
+				continue;
+			double x0 = pos.getX() + box.minX;
+			double z0 = pos.getZ() + box.minZ;
+			double x1 = pos.getX() + box.maxX;
+			double z1 = pos.getZ() + box.maxZ;
+			for (int k = Math.max(0, near - 4); k < Math.min(last, near + 4); k++) {
+				double[] a = model.sample(k);
+				double[] b = model.sample(k + 1);
+				if (k == 0 || k + 1 == last ? Clearance.inStrip(a[0], a[2], b[0], b[2], GAUGE_HALF_WIDTH, x0, z0, x1, z1)
+					: Clearance.segmentToBox(a[0], a[2], b[0], b[2], x0, z0, x1, z1) < GAUGE_HALF_WIDTH - 1e-6)
+					return true;
+			}
+		}
+		return false;
 	}
 
 	/** Every station of every generated hub, both ways, is on the graph, named, and reachable from all the others. */
