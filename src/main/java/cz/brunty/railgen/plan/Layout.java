@@ -1,6 +1,7 @@
 package cz.brunty.railgen.plan;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Supplier;
@@ -31,23 +32,32 @@ public final class Layout {
 
 	private final List<Block> blocks;
 	private final List<Link> links;
-	/** Planned terrain under each block: the generator's surface height and water depth, or null if not sampled. */
-	private final int[] ground;
-	private final int[] water;
+	/** Arc length of every block along the path, measured on the ground: a ramp counts as long as it is flat. */
+	private final double[] arc;
+	/** Planned terrain under the path, or null if not sampled. */
+	private final GroundLine ground;
 	private final int minX, maxX, minY, maxY, minZ, maxZ;
+	private List<Earthworks.Run> runs;
 	private Object attachment;
 
 	public Layout(List<Block> blocks, List<Link> links) {
-		this(blocks, links, null, null);
+		this(blocks, links, null, null, null);
 	}
 
-	public Layout(List<Block> blocks, List<Link> links, int[] ground, int[] water) {
-		if (ground != null && (ground.length != blocks.size() || water == null || water.length != blocks.size()))
-			throw new IllegalArgumentException("planned terrain does not match the blocks");
-		this.ground = ground;
-		this.water = water;
+	/** A path with the planned terrain known under each of its blocks. */
+	public Layout(List<Block> blocks, List<Link> links, int[] surface, int[] depth) {
+		this(blocks, links, null, surface, depth);
+	}
+
+	public Layout(List<Block> blocks, List<Link> links, GroundLine ground) {
+		this(blocks, links, ground, null, null);
+	}
+
+	private Layout(List<Block> blocks, List<Link> links, GroundLine ground, int[] surface, int[] depth) {
 		if (blocks.isEmpty() || links.size() != blocks.size() - 1)
 			throw new IllegalArgumentException("blocks/links size mismatch: " + blocks.size() + "/" + links.size());
+		if (surface != null && (surface.length != blocks.size() || depth == null || depth.length != blocks.size()))
+			throw new IllegalArgumentException("planned terrain does not match the blocks");
 		this.blocks = Collections.unmodifiableList(new ArrayList<>(blocks));
 		this.links = Collections.unmodifiableList(new ArrayList<>(links));
 		int x0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, y0 = Integer.MAX_VALUE, y1 = Integer.MIN_VALUE;
@@ -67,6 +77,20 @@ public final class Layout {
 		minZ = z0;
 		maxZ = z1;
 		validate();
+		arc = new double[blocks.size()];
+		for (int i = 0; i < links.size(); i++) {
+			Block a = blocks.get(i);
+			Block b = blocks.get(i + 1);
+			arc[i + 1] = arc[i];
+			if (links.get(i) == Link.TURN)
+				arc[i + 1] += Geometry.length(new Cursor(a.x(), a.z(), a.dir()), new Move.Turn(a.dir().stepsTo(b.dir()),
+					radius(a, b)));
+			else
+				// block by block, as the profile measures a straight
+				for (int steps = Math.max(Math.abs(b.x() - a.x()), Math.abs(b.z() - a.z())); steps > 0; steps--)
+					arc[i + 1] += a.dir().stepLength();
+		}
+		this.ground = ground != null ? ground : surface != null ? new GroundLine(arc, surface, depth) : null;
 	}
 
 	public List<Block> blocks() {
@@ -77,39 +101,74 @@ public final class Layout {
 		return links;
 	}
 
+	/** Arc length along the path at block {@code i}. */
+	public double arc(int i) {
+		return arc[i];
+	}
+
+	/** Arc length of the whole path. */
+	public double length() {
+		return arc[arc.length - 1];
+	}
+
+	/** The link an arc length falls on, as the index of its first block. */
+	public int linkAt(double at) {
+		int lo = 0;
+		int hi = Math.max(0, arc.length - 2);
+		while (lo < hi) {
+			int mid = (lo + hi + 1) >>> 1;
+			if (arc[mid] <= at)
+				lo = mid;
+			else
+				hi = mid - 1;
+		}
+		return lo;
+	}
+
+	/** Height of the bottom of the track at an arc length; a ramp is taken to rise evenly. */
+	public double height(double at) {
+		int i = linkAt(at);
+		Block a = blocks.get(i);
+		if (i == blocks.size() - 1 || blocks.get(i + 1).y() == a.y())
+			return a.y();
+		double f = Math.max(0, Math.min(1, (at - arc[i]) / (arc[i + 1] - arc[i])));
+		return a.y() + (blocks.get(i + 1).y() - a.y()) * f;
+	}
+
 	public boolean hasGround() {
 		return ground != null;
 	}
 
-	/** Planned surface height under block {@code i}: the first air above the ground or above sea-level water. */
-	public int ground(int i) {
-		return ground[i];
+	/** The planned terrain under the path, by arc length. */
+	public GroundLine ground() {
+		return ground;
 	}
 
-	public int water(int i) {
-		return water[i];
+	/** The runs of ground, bridge and tunnel along the path, classified once. */
+	public synchronized List<Earthworks.Run> runs() {
+		if (runs == null)
+			runs = Earthworks.runs(this);
+		return runs;
 	}
 
-	/** This layout with the planned terrain sampled every few blocks and interpolated in between. */
+	/** This layout with the planned terrain sampled every few blocks. */
 	public Layout withGround(TerrainCache terrain) {
 		int n = blocks.size();
-		int[] g = new int[n];
-		int[] w = new int[n];
-		int last = -1;
+		int count = (n + 3) / 4 + 1;
+		double[] at = new double[count];
+		int[] surface = new int[count];
+		int[] depth = new int[count];
+		int k = 0;
 		for (int i = 0; i < n; i++) {
 			if (i % 4 != 0 && i != n - 1)
 				continue;
 			int[] col = terrain.column(blocks.get(i).x(), blocks.get(i).z());
-			g[i] = col[0];
-			w[i] = col[0] - col[1];
-			for (int k = last + 1; k < i && last >= 0; k++) {
-				double f = (double) (k - last) / (i - last);
-				g[k] = (int) Math.round(g[last] + (g[i] - g[last]) * f);
-				w[k] = Math.max(w[last], w[i]);
-			}
-			last = i;
+			at[k] = arc[i];
+			surface[k] = col[0];
+			depth[k++] = col[0] - col[1];
 		}
-		return new Layout(blocks, links, g, w);
+		return new Layout(blocks, links, new GroundLine(Arrays.copyOf(at, k), Arrays.copyOf(surface, k), Arrays.copyOf(
+			depth, k)));
 	}
 
 	public int minX() { return minX; }
@@ -149,6 +208,17 @@ public final class Layout {
 		return new Layout(blocks, links);
 	}
 
+	/** The radius of the 45° curve from {@code a} to {@code b}, or null if none joins them. */
+	public static Move.Radius radius(Block a, Block b) {
+		int side = a.dir().stepsTo(b.dir());
+		for (Move.Radius r : Move.Radius.values()) {
+			int[] off = Geometry.turnOffset(a.dir(), side, r);
+			if (a.x() + off[0] == b.x() && a.z() + off[1] == b.z())
+				return r;
+		}
+		return null;
+	}
+
 	private void validate() {
 		for (int i = 0; i < links.size(); i++) {
 			Block a = blocks.get(i);
@@ -167,12 +237,7 @@ public final class Layout {
 				int side = a.dir().stepsTo(b.dir());
 				if (side != 1 && side != -1)
 					throw invalid(i, "curve does not turn by 45 degrees");
-				boolean matches = false;
-				for (Move.Radius r : Move.Radius.values()) {
-					int[] off = Geometry.turnOffset(a.dir(), side, r);
-					matches |= off[0] == dx && off[1] == dz;
-				}
-				if (!matches)
+				if (radius(a, b) == null)
 					throw invalid(i, "curve end is not at a known offset");
 			}
 			case RAMP -> {

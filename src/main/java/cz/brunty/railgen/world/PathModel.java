@@ -105,8 +105,9 @@ public final class PathModel {
 				seg++;
 			double span = Math.max(1e-9, blockArc[seg + 1] - blockArc[seg]);
 			double f = Math.max(0, Math.min(1, (sample[3] - blockArc[seg]) / span));
-			sample[6] = layout.ground(seg) + (layout.ground(seg + 1) - layout.ground(seg)) * f;
-			sample[7] = Math.max(layout.water(seg), layout.water(seg + 1));
+			double at = layout.arc(seg) + (layout.arc(seg + 1) - layout.arc(seg)) * f;
+			sample[6] = layout.ground().surface(at);
+			sample[7] = layout.ground().water(at);
 		}
 
 		for (int i = 0; i < samples.size(); i++) {
