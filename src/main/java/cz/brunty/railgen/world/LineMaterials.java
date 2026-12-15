@@ -87,9 +87,8 @@ final class LineMaterials {
 
 	/** Ground the earthworks treat as terrain: not the plants that pass for it, which stand on the real ground. */
 	static boolean ground(BlockState state) {
-		return ChunkWriter.isGround(state) && !state.is(Blocks.CACTUS) && !state.is(Blocks.MANGROVE_ROOTS)
-			&& !state.is(Blocks.AZALEA) && !state.is(Blocks.FLOWERING_AZALEA) && !state.is(Blocks.PUMPKIN)
-			&& !state.is(Blocks.MELON);
+		return ChunkWriter.isGround(state) && !state.is(Blocks.CACTUS) && !state.is(Blocks.AZALEA)
+			&& !state.is(Blocks.FLOWERING_AZALEA) && !state.is(Blocks.PUMPKIN) && !state.is(Blocks.MELON);
 	}
 
 	/** Soil stands at a gentler slope than rock and is covered again once cut. */
