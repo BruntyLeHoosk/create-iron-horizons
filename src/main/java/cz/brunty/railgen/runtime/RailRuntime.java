@@ -281,8 +281,9 @@ public final class RailRuntime {
 	}
 
 	/**
-	 * Neighbouring chunks finish their own features after this chunk built its track, and their trees can reach into
-	 * the cleared gauge; by the time a chunk is loaded all of them are done, so plants are cleared once more.
+	 * Neighbouring chunks finish their own features after this chunk built its track, and their trees and cave
+	 * decorations can reach into the cleared gauge; by the time a chunk is loaded all of them are done, so what they
+	 * put there is cleared once more. This happens before the track first joins the graph, so nobody has built there.
 	 */
 	private static void sweepGauge(ServerLevel level, LevelChunk chunk, RailChunkData data) {
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
@@ -292,11 +293,21 @@ public final class RailRuntime {
 			int y = RailChunkData.gaugeY(column);
 			for (int yy = y; yy <= y + RailChunkData.gaugeHeight(column); yy++) {
 				BlockState state = chunk.getBlockState(at.set(x, yy, z));
-				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE)
-					|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir())
-					level.setBlock(at, Blocks.AIR.defaultBlockState(), LOCAL_UPDATE);
+				if (overgrowth(state))
+					level.setBlock(at, state.getFluidState().createLegacyBlock(), LOCAL_UPDATE);
 			}
 		}
+	}
+
+	/**
+	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots and the moss
+	 * on them, dripstone, and plants. Water they stood in stays.
+	 */
+	static boolean overgrowth(BlockState state) {
+		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE)
+			|| state.is(Blocks.MANGROVE_ROOTS) || state.is(Blocks.MUDDY_MANGROVE_ROOTS) || state.is(Blocks.MOSS_CARPET)
+			|| state.is(Blocks.DRIPSTONE_BLOCK) || state.is(Blocks.POINTED_DRIPSTONE)
+			|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir();
 	}
 
 	private static void addRail(ServerLevel level, BlockPos at) {
