@@ -640,6 +640,7 @@ public final class SelfTest {
 	/**
 	 * Whether a collision shape at {@code pos} reaches into the gauge over the track at {@code y} near sample
 	 * {@code near}. The gauge ends square where the path ends: beyond a buffer stop, or where another path takes over.
+	 * The line between samples is a chord of a curve, so a box touching the gauge of the curve itself is let pass.
 	 */
 	private static boolean intrudes(PathModel model, int near, int y, BlockPos pos, VoxelShape shape) {
 		int last = model.sampleCount() - 1;
@@ -654,7 +655,8 @@ public final class SelfTest {
 				double[] a = model.sample(k);
 				double[] b = model.sample(k + 1);
 				if (k == 0 || k + 1 == last ? Clearance.inStrip(a[0], a[2], b[0], b[2], GAUGE_HALF_WIDTH, x0, z0, x1, z1)
-					: Clearance.segmentToBox(a[0], a[2], b[0], b[2], x0, z0, x1, z1) < GAUGE_HALF_WIDTH - 1e-6)
+					: Clearance.segmentToBox(a[0], a[2], b[0], b[2], x0, z0, x1, z1) < GAUGE_HALF_WIDTH - 1e-6
+						- Clearance.sagitta(a[0], a[2], a[4], a[5], b[0], b[2], b[4], b[5]))
 					return true;
 			}
 		}

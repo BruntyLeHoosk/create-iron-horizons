@@ -27,6 +27,18 @@ class ClearanceTest {
 		assertEquals(expected, Clearance.segmentToBox(-1, -1, 1, 1, c - 0.25, -c - 0.25, c + 0.25, -c + 0.25), 1e-9);
 	}
 
+	/** Half a block of a curve of radius 24, as the self test samples it, and the same along a straight line. */
+	@Test
+	void aChordOfACurveLiesItsSagittaInsideIt() {
+		double r = 24;
+		double turn = 0.5 / r;
+		double sagitta = Clearance.sagitta(r, 0, 0, 1, r * Math.cos(turn), r * Math.sin(turn), -Math.sin(turn),
+			Math.cos(turn));
+		assertEquals(r * (1 - Math.cos(turn / 2)), sagitta, 1e-12);
+		assertTrue(sagitta > 1e-4, "more than the self test's leeway for rounding");
+		assertEquals(0, Clearance.sagitta(0.5, 0, 0, 1, 0.5, 0.5, 0, 1), 1e-12);
+	}
+
 	@Test
 	void theStripOfASegmentEndsSquare() {
 		assertFalse(Clearance.inStrip(0, 0.5, 4, 0.5, 2.5, 4.25, 2.25, 4.75, 2.75), "a post beyond the end");

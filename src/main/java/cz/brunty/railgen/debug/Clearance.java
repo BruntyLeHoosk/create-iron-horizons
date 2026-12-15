@@ -40,6 +40,15 @@ final class Clearance {
 			&& overlap(-dx * uz + dz * ux, half, hx * Math.abs(uz) + hz * Math.abs(ux));
 	}
 
+	/**
+	 * How far the chord between two points of a curve lies inside the curve at most, from the directions of the curve
+	 * at both points: a block that only touches the curve can reach this far past the chord.
+	 */
+	static double sagitta(double ax, double az, double atx, double atz, double bx, double bz, double btx, double btz) {
+		double turn = Math.atan2(Math.abs(atx * btz - atz * btx), atx * btx + atz * btz);
+		return Math.hypot(bx - ax, bz - az) * Math.tan(turn / 4) / 2;
+	}
+
 	/** Whether two intervals whose centres lie {@code apart} along an axis, of these half lengths, overlap. */
 	private static boolean overlap(double apart, double one, double other) {
 		return Math.abs(apart) < one + other - 1e-6;
