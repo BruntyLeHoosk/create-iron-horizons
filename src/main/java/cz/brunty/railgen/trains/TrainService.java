@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.entity.RemoveTrainPacket;
 import com.simibubi.create.content.trains.entity.Train;
 import com.simibubi.create.content.trains.graph.EdgePointType;
 import com.simibubi.create.content.trains.graph.TrackGraph;
@@ -35,6 +36,7 @@ import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.runtime.PlanAhead;
 import cz.brunty.railgen.runtime.RailRuntime;
 import cz.brunty.railgen.world.Plans;
+import net.createmod.catnip.platform.CatnipServices;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -620,6 +622,9 @@ public final class TrainService {
 			train.runtime.discardSchedule();
 			train.leaveStation();
 			train.invalid = true;
+			// as Create would on its next tick; a save before that would keep the train, and not this record
+			Create.RAILWAYS.removeTrain(train.id);
+			CatnipServices.NETWORK.sendToAllClients(new RemoveTrainPacket(train));
 		}
 		records.remove(e);
 		LOGGER.info("Took {} off the network", label(e.number()));
