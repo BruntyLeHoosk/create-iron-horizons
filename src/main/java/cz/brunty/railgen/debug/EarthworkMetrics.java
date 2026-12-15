@@ -58,6 +58,7 @@ final class EarthworkMetrics {
 	int faces;
 	int shoulders;
 	int staleLeaves;
+	int wakingLeaves;
 	int dryGirders;
 	int loosePosts;
 	int lonePosts;
@@ -96,11 +97,11 @@ final class EarthworkMetrics {
 	String summary() {
 		return String.format(Locale.ROOT, "track %d on the ground, %d on bridges, %d in tunnels; natural roof over %d of "
 			+ "%d open gauge columns (%.1f%%), %d gauge columns under a built roof; natural face of %d or more on %d of %d "
-			+ "columns beside the cess (%.1f%%), shoulder steps on %d; stale leaves %d; dry girders in water %d; railing "
-			+ "posts %d unjoined, %d alone",
+			+ "columns beside the cess (%.1f%%), shoulder steps on %d; stale leaves %d, and %d more waiting for their "
+			+ "update; dry girders in water %d; railing posts %d unjoined, %d alone",
 			length[Mode.GROUND.ordinal()], length[Mode.BRIDGE.ordinal()], length[Mode.TUNNEL.ordinal()], roofed, open,
-			percent(roofed, open), built, FACE, faces, beside, percent(faces, beside), shoulders, staleLeaves, dryGirders,
-			loosePosts, lonePosts);
+			percent(roofed, open), built, FACE, faces, beside, percent(faces, beside), shoulders, staleLeaves,
+			wakingLeaves, dryGirders, loosePosts, lonePosts);
 	}
 
 	/** What must not occur at all on a line built by the present generator. */
@@ -275,7 +276,8 @@ final class EarthworkMetrics {
 
 	/**
 	 * Counts leaves whose distance to a trunk is stale: they say a log is near, yet no neighbour is a log or a leaf
-	 * one step nearer to one. Such leaves never decay.
+	 * one step nearer to one. Unless an update is pending for them, such leaves never decay; those waiting for one,
+	 * in chunks whose scheduled ticks have not run yet, are counted apart.
 	 */
 	private void leaves(int x, int y, int z) {
 		int top = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
@@ -295,7 +297,11 @@ final class EarthworkMetrics {
 					break;
 				}
 			}
-			if (!held)
+			if (held)
+				continue;
+			if (level.getBlockTicks().hasScheduledTick(at.set(x, yy, z), state.getBlock()))
+				wakingLeaves++;
+			else
 				staleLeaves++;
 		}
 	}

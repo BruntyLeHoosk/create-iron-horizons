@@ -262,17 +262,18 @@ public final class SelfTest {
 		}
 		ticks++;
 		if (loading) {
+			// a chunk is post-processed, its railings joined and the leaves beside felled trees woken, as it starts
+			// ticking; before that it could not take the updates
 			int missing = 0;
 			for (long c : setup.chunks())
-				if (level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c)) == null)
+				if (!level.getChunkSource().isPositionTicking(c))
 					missing++;
 			if (ticks % 200 == 0)
 				say(source, "Self test: " + (setup.chunks().size() - missing) + "/" + setup.chunks().size()
 					+ " chunks loaded");
-			if (missing == 0) {
+			if (missing == 0)
 				loading = false;
-				postProcess();
-			} else if (ticks > LOAD_TIMEOUT_TICKS) {
+			else if (ticks > LOAD_TIMEOUT_TICKS) {
 				say(source, "RAILGEN SELFTEST FAIL: " + missing + " chunks never loaded");
 				stop(false);
 			}
@@ -739,19 +740,6 @@ public final class SelfTest {
 			if (graph.getPoint(EdgePointType.STATION, station.id) != null)
 				return graph;
 		return null;
-	}
-
-	/**
-	 * Blocks placed during generation that take their shape or state from their neighbours (railings, girders, the
-	 * leaves beside felled trees) get it when their chunk starts ticking. Chunks at the edge of the test never do,
-	 * so it is done here, before anything is measured or drawn.
-	 */
-	private void postProcess() {
-		for (long c : setup.chunks()) {
-			LevelChunk chunk = level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c));
-			if (chunk != null)
-				chunk.postProcessGeneration();
-		}
 	}
 
 	/** Says how the route is built and how it sits in the terrain, and fails what must not occur at all. */
