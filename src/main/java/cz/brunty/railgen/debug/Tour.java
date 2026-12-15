@@ -96,10 +96,14 @@ final class Tour {
 	}
 
 	void hub(HubPlan plan) {
+		Hub.Kind kind = plan.hub().kind();
+		hub(plan, "hub-" + kind.name().toLowerCase(Locale.ROOT) + "-" + hubsOfKind.merge(kind, 1, Integer::sum) + "-");
+	}
+
+	/** The four stops of a hub, their names beginning with {@code name}. */
+	void hub(HubPlan plan, String name) {
 		Hub hub = plan.hub();
 		Scene scene = Scene.of(hub.kind());
-		String name = "hub-" + hub.kind().name().toLowerCase(Locale.ROOT) + "-" + hubsOfKind.merge(hub.kind(), 1,
-			Integer::sum) + "-";
 		double x = hub.x() + 0.5;
 		double y = hub.y();
 		double z = hub.z() + 0.5;

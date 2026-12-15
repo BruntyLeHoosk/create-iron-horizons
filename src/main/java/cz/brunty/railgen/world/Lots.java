@@ -8,8 +8,21 @@ import com.simibubi.create.content.trains.track.TrackBlock;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.block.BambooSaplingBlock;
+import net.minecraft.world.level.block.BambooStalkBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.CactusBlock;
+import net.minecraft.world.level.block.CocoaBlock;
+import net.minecraft.world.level.block.Fallable;
+import net.minecraft.world.level.block.GrowingPlantBlock;
+import net.minecraft.world.level.block.HugeMushroomBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.MangroveRootsBlock;
 import net.minecraft.world.level.block.SnowyDirtBlock;
+import net.minecraft.world.level.block.SugarCaneBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.neoforge.common.Tags;
@@ -18,8 +31,9 @@ import net.neoforged.neoforge.common.Tags;
  * Earthworks of station lots, and snow on what was built. A lot is levelled with everything above it cut away to the
  * sky and hollows below it filled; around it, terrain higher than a one-in-one slope up from the lot is cut back and
  * hollows down to a few blocks are filled with a berm. Where a lot is built up higher than that, its rim is a wall of
- * the station's masonry with buttresses. Everything is decided per column from the lot's geometry, the planned track
- * and this chunk's own blocks, so neighbouring chunks agree without reading each other.
+ * the station's masonry with buttresses, a coping and a railing, on land as on a quay. Everything is decided per
+ * column from the lot's geometry, the planned track and this chunk's own blocks, so neighbouring chunks agree without
+ * reading each other.
  */
 final class Lots {
 
@@ -33,31 +47,81 @@ final class Lots {
 
 	private final ChunkWriter out;
 	private final long seed;
-	/** For every column of the chunk: distance to the nearest track centre line, and that track's height. */
-	private final double[] track = new double[256];
-	private final int[] trackY = new int[256];
+	private final List<PathModel> paths;
+	/**
+	 * For every column of the chunk: distance to the nearest track centre line and that track's height, and the
+	 * heights of the lowest and the highest track whose loading gauge covers the column; found when first asked, as
+	 * most chunks have no lot.
+	 */
+	private double[] track;
+	private int[] trackY;
+	private int[] gaugeLow;
+	private int[] gaugeHigh;
 
 	Lots(ChunkWriter out, List<PathModel> paths, long seed) {
 		this.out = out;
 		this.seed = seed;
+		this.paths = paths;
+	}
+
+	private void scan() {
+		if (track != null)
+			return;
+		track = new double[256];
+		trackY = new int[256];
+		gaugeLow = new int[256];
+		gaugeHigh = new int[256];
+		List<List<double[]>> samples = paths.stream()
+			.map(path -> path.samplesNear(out.chunk).stream().map(path::sample).toList()).toList();
+		measure(samples, out.chunk.getMinBlockX(), out.chunk.getMinBlockZ(), track, trackY, gaugeLow, gaugeHigh);
+	}
+
+	/**
+	 * Measures every column of the chunk at {@code baseX, baseZ} against the tracks, each given by its samples near
+	 * the chunk: the distance to the nearest centre line and that track's height, and the heights of the lowest and
+	 * the highest track whose loading gauge covers the column ({@link Integer#MAX_VALUE} and {@link Integer#MIN_VALUE}
+	 * where none does). Every track is measured from its own nearest sample, so a column between two tracks at
+	 * different heights knows both gauges, whichever track is nearer.
+	 */
+	static void measure(List<List<double[]>> tracks, int baseX, int baseZ, double[] track, int[] trackY, int[] gaugeLow,
+		int[] gaugeHigh) {
 		Arrays.fill(track, Double.MAX_VALUE);
-		int baseX = out.chunk.getMinBlockX();
-		int baseZ = out.chunk.getMinBlockZ();
-		for (PathModel path : paths)
-			for (int index : path.samplesNear(out.chunk)) {
-				double[] s = path.sample(index);
+		Arrays.fill(gaugeLow, Integer.MAX_VALUE);
+		Arrays.fill(gaugeHigh, Integer.MIN_VALUE);
+		double[] nearest = new double[256];
+		int[] nearestY = new int[256];
+		for (List<double[]> samples : tracks) {
+			Arrays.fill(nearest, Double.MAX_VALUE);
+			for (double[] s : samples)
 				for (int x = Math.max(baseX, (int) Math.floor(s[0] - TrackBuilder.SIDE)); x <= Math.min(baseX + 15,
 					(int) Math.floor(s[0] + TrackBuilder.SIDE)); x++)
 					for (int z = Math.max(baseZ, (int) Math.floor(s[2] - TrackBuilder.SIDE)); z <= Math.min(baseZ + 15,
 						(int) Math.floor(s[2] + TrackBuilder.SIDE)); z++) {
 						double d = Math.hypot(x + 0.5 - s[0], z + 0.5 - s[2]);
 						int i = index(x, z);
-						if (d < track[i]) {
-							track[i] = d;
-							trackY[i] = (int) Math.floor(s[1] + 1e-4);
+						if (d < nearest[i]) {
+							nearest[i] = d;
+							nearestY[i] = (int) Math.floor(s[1] + 1e-4);
 						}
 					}
+			for (int i = 0; i < 256; i++) {
+				if (nearest[i] < track[i]) {
+					track[i] = nearest[i];
+					trackY[i] = nearestY[i];
+				}
+				if (nearest[i] <= TrackBuilder.GAUGE) {
+					gaugeLow[i] = Math.min(gaugeLow[i], nearestY[i]);
+					gaugeHigh[i] = Math.max(gaugeHigh[i], nearestY[i]);
+				}
 			}
+		}
+	}
+
+	/** Whether the block is on the level of a track whose loading gauge covers its column, or in such a gauge. */
+	private boolean inGauge(int x, int y, int z) {
+		scan();
+		int i = index(x, z);
+		return y >= gaugeLow[i] && y <= gaugeHigh[i] + TrackBuilder.CLEARANCE;
 	}
 
 	private static int index(int x, int z) {
@@ -66,7 +130,10 @@ final class Lots {
 
 	/** Whether the column is in the loading gauge of a track. */
 	boolean inGauge(int x, int z) {
-		return out.contains(x, z) && track[index(x, z)] <= TrackBuilder.GAUGE;
+		if (!out.contains(x, z))
+			return false;
+		scan();
+		return track[index(x, z)] <= TrackBuilder.GAUGE;
 	}
 
 	/** Levels the lot and blends it into the terrain; an overgrown lot gets grass and bare patches. */
@@ -84,56 +151,79 @@ final class Lots {
 				if (d > 0 && d <= reach)
 					seal(lot, x, z, st);
 			}
+		// once every cut in this chunk is made, so that a vine knows whether the leaves beside it are still there
+		for (int x = Math.max(lot.x0() - reach, out.chunk.getMinBlockX()); x <= Math.min(lot.x1() + reach,
+			out.chunk.getMaxBlockX()); x++)
+			for (int z = Math.max(lot.z0() - reach, out.chunk.getMinBlockZ()); z <= Math.min(lot.z1() + reach,
+				out.chunk.getMaxBlockZ()); z++) {
+				double d = lot.distance(x, z);
+				if (d > 0 && d <= lot.band())
+					dropLooseVines(lot, x, z);
+			}
 	}
 
 	/** Cuts the column down to the lot and fills it up to it; track beds are left as the track builder made them. */
 	private void flatten(LotShape lot, int x, int z, StationStyle st, boolean overgrown) {
 		int y = lot.y();
 		int i = index(x, z);
+		scan();
 		boolean gauge = track[i] <= TrackBuilder.GAUGE;
 		BlockState ground = out.get(x, y - 1, z);
-		boolean natural = isSurface(ground, st);
+		BlockState surface = ground;
+		boolean sheer = false;
+		if (gauge)
+			// under the lowest track over the column, not the nearest: a higher one beside it would fill its gauge
+			fill(x, gaugeLow[i] - 2, z, st.ground().fill());
+		else {
+			boolean rim = lot.rim(x, z);
+			int raised = fill(x, y - 2, z, rim ? st.walls().base() : st.ground().fill());
+			// a wall too high for a berm in front of it, over dry land or water, gets a coping and a railing
+			sheer = rim && raised >= BERM_MAX && track[i] > TrackBuilder.SIDE;
+			surface = sheer ? st.walls().trim() : rim && raised > 0 ? st.walls().base() : track[i] <= TrackBuilder.SIDE
+				? BALLAST : isSurface(ground, st) ? ground : st.ground().surface();
+			if (surface != ground)
+				out.set(x, y - 1, z, surface);
+		}
+		// low plants and snow stay only on ground that stays: on a new surface they would stand on the wrong block
+		boolean keepsCover = !gauge && surface == ground;
 		int top = out.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-		for (int yy = gauge ? trackY[i] + 1 : y; yy < top; yy++) {
+		for (int yy = gauge ? gaugeLow[i] + 1 : y; yy < top; yy++) {
 			BlockState state = out.get(x, yy, z);
-			if (state.isAir() || state.getBlock() instanceof TrackBlock || yy == y && natural && isCover(state))
+			if (state.isAir() || state.getBlock() instanceof TrackBlock || yy == y && keepsCover && isCover(state))
+				continue;
+			// what stands between the gauge of a lower track and a nearer higher one is the higher one's bed
+			if (gauge && yy > gaugeLow[i] + TrackBuilder.CLEARANCE && yy <= trackY[i])
 				continue;
 			out.set(x, yy, z, AIR);
 		}
-		if (gauge) {
-			fill(x, trackY[i] - 2, z, st.ground().fill());
-			return;
-		}
-		boolean rim = lot.rim(x, z);
-		boolean raised = fill(x, y - 2, z, rim ? st.walls().base() : st.ground().fill()) > 0;
-		BlockState surface = rim && raised ? st.walls().base() : track[i] <= TrackBuilder.SIDE ? BALLAST
-			: natural ? ground : st.ground().surface();
-		if (surface != ground)
-			out.set(x, y - 1, z, surface);
-		if (overgrown && surface.is(Blocks.GRASS_BLOCK) && out.get(x, y, z).isAir())
+		if (sheer)
+			out.setConnected(x, y, z, st.dress().lampPost());
+		if (!gauge && overgrown && surface.is(Blocks.GRASS_BLOCK) && out.get(x, y, z).isAir())
 			overgrow(x, y, z);
 	}
 
 	/** Grass and ferns on an abandoned lot, and patches where the ground shows through. */
 	private void overgrow(int x, int y, int z) {
-		if (Structures.hash(seed, x >> 1, y, z >> 1, 62) < 0.12)
+		if (Builder.hash(seed, x >> 1, y, z >> 1, 62) < 0.12)
 			out.set(x, y - 1, z, Blocks.COARSE_DIRT.defaultBlockState());
-		else if (Structures.hash(seed, x, y, z, 61) < 0.3)
+		else if (Builder.hash(seed, x, y, z, 61) < 0.3)
 			out.set(x, y, z, Blocks.SHORT_GRASS.defaultBlockState());
-		else if (Structures.hash(seed, x, y, z, 61) < 0.36)
+		else if (Builder.hash(seed, x, y, z, 61) < 0.36)
 			out.set(x, y, z, Blocks.FERN.defaultBlockState());
 	}
 
 	/**
-	 * Cuts back terrain above the slope from the lot, or fills a shallow hollow below it. Only natural ground is cut,
-	 * so the track builder's tunnels and walls stay; its track beds are never filled over.
+	 * Cuts back terrain above the slope from the lot with everything that grows on it, or fills a shallow hollow
+	 * below it. Only what the generator made is cut, so the track builder's tunnels and walls stay; its track beds are
+	 * never filled over.
 	 */
 	private void blend(LotShape lot, int x, int z, StationStyle st) {
 		int y = lot.y();
 		int high = lot.highest(x, z);
 		int top = out.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+		orphans(lot, x, z, top);
 		int ground = top - 1;
-		while (ground > out.minY && !ChunkWriter.isGround(out.get(x, ground, z)))
+		while (ground > out.minY && (!ChunkWriter.isGround(out.get(x, ground, z)) || isGrown(out.get(x, ground, z))))
 			ground--;
 		if (!isNatural(out.get(x, ground, z)))
 			return;
@@ -147,7 +237,7 @@ final class Lots {
 			}
 			BlockState face = out.get(x, high, z);
 			if (yy == high && face.is(BlockTags.DIRT) && !isSurface(face, st))
-				out.set(x, high, z, st.ground().surface());
+				out.set(x, high, z, supported(x, high, z, st.ground().surface(), st));
 			return;
 		}
 		if (inGauge(x, z) || ground >= y - 2)
@@ -166,6 +256,73 @@ final class Lots {
 				: st.ground().fill());
 	}
 
+	/** The surface block for a position, or the lot's fill where the surface would fall for want of ground below. */
+	private BlockState supported(int x, int y, int z, BlockState surface, StationStyle st) {
+		return surface.getBlock() instanceof Fallable && !ChunkWriter.isGround(out.get(x, y - 1, z)) ? st.ground().fill()
+			: surface;
+	}
+
+	/**
+	 * Takes away the leaves over the column that hung on a tree inside the lot, whose trunk levelling removes: a leaf
+	 * knows how far its nearest log is, and these are no nearer to a log than to the lot, with no log left in reach
+	 * in this chunk. A tree standing close outside the lot in the next chunk loses the leaves on its lot side too.
+	 */
+	private void orphans(LotShape lot, int x, int z, int top) {
+		int toLot = Math.max(0, Math.max(lot.x0() - x, x - lot.x1())) + Math.max(0, Math.max(lot.z0() - z, z - lot.z1()));
+		if (toLot >= LeavesBlock.DECAY_DISTANCE)
+			return;
+		for (int yy = lot.y(); yy < top; yy++) {
+			BlockState state = out.get(x, yy, z);
+			if (state.getBlock() instanceof LeavesBlock && !state.getValue(LeavesBlock.PERSISTENT) && state.getValue(
+				LeavesBlock.DISTANCE) >= toLot && !logWithin(lot, x, yy, z, state.getValue(LeavesBlock.DISTANCE)))
+				out.set(x, yy, z, AIR);
+		}
+	}
+
+	/**
+	 * Takes away the vines over the column that hung on leaves the levelling took away, from the top down, so that a
+	 * vine hanging from a vine that goes goes too. One held by a block in the next chunk stays.
+	 */
+	private void dropLooseVines(LotShape lot, int x, int z) {
+		int top = out.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+		for (int yy = top - 1; yy >= lot.y(); yy--) {
+			BlockState state = out.get(x, yy, z);
+			if (state.is(Blocks.VINE) && !held(x, yy, z, state))
+				out.set(x, yy, z, AIR);
+		}
+	}
+
+	private boolean held(int x, int y, int z, BlockState vine) {
+		BlockState above = out.get(x, y + 1, z);
+		if (above.is(Blocks.VINE) || vine.getValue(VineBlock.UP) && !above.isAir())
+			return true;
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			if (!vine.getValue(VineBlock.getPropertyForFace(side)))
+				continue;
+			int nx = x + side.getStepX(), nz = z + side.getStepZ();
+			if (!out.contains(nx, nz))
+				return true;
+			BlockState beside = out.get(nx, y, nz);
+			if (!beside.isAir() && !beside.is(Blocks.VINE))
+				return true;
+		}
+		return false;
+	}
+
+	/** Whether a log stands within {@code reach} steps of the position in this chunk, outside the lot. */
+	private boolean logWithin(LotShape lot, int x, int y, int z, int reach) {
+		for (int dx = -reach; dx <= reach; dx++)
+			for (int dz = Math.abs(dx) - reach; dz <= reach - Math.abs(dx); dz++) {
+				if (!out.contains(x + dx, z + dz) || lot.distance(x + dx, z + dz) == 0)
+					continue;
+				int up = reach - Math.abs(dx) - Math.abs(dz);
+				for (int dy = -up; dy <= up; dy++)
+					if (out.get(x + dx, y + dy, z + dz).is(BlockTags.LOGS))
+						return true;
+			}
+		return false;
+	}
+
 	/** Turns fluid that a cut next to it would let pour out into the lot's fill. */
 	private void seal(LotShape lot, int x, int z, StationStyle st) {
 		int lowestCut = Integer.MAX_VALUE;
@@ -177,7 +334,7 @@ final class Lots {
 		}
 		int top = out.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
 		for (int yy = lowestCut + 1; yy < top; yy++)
-			if (!out.get(x, yy, z).getFluidState().isEmpty())
+			if (!out.get(x, yy, z).getFluidState().isEmpty() && !inGauge(x, yy, z))
 				out.set(x, yy, z, st.ground().fill());
 	}
 
@@ -231,7 +388,19 @@ final class Lots {
 			|| state.is(BlockTags.TERRACOTTA) || state.is(Tags.Blocks.ORES) || state.is(BlockTags.SNOW)
 			|| state.is(BlockTags.ICE) || state.is(Blocks.GRAVEL) || state.is(Blocks.CLAY) || state.is(Blocks.SANDSTONE)
 			|| state.is(Blocks.RED_SANDSTONE) || state.is(Blocks.CALCITE) || state.is(Blocks.PACKED_MUD)
-			|| state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || ChunkWriter.isVegetation(state)
-			|| !state.getFluidState().isEmpty();
+			|| isGrown(state) || !state.getFluidState().isEmpty();
+	}
+
+	/**
+	 * What the generator grew on the terrain: trees, huge mushrooms, and plants whether something can be placed into
+	 * them or not, such as flowers, mushrooms, saplings, cane, cactus, bamboo, berry bushes, pumpkins and melons.
+	 */
+	static boolean isGrown(BlockState state) {
+		Block block = state.getBlock();
+		return ChunkWriter.isVegetation(state) || block instanceof BushBlock || block instanceof SugarCaneBlock
+			|| block instanceof CactusBlock || block instanceof BambooStalkBlock || block instanceof BambooSaplingBlock
+			|| block instanceof HugeMushroomBlock || block instanceof MangroveRootsBlock || block instanceof CocoaBlock
+			|| block instanceof GrowingPlantBlock || state.is(Blocks.PUMPKIN) || state.is(Blocks.MELON)
+			|| state.is(Blocks.MOSS_CARPET) || state.is(Blocks.BEE_NEST);
 	}
 }

@@ -85,7 +85,7 @@ public final class SelfTest {
 	private static final TicketType<ChunkPos> ISOLATED = TicketType.create("create_railgen_selftest",
 		Comparator.comparingLong(ChunkPos::toLong));
 
-	private static final TicketType<ChunkPos> ACTIVE = TicketType.create("create_railgen_selftest_active",
+	static final TicketType<ChunkPos> ACTIVE = TicketType.create("create_railgen_selftest_active",
 		Comparator.comparingLong(ChunkPos::toLong));
 
 	private static SelfTest active;
@@ -204,13 +204,13 @@ public final class SelfTest {
 	}
 
 	/** Every chunk the hub's footprint touches, as {@link #checkBoards} walks them. */
-	private static void addFootprint(Set<Long> chunks, Hub hub) {
+	static void addFootprint(Set<Long> chunks, Hub hub) {
 		for (int cx = (hub.x() - hub.halfX()) >> 4; cx <= (hub.x() + hub.halfX()) >> 4; cx++)
 			for (int cz = (hub.z() - hub.halfZ()) >> 4; cz <= (hub.z() + hub.halfZ()) >> 4; cz++)
 				chunks.add(ChunkPos.asLong(cx, cz));
 	}
 
-	private static void addChunks(Set<Long> chunks, Layout layout) {
+	static void addChunks(Set<Long> chunks, Layout layout) {
 		for (Layout.Block b : layout.blocks())
 			for (int dx = -1; dx <= 1; dx++)
 				for (int dz = -1; dz <= 1; dz++)
@@ -220,16 +220,19 @@ public final class SelfTest {
 	public static void onServerTick(ServerTickEvent.Post event) {
 		if (active != null)
 			active.tick();
+		StyleShow.tick();
 	}
 
 	/**
-	 * Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair|crash}, or
-	 * the {@link Survey} with {@code survey}.
+	 * Runs the test as soon as the server is up when started with {@code -Drailgen.selftest=normal|repair|crash}, the
+	 * {@link Survey} with {@code survey}, or the {@link StyleShow} with {@code styles}.
 	 */
 	public static void onServerStarted(ServerStartedEvent event) {
 		String mode = System.getProperty("railgen.selftest");
 		if ("survey".equals(mode))
 			Survey.start(event.getServer().overworld());
+		else if ("styles".equals(mode))
+			StyleShow.start(event.getServer().overworld());
 		else if (mode != null)
 			start(event.getServer().overworld(), null, "repair".equals(mode));
 	}
@@ -407,6 +410,7 @@ public final class SelfTest {
 	 * the next world of the same game.
 	 */
 	public static void onServerStopping(ServerStoppingEvent event) {
+		StyleShow.stop();
 		SelfTest test = active;
 		active = null;
 		if (test == null)
@@ -508,8 +512,8 @@ public final class SelfTest {
 		int[] gauge = new int[2];
 		for (HubPlan hub : allHubs)
 			for (Layout layout : hub.paths()) {
-				checkBlocks(layout, "hub " + hub.hub().name(), problems);
-				checkGauge(layout, "hub " + hub.hub().name(), gauge, problems);
+				checkBlocks(level, layout, "hub " + hub.hub().name(), problems);
+				checkGauge(level, layout, "hub " + hub.hub().name(), gauge, problems);
 			}
 		Path dir = level.getServer().getServerDirectory().resolve("railgen-selftest");
 		try {
@@ -521,8 +525,8 @@ public final class SelfTest {
 			Route route = routes.get(i);
 			Hub[] ends = setup.routeEnds().get(i);
 			String name = ends[0].name() + " -> " + ends[1].name();
-			checkBlocks(route.layout(), name, problems);
-			checkGauge(route.layout(), name, gauge, problems);
+			checkBlocks(level, route.layout(), name, problems);
+			checkGauge(level, route.layout(), name, gauge, problems);
 			describe(route, name);
 			try {
 				MapImages.write(level, route, ends, dir.resolve("route-" + i));
@@ -533,10 +537,10 @@ public final class SelfTest {
 		}
 		say(source, "Self test: loading gauge checked over " + gauge[0] + " track columns; " + gauge[1]
 			+ " blocks of leaves and logs in it, which the track's chunks clear when they load");
-		checkStations(hubs, problems);
+		checkStations(level, hubs, problems);
 		for (HubPlan extra : setup.extraHubs())
-			checkStations(List.of(extra), problems);
-		checkBoards(allHubs, problems);
+			checkStations(level, List.of(extra), problems);
+		checkBoards(level, allHubs, problems);
 		for (HubPlan hub : allHubs) {
 			try {
 				String file = "hub-" + hub.hub().kind().name().toLowerCase() + "-" + hub.hub().cellX() + "_"
@@ -562,7 +566,7 @@ public final class SelfTest {
 		return false;
 	}
 
-	private void checkBlocks(Layout layout, String name, List<String> problems) {
+	static void checkBlocks(ServerLevel level, Layout layout, String name, List<String> problems) {
 		PathModel model = PathModel.of(layout);
 		for (PathModel.TrackBlock expected : model.blocks()) {
 			BlockState state = level.getBlockState(expected.pos());
@@ -596,7 +600,7 @@ public final class SelfTest {
 	 * point of the centre line. Adds the columns checked and the blocks of trees found in them to {@code tally}: trees
 	 * of neighbouring chunks can grow into the gauge after it was cleared, and the runtime clears them again.
 	 */
-	private void checkGauge(Layout layout, String name, int[] tally, List<String> problems) {
+	static void checkGauge(ServerLevel level, Layout layout, String name, int[] tally, List<String> problems) {
 		PathModel model = PathModel.of(layout);
 		Map<Long, double[]> nearest = new HashMap<>();
 		for (int i = 0; i < model.sampleCount(); i++) {
@@ -627,7 +631,7 @@ public final class SelfTest {
 	}
 
 	/** Every station of every generated hub, both ways, is on the graph, named, and reachable from all the others. */
-	private void checkStations(List<HubPlan> hubs, List<String> problems) {
+	static void checkStations(ServerLevel level, List<HubPlan> hubs, List<String> problems) {
 		List<GlobalStation> found = new ArrayList<>();
 		for (HubPlan hub : hubs)
 			for (HubPlan.StationSpot spot : hub.stations().stream().flatMap(s -> s.bothWays().stream()).toList()) {
@@ -674,7 +678,7 @@ public final class SelfTest {
 	 * Every staffed station has its departure boards and clocks: each display link sits on a station and points at a
 	 * running, titled board, and the station summary has reached that board.
 	 */
-	private void checkBoards(List<HubPlan> hubs, List<String> problems) {
+	static void checkBoards(ServerLevel level, List<HubPlan> hubs, List<String> problems) {
 		for (HubPlan plan : hubs) {
 			Hub hub = plan.hub();
 			int expectedLinks = switch (hub.kind()) {
@@ -703,7 +707,7 @@ public final class SelfTest {
 			if (links.size() != expectedLinks)
 				problems.add(hub.name() + ": " + links.size() + " display links instead of " + expectedLinks);
 			for (DisplayLinkBlockEntity link : links)
-				checkBoard(hub, link, problems);
+				checkBoard(level, hub, link, problems);
 
 			AABB area = new AABB(hub.x() - hub.halfX(), hub.y() - 4, hub.z() - hub.halfZ(), hub.x() + hub.halfX() + 1,
 				hub.y() + 40, hub.z() + hub.halfZ() + 1);
@@ -715,7 +719,7 @@ public final class SelfTest {
 		}
 	}
 
-	private void checkBoard(Hub hub, DisplayLinkBlockEntity link, List<String> problems) {
+	private static void checkBoard(ServerLevel level, Hub hub, DisplayLinkBlockEntity link, List<String> problems) {
 		String where = hub.name() + ": display link at " + link.getBlockPos().toShortString();
 		if (!(level.getBlockEntity(link.getSourcePosition()) instanceof StationBlockEntity))
 			problems.add(where + " is not on a station");
@@ -827,7 +831,7 @@ public final class SelfTest {
 			+ route.layout().minY() + ".." + route.layout().maxY());
 	}
 
-	private static void say(CommandSourceStack source, String message) {
+	static void say(CommandSourceStack source, String message) {
 		LOGGER.info(message);
 		if (source != null)
 			source.sendSystemMessage(Component.literal(message));
