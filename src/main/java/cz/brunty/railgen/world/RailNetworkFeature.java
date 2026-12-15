@@ -87,7 +87,7 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 			BiomeSource biomeSource = server.getChunkSource().getGenerator().getBiomeSource();
 			Climate.Sampler sampler = server.getChunkSource().randomState().sampler();
 			Structures structures = new Structures(out, server.getSeed(), (x, y, z) -> biomeSource.getNoiseBiome(
-				QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), sampler));
+				QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z), sampler), paths);
 			for (HubPlan hubPlan : nearby.hubs())
 				structures.hub(hubPlan);
 			int midX = chunk.getMiddleBlockX();

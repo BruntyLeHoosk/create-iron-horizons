@@ -46,6 +46,15 @@ public record Hub(int cellX, int cellZ, int x, int y, int z, String name, Kind k
 		public int halfZ() {
 			return this == MEGA ? MAX_HALF_Z : 72;
 		}
+
+		/** Rough length of track from the middle of the hub to its port on {@code side}, as {@link Hub#port} places it. */
+		public int portDistance(Dir side) {
+			return switch (side) {
+			case E, W -> halfX() + 1;
+			case N, S -> branchOffset() + BRANCH_SHIFT + halfZ() + 1;
+			default -> throw new IllegalArgumentException("no port on side " + side);
+			};
+		}
 	}
 
 	/** Largest half-width of any hub, for code that must cover every hub of a cell. */
@@ -82,8 +91,7 @@ public record Hub(int cellX, int cellZ, int x, int y, int z, String name, Kind k
 
 	/** Rough length of track from the middle of the hub to its port on {@code side}. */
 	public int portDistance(Dir side) {
-		Cursor port = port(side);
-		return Math.abs(port.x() - x) + Math.abs(port.z() - z);
+		return kind.portDistance(side);
 	}
 
 	public boolean inFootprint(double px, double pz, double margin) {
