@@ -4,18 +4,19 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Gives a planned route its heights. The terrain under the route is sampled into a {@link LongSection}, smoothed and
- * limited to a gentle grade, then turned into flat stretches and ramps that Create accepts. A climb is a chain of long
- * ramps joined end to end, which the world side tilts into one smooth slope the way Create smooths a slope a player
- * builds. Curves stay flat; only straight runs climb.
+ * Gives a planned route its heights. The terrain under the route is sampled into a {@link LongSection}, the cheapest
+ * line through it within a gentle grade is planned as a {@link GradeLine}, and that line is turned into flat stretches
+ * and ramps that Create accepts. A climb is a chain of long ramps joined end to end, which the world side tilts into
+ * one smooth slope the way Create smooths a slope a player builds. Curves stay flat; only straight runs climb.
  */
 public final class ProfileBuilder {
 
 	/** How much worse a ramp may follow the desired heights per block it is longer: long ramps mean fewer joints. */
 	static final double LONG_RAMP_BONUS = 0.005;
-	static final double SMOOTH_RADIUS = 16;
 	/** Below the gentlest ramp Create allows (1 in 6), so the discrete track can always keep up. */
 	static final double MAX_GRADE = 0.12;
+	/** Steeper, but still gentler than the ramps Create allows along an axis (1 in 6 and steeper). */
+	static final double STEEP_GRADE = 0.16;
 
 	private ProfileBuilder() {}
 
@@ -50,17 +51,26 @@ public final class ProfileBuilder {
 			arc[i] = arc[i - 1] + Geometry.length(nodes.get(i - 1), steps.get(i - 1));
 		LongSection section = new LongSection(nodes, steps, arc, terrain);
 
-		// over water the track keeps clear of it, and over wide water nothing below may pull it down to the water
-		Terrain t = terrain.terrain();
-		double[] raw = new double[n];
-		double[] floor = new double[n];
-		for (int i = 0; i < n; i++) {
-			int p = section.pointOf[i];
-			double y = section.depth[p] > 0 ? section.surface[p] + LongSection.WATER_CLEARANCE : section.surface[p];
-			floor[i] = section.deck[p];
-			raw[i] = Math.max(floor[i], Math.max(t.minY() + 8, Math.min(t.maxY() - 24, y)));
+		double[] grade = grades(nodes, planar, false);
+		double[] line = GradeLine.plan(section, planar, arc, grade, startY, endY, terrain.terrain());
+		if (line == null) {
+			grade = grades(nodes, planar, true);
+			line = GradeLine.plan(section, planar, arc, grade, startY, endY, terrain.terrain());
 		}
+		if (line == null)
+			return new Result(null, "grade limit cannot reach " + endY + " from " + startY + " over " + Math.round(arc[n - 1])
+				+ " blocks", section.waterBlocks);
+		double[] desired = clampGrade(line, arc, grade, startY, endY);
+		return discretize(nodes, planar, desired, startY, endY, section);
+	}
 
+	/**
+	 * The steepest the track may climb from each node to the next. Curves stay flat and straights too short for a ramp
+	 * cannot climb either; the others climb at most {@link #MAX_GRADE}, or where that cannot join the two ends, those
+	 * along an axis {@link #STEEP_GRADE}.
+	 */
+	private static double[] grades(List<Cursor> nodes, List<Layout.Link> planar, boolean steep) {
+		int n = nodes.size();
 		double[] grade = new double[n - 1];
 		for (int i = 0; i < n - 1; ) {
 			if (planar.get(i) == Layout.Link.TURN) {
@@ -70,57 +80,13 @@ public final class ProfileBuilder {
 			int b = i;
 			while (b < n - 1 && planar.get(b) == Layout.Link.ADJ)
 				b++;
-			// curves stay flat and runs too short for a ramp cannot climb either
-			double g = b - i >= Layout.rampLength(1) ? MAX_GRADE : 0;
+			double g = b - i < Layout.rampLength(1) ? 0
+				: steep && !nodes.get(i).dir().diagonal() ? STEEP_GRADE : MAX_GRADE;
 			for (int k = i; k < b; k++)
 				grade[k] = g;
 			i = b;
 		}
-
-		double[] smooth = smooth(raw, arc, SMOOTH_RADIUS);
-		double[] desired = clampGrade(lift(smooth, floor, arc, grade), arc, grade, startY, endY);
-		if (Math.abs(desired[0] - startY) > 0.5)
-			return new Result(null, "grade limit cannot reach " + endY + " from " + startY + " over " + Math.round(arc[n - 1])
-				+ " blocks", section.waterBlocks);
-		return discretize(nodes, planar, desired, startY, endY, section);
-	}
-
-	static double[] smooth(double[] raw, double[] arc, double radius) {
-		int n = raw.length;
-		double[] out = new double[n];
-		int lo = 0;
-		int hi = 0;
-		double sum = 0;
-		int count = 0;
-		for (int i = 0; i < n; i++) {
-			while (hi < n && arc[hi] <= arc[i] + radius) {
-				sum += raw[hi++];
-				count++;
-			}
-			while (arc[lo] < arc[i] - radius) {
-				sum -= raw[lo++];
-				count--;
-			}
-			out[i] = sum / count;
-		}
-		return out;
-	}
-
-	/**
-	 * Raises {@code values} to at least {@code floor}, and the approaches to it as far as the grade limit needs, so the
-	 * track climbs to a bridge in time instead of being smoothed down to the water.
-	 */
-	static double[] lift(double[] values, double[] floor, double[] arc, double[] grade) {
-		int n = values.length;
-		double[] envelope = floor.clone();
-		for (int i = 1; i < n; i++)
-			envelope[i] = Math.max(envelope[i], envelope[i - 1] - grade[i - 1] * (arc[i] - arc[i - 1]));
-		for (int i = n - 2; i >= 0; i--)
-			envelope[i] = Math.max(envelope[i], envelope[i + 1] - grade[i] * (arc[i + 1] - arc[i]));
-		double[] out = new double[n];
-		for (int i = 0; i < n; i++)
-			out[i] = Math.max(values[i], envelope[i]);
-		return out;
+		return grade;
 	}
 
 	/** Limits the grade both ways so that each end can reach the other from its fixed height. */

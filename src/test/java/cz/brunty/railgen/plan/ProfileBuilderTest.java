@@ -136,11 +136,47 @@ class ProfileBuilderTest {
 		return result.layout();
 	}
 
+	private static Strip dry(java.util.function.IntUnaryOperator ground) {
+		return new Strip(ground, ground);
+	}
+
+	private static List<Earthworks.Works> works(Layout layout) {
+		return layout.runs().stream().map(Earthworks.Run::works).toList();
+	}
+
+	private static void assertLevel(Layout layout) {
+		assertEquals(layout.minY(), layout.maxY(), "the line is not level" + LongSections.draw(layout));
+	}
+
+	@Test
+	void aRidgeIsTunnelledOnTheLevel() {
+		Layout layout = straightEast(dry(x -> 70 + Math.max(0, Math.min(30, Math.min(x - 150, 250 - x)))), 400, 70, 70);
+		assertLevel(layout);
+		assertEquals(List.of(Earthworks.Works.GROUND, Earthworks.Works.TUNNEL, Earthworks.Works.GROUND), works(layout),
+			LongSections.draw(layout));
+	}
+
+	@Test
+	void aDeepValleyIsBridgedOnTheLevel() {
+		Layout layout = straightEast(dry(x -> 70 - Math.max(0, Math.min(20, Math.min(x - 150, 250 - x)))), 400, 70, 70);
+		assertLevel(layout);
+		assertEquals(List.of(Earthworks.Works.GROUND, Earthworks.Works.BRIDGE, Earthworks.Works.GROUND), works(layout),
+			LongSections.draw(layout));
+	}
+
+	@Test
+	void wavesInTheGroundAreNotFollowed() {
+		// eight blocks from trough to crest; the line may settle a block lower between its ends to keep its fill low
+		Layout layout = straightEast(dry(x -> 70 + (int) Math.round(4 * Math.sin(x / 12.0))), 400, 70, 70);
+		assertTrue(layout.maxY() - layout.minY() <= 1, "the line follows the waves" + LongSections.draw(layout));
+		assertEquals(List.of(Earthworks.Works.GROUND), works(layout), LongSections.draw(layout));
+	}
+
 	@Test
 	void theBanksOfWaterAreFoundToTheBlock() {
 		Strip river = new Strip(x -> x >= 103 && x <= 149 ? 63 : 65, x -> x >= 103 && x <= 149 ? 59 : 65);
-		ProfileBuilder.Result result = ProfileBuilder.build(new Cursor(0, 0, Dir.E), List.of(new Move.Straight(300)), 65,
-			65, new TerrainCache(river, 32));
+		ProfileBuilder.Result result = ProfileBuilder.build(new Cursor(0, 0, Dir.E), List.of(new Move.Straight(300)),
+			65, 65, new TerrainCache(river, 32));
 		GroundLine ground = result.layout().ground();
 		assertEquals(0, ground.water(101.5));
 		assertEquals(4, ground.water(103.5));
@@ -172,13 +208,22 @@ class ProfileBuilderTest {
 		Strip river = new Strip(x -> x >= 100 && x <= 111 ? 63 : x < 100 ? 66 : 80, x -> x >= 100 && x <= 111 ? 60
 			: x < 100 ? 66 : 80);
 		Layout layout = straightEast(river, 200, 66, 80);
-		assertTrue(layout.height(112) > layout.height(100), "the line does not climb over the river" + LongSections.draw(
-			layout));
+		assertTrue(layout.height(112) > layout.height(100), "the line does not climb over the river"
+			+ LongSections.draw(layout));
 		Earthworks.Run over = layout.runs().stream().filter(run -> run.from() <= 100 && run.to() >= 112).findFirst()
 			.orElse(null);
 		assertNotNull(over, "no one run over the river" + LongSections.draw(layout));
 		assertEquals(Earthworks.Works.BRIDGE, over.works(), LongSections.draw(layout));
 		assertEquals(3, over.water(), LongSections.draw(layout));
+	}
+
+	@Test
+	void aClimbTooSteepForTheGentleGradeTakesASteeperOne() {
+		// 42 blocks in 300: more than the gentle grade can climb, well within what ramps can
+		Strip hill = new Strip(x -> 70 + (int) Math.floor(x * 0.14), x -> 70 + (int) Math.floor(x * 0.14));
+		Layout layout = straightEast(hill, 300, 70, 112);
+		assertTrue(42 > ProfileBuilder.MAX_GRADE * 300, "the climb is within the gentle grade");
+		assertEquals(112, layout.blocks().getLast().y(), LongSections.draw(layout));
 	}
 
 	@Test
