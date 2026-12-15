@@ -73,16 +73,34 @@ public final class NetworkPlan {
 		return rules;
 	}
 
-	/** What planning a route came to: the route, or why the two hubs are not joined. */
-	public record Attempt(Route route, String failure) {
+	/**
+	 * What planning a route came to: the route, or why the two cells are not joined and the words for it.
+	 */
+	public record Attempt(Route route, Missing reason, String failure) {
 
 		public static Attempt of(Route route) {
-			return new Attempt(route, null);
+			return new Attempt(route, null, null);
 		}
 
-		public static Attempt failed(String failure) {
-			return new Attempt(null, failure);
+		public static Attempt failed(Missing reason, String failure) {
+			return new Attempt(null, reason, failure);
 		}
+	}
+
+	/** Why two neighbouring cells have no line between them. */
+	public enum Missing {
+		/** One of the cells has no station: there is nothing to join. */
+		NO_STATION,
+		/** The line's ends lie outside the area it may run in. */
+		NO_ROOM,
+		/** The search found no way from one station to the other. */
+		NO_WAY,
+		/** No profile within the limits of the track joins the stations' heights along the way found. */
+		NO_PROFILE,
+		/** The line would bridge more open water than a line may. */
+		OPEN_WATER,
+		/** Planning it crashed; the log has the cause. */
+		CRASHED
 	}
 
 	public static int cellOf(int blockCoord) {
@@ -112,17 +130,13 @@ public final class NetworkPlan {
 		return attempt(cx, cz, dir).route();
 	}
 
-	/** Why cell (cx, cz) has no route to its neighbour in direction {@code dir} (E or S); null if it has one. */
-	public String routeFailure(int cx, int cz, Dir dir) {
-		return attempt(cx, cz, dir).failure();
-	}
-
-	private Attempt attempt(int cx, int cz, Dir dir) {
+	/** What planning the route from cell (cx, cz) to its neighbour in direction {@code dir} (E or S) came to. */
+	public Attempt attempt(int cx, int cz, Dir dir) {
 		if (dir != Dir.E && dir != Dir.S)
 			throw new IllegalArgumentException("routes are keyed by their west or north end: " + dir);
 		return edges.get(key(cx, cz, dir == Dir.E ? 1 : 2),
 			k -> safely("route from cell " + cx + "," + cz + " " + dir, () -> computeRoute(cx, cz, dir))
-				.orElseGet(() -> Attempt.failed("planning it failed")));
+				.orElseGet(() -> Attempt.failed(Missing.CRASHED, "planning it failed")));
 	}
 
 	/**
@@ -164,13 +178,21 @@ public final class NetworkPlan {
 		return null;
 	}
 
-	/** How much of the network is planned so far: what a status report shows. */
+	/**
+	 * How much of the network is planned so far: what a status report shows. Missing routes are those between two
+	 * stations that could not be planned; next to a cell without a station there was never a route to miss.
+	 */
 	public record Stats(int hubs, int emptyCells, int routes, int missingRoutes, int terrainColumns) {}
 
 	public Stats stats() {
 		int[] counts = new int[4];
 		hubs.forEachDone(hub -> counts[hub.isPresent() ? 0 : 1]++);
-		edges.forEachDone(attempt -> counts[attempt.route() != null ? 2 : 3]++);
+		edges.forEachDone(attempt -> {
+			if (attempt.route() != null)
+				counts[2]++;
+			else if (attempt.reason() != Missing.NO_STATION)
+				counts[3]++;
+		});
 		return new Stats(counts[0], counts[1], counts[2], counts[3], lattice.size());
 	}
 
@@ -292,7 +314,7 @@ public final class NetworkPlan {
 		Hub a = hub(cx, cz);
 		Hub b = dir == Dir.E ? hub(cx + 1, cz) : hub(cx, cz + 1);
 		if (a == null || b == null)
-			return Attempt.failed("one of its cells has no station");
+			return Attempt.failed(Missing.NO_STATION, "one of its cells has no station");
 		TerrainCache cache = new TerrainCache(lattice);
 		if (rules.frozen() != null)
 			return rules.frozen().route(seed, cx, cz, dir, a, b, cache);
@@ -306,11 +328,11 @@ public final class NetworkPlan {
 		String name = "route " + a.name() + " -> " + b.name() + " (cell " + cx + "," + cz + " " + dir + ")";
 		if (!region.allows(searchStart.x() + 0.5, searchStart.z() + 0.5) || !region.allows(target.x() + 0.5,
 			target.z() + 0.5))
-			return skipped(name, "its ends lie outside the allowed area");
+			return skipped(name, Missing.NO_ROOM, "its ends lie outside the allowed area");
 
 		RouteSearch.Result search = RouteSearch.find(searchStart, target, region, cache);
 		if (search.moves() == null)
-			return skipped(name, "no route found (" + search.describe() + ")");
+			return skipped(name, Missing.NO_WAY, "no route found (" + search.describe() + ")");
 		List<Move> found = search.moves();
 		List<Move> moves = new ArrayList<>();
 		moves.add(new Move.Straight(APPROACH));
@@ -320,12 +342,12 @@ public final class NetworkPlan {
 
 		ProfileBuilder.Result profile = ProfileBuilder.build(start, moves, a.y(), b.y(), cache);
 		if (profile.layout() == null)
-			return skipped(name, profile.failure());
+			return skipped(name, Missing.NO_PROFILE, profile.failure());
 		Layout layout = profile.layout();
 		if (profile.waterBlocks() > MAX_WATER_BLOCKS) {
 			String failure = profile.waterBlocks() + " blocks of it would cross open water";
 			LOGGER.info("Skipping {}: {}", name, failure);
-			return Attempt.failed(failure);
+			return Attempt.failed(Missing.OPEN_WATER, failure);
 		}
 		Route route = trackside(layout, a, b, region, cache, mix(cx, cz, dir.ordinal() + 0x485554L));
 		LOGGER.debug("Planned {}: {} blocks, {} huts, {} ruins, {} spurs, {} search expansions, {} ms", name,
@@ -334,9 +356,9 @@ public final class NetworkPlan {
 		return Attempt.of(route);
 	}
 
-	private static Attempt skipped(String name, String failure) {
+	private static Attempt skipped(String name, Missing reason, String failure) {
 		LOGGER.warn("Skipping {}: {}", name, failure);
-		return Attempt.failed(failure);
+		return Attempt.failed(reason, failure);
 	}
 
 	Region region(int cx, int cz, Dir dir, Hub a, Hub b) {

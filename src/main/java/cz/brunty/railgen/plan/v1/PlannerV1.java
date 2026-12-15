@@ -15,6 +15,7 @@ import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.Layout;
 import cz.brunty.railgen.plan.Move;
 import cz.brunty.railgen.plan.NetworkPlan;
+import cz.brunty.railgen.plan.NetworkPlan.Missing;
 import cz.brunty.railgen.plan.Region;
 import cz.brunty.railgen.plan.Route;
 import cz.brunty.railgen.plan.StationNames;
@@ -116,11 +117,11 @@ public final class PlannerV1 implements FrozenPlanner {
 		String name = "route " + a.name() + " -> " + b.name() + " (cell " + cx + "," + cz + " " + dir + ")";
 		if (!region.allows(searchStart.x() + 0.5, searchStart.z() + 0.5) || !region.allows(target.x() + 0.5,
 			target.z() + 0.5))
-			return skipped(name, "its ends lie outside the allowed area");
+			return skipped(name, Missing.NO_ROOM, "its ends lie outside the allowed area");
 
 		RouteSearch.Result search = RouteSearch.find(searchStart, target, region, cache);
 		if (search.moves() == null)
-			return skipped(name, "no route found (" + search.describe() + ")");
+			return skipped(name, Missing.NO_WAY, "no route found (" + search.describe() + ")");
 		List<Move> found = search.moves();
 		List<Move> moves = new ArrayList<>();
 		moves.add(new Move.Straight(APPROACH));
@@ -130,12 +131,12 @@ public final class PlannerV1 implements FrozenPlanner {
 
 		ProfileBuilder.Result profile = ProfileBuilder.build(start, moves, a.y(), b.y(), cache);
 		if (profile.layout() == null)
-			return skipped(name, profile.failure());
+			return skipped(name, Missing.NO_PROFILE, profile.failure());
 		Layout layout = profile.layout();
 		if (profile.waterBlocks() > MAX_WATER_BLOCKS) {
 			String failure = profile.waterBlocks() + " blocks of it would cross open water";
 			LOGGER.info("Skipping {}: {}", name, failure);
-			return NetworkPlan.Attempt.failed(failure);
+			return NetworkPlan.Attempt.failed(Missing.OPEN_WATER, failure);
 		}
 		Route route = trackside(layout, a, b, region, cache, mix(seed, cx, cz, dir.ordinal() + 0x485554L));
 		LOGGER.debug("Planned {}: {} blocks, {} huts, {} ruins, {} spurs, {} search expansions, {} ms", name,
@@ -144,9 +145,9 @@ public final class PlannerV1 implements FrozenPlanner {
 		return NetworkPlan.Attempt.of(route);
 	}
 
-	private static NetworkPlan.Attempt skipped(String name, String failure) {
+	private static NetworkPlan.Attempt skipped(String name, Missing reason, String failure) {
 		LOGGER.warn("Skipping {}: {}", name, failure);
-		return NetworkPlan.Attempt.failed(failure);
+		return NetworkPlan.Attempt.failed(reason, failure);
 	}
 
 	private static Region region(int cx, int cz, Dir dir, Hub a, Hub b) {

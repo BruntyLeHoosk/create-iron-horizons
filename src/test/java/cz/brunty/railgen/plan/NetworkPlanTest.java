@@ -178,6 +178,24 @@ class NetworkPlanTest {
 		return plan.nearby(x, z, x + 15, z + 15);
 	}
 
+	/** A status report must not count the borders of cells without a station as lines that failed. */
+	@Test
+	void statsCountOnlyLinesBetweenTwoStationsAsMissing() {
+		// sea west of the origin, and a strait too wide to bridge between the stations of cells 0,0 and 1,0
+		Terrain terrain = new LakeTerrain(new int[] { -4000, -4000, -1, 4000 }, new int[] { 800, -4000, 1320, 4000 });
+		for (PlanRules rules : PlanRules.all()) {
+			NetworkPlan plan = new NetworkPlan(5L, terrain, rules);
+			assertEquals(NetworkPlan.Missing.NO_STATION, plan.attempt(-1, 0, Dir.E).reason());
+			assertEquals(NetworkPlan.Missing.OPEN_WATER, plan.attempt(0, 0, Dir.E).reason());
+			assertNotNull(plan.route(0, 0, Dir.S));
+			NetworkPlan.Stats stats = plan.stats();
+			assertEquals(3, stats.hubs(), "version " + rules.version());
+			assertEquals(1, stats.emptyCells());
+			assertEquals(1, stats.routes());
+			assertEquals(1, stats.missingRoutes());
+		}
+	}
+
 	@Test
 	void profileStaysWithinGradeOnSteepTerrain() {
 		NetworkPlan plan = new NetworkPlan(7L, new SyntheticTerrain(40), PlanRules.NEWEST);

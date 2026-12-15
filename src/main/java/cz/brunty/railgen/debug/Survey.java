@@ -419,7 +419,7 @@ public final class Survey {
 				costs.put(key, m.cost());
 				continue;
 			}
-			String failure = plan.routeFailure(key.cx(), key.cz(), key.dir());
+			String failure = plan.attempt(key.cx(), key.cz(), key.dir()).failure();
 			failures.put(key, failure);
 			reasons.merge(failure.replaceAll("-?\\d+", "#").replaceAll(" \\(.*|;.*", ""), 1, Integer::sum);
 		}
