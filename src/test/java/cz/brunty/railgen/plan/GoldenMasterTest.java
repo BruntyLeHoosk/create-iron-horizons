@@ -58,10 +58,10 @@ class GoldenMasterTest {
 	@Test
 	void versionTwoPlansWhatItPlannedLast() {
 		assertPlans(PlanRules.V2,
-			"hubs 41cf20509061705c, track e92185abda4f3271, trackside cd8d099e25851bb9",
-			"hubs f3f117f4c561ccd9, track 72c8c59e03f514b2, trackside 7f1f4fbbd401ec00",
-			"hubs 8297d96245e65210, track 3e5081effaec76e1, trackside 1946498138e89da4",
-			"hubs d5ff50abeb46f684, track bb4f9c30b9272a54, trackside e8a29b848bd2b402",
-			"hubs 2286737005f1af82, track eb82d59dded8fa1a, trackside 405b58c30b6827f6");
+			"hubs 6e2170ca281a940f, track 53d49e7172327a18, trackside f810cf6a0efc11dd",
+			"hubs a28bde99286cb0b3, track b4640a8edf7053eb, trackside b565df914d7bca82",
+			"hubs aa45cb5d45e11e7e, track 982fd2dfe121f67e, trackside eed71c463fbe88bb",
+			"hubs cd362b450a930c13, track 8c96d5b072d9391a, trackside 1ebcb2de0797f694",
+			"hubs 6d563a3ef2df331c, track f50b8b5d9c937298, trackside e68c9e759f5a8565");
 	}
 }

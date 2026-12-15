@@ -6,6 +6,7 @@
   "mixins": [
     "ChunkMapMixin",
     "FlapDisplayBlockEntityMixin",
+    "NoiseColumnInvoker",
     "TrackBlockEntityMixin",
     "TrackPropagatorMixin"
   ],

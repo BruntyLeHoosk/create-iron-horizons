@@ -1,47 +1,64 @@
 package cz.brunty.railgen.plan;
 
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 
 /**
- * Thread-safe memo over {@link Terrain}, shared by all planning of one world: sampling the generator costs about
- * a millisecond per column. Approximate heights come from a coarse lattice, so a search can ask for many points
- * while the generator is sampled only once per lattice node.
+ * Terrain heights for one piece of planning, a hub or a route, which samples no column twice: the generator costs
+ * about two milliseconds per column. Approximate heights come from the world's {@link Lattice}, so a search can ask for
+ * many points while the generator is sampled once per node, whoever asked first. Columns off the lattice are
+ * remembered here only, until the planning that asked for them is done: nothing else asks for them again.
+ *
+ * <p>Not thread safe: every computation takes its own.
  */
 public final class TerrainCache {
 
-	private static final int MAX_ENTRIES = 400_000;
-
-	private final Terrain terrain;
+	private final Lattice lattice;
 	private final int step;
-	private final ConcurrentHashMap<Long, int[]> exact = new ConcurrentHashMap<>();
+	private final Map<Long, int[]> columns = new HashMap<>();
+	/** The tiles used last, by the parity of their coordinates: a route stays within a few neighbouring tiles. */
+	private final AtomicIntegerArray[] tiles = new AtomicIntegerArray[4];
+	private final int[] tileX = new int[4];
+	private final int[] tileZ = new int[4];
+	/** The lattice cell asked for last and its four corners: neighbouring samples of a search share it. */
+	private int cellX = Integer.MAX_VALUE;
+	private int cellZ;
+	private final int[] corners = new int[4];
 
+	/** A cache with a lattice of its own, for planning apart from a network. */
 	public TerrainCache(Terrain terrain, int step) {
-		this.terrain = terrain;
-		this.step = step;
+		this(new Lattice(terrain, step, Lattice.MAX_TILES));
+	}
+
+	TerrainCache(Lattice lattice) {
+		this.lattice = lattice;
+		this.step = lattice.step();
 	}
 
 	public Terrain terrain() {
-		return terrain;
+		return lattice.terrain();
 	}
 
 	/** {surface, floor} at an exact block column. */
 	public int[] column(int x, int z) {
-		long key = ((long) x << 32) ^ (z & 0xFFFFFFFFL);
-		int[] cached = exact.get(key);
-		if (cached != null)
-			return cached;
-		int surface = terrain.surface(x, z);
-		int floor = surface > terrain.seaLevel() ? surface : terrain.floor(x, z);
-		int[] value = { surface, floor };
-		if (exact.size() > MAX_ENTRIES)
-			exact.clear();
-		exact.put(key, value);
-		return value;
+		if (Math.floorMod(x, step) == 0 && Math.floorMod(z, step) == 0) {
+			int packed = node(Math.floorDiv(x, step), Math.floorDiv(z, step));
+			return new int[] { Lattice.surface(packed), Lattice.floor(packed) };
+		}
+		return columns.computeIfAbsent(((long) x << 32) ^ (z & 0xFFFFFFFFL), k -> lattice.terrain().column(x, z));
 	}
 
-	/** Block columns sampled and kept. */
-	public int size() {
-		return exact.size();
+	private int node(int nx, int nz) {
+		int tx = Math.floorDiv(nx, Lattice.TILE);
+		int tz = Math.floorDiv(nz, Lattice.TILE);
+		int slot = (tx & 1) | (tz & 1) << 1;
+		if (tiles[slot] == null || tileX[slot] != tx || tileZ[slot] != tz) {
+			tiles[slot] = lattice.tile(tx, tz);
+			tileX[slot] = tx;
+			tileZ[slot] = tz;
+		}
+		return lattice.node(tiles[slot], nx, nz);
 	}
 
 	public int surface(int x, int z) {
@@ -65,16 +82,26 @@ public final class TerrainCache {
 		int z0 = (int) Math.floor(gz);
 		double fx = gx - x0;
 		double fz = gz - z0;
-		double a = surface(x0 * step, z0 * step);
-		double b = surface((x0 + 1) * step, z0 * step);
-		double c = surface(x0 * step, (z0 + 1) * step);
-		double d = surface((x0 + 1) * step, (z0 + 1) * step);
+		if (x0 != cellX || z0 != cellZ) {
+			corners[0] = node(x0, z0);
+			corners[1] = node(x0 + 1, z0);
+			corners[2] = node(x0, z0 + 1);
+			corners[3] = node(x0 + 1, z0 + 1);
+			cellX = x0;
+			cellZ = z0;
+		}
+		double a = Lattice.surface(corners[0]);
+		double b = Lattice.surface(corners[1]);
+		double c = Lattice.surface(corners[2]);
+		double d = Lattice.surface(corners[3]);
 		return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
 	}
 
 	public int approxWaterDepth(double x, double z) {
-		int lx = (int) Math.round(x / step) * step;
-		int lz = (int) Math.round(z / step) * step;
-		return waterDepth(lx, lz);
+		int nx = (int) Math.round(x / step);
+		int nz = (int) Math.round(z / step);
+		boolean corner = (nx == cellX || nx == cellX + 1) && (nz == cellZ || nz == cellZ + 1);
+		int packed = corner ? corners[nx - cellX + 2 * (nz - cellZ)] : node(nx, nz);
+		return Lattice.surface(packed) - Lattice.floor(packed);
 	}
 }

@@ -286,8 +286,8 @@ public final class ProfileBuilder {
 	/**
 	 * The ramp from node {@code k} that best follows the desired heights, as {length, rise}, or null to stay level for
 	 * a block. Every ramp ends where the desired height reaches a whole block, and longer ramps are preferred, so a
-	 * steady climb becomes a chain of ramps joined end to end. On the final run a ramp must leave the end height
-	 * reachable.
+	 * steady climb becomes a chain of ramps joined end to end; where none does, see {@link #catchUpRamp}. On the final
+	 * run a ramp must leave the end height reachable.
 	 */
 	private static int[] followingRamp(double[] desired, int k, int runEnd, Dir dir, int cur, boolean closing,
 		int endY) {
@@ -307,6 +307,35 @@ public final class ProfileBuilder {
 			double score = deviation - LONG_RAMP_BONUS * len;
 			if (score < bestScore) {
 				bestScore = score;
+				best = new int[] { len, rise };
+			}
+		}
+		return best != null ? best : catchUpRamp(desired, k, longest, runEnd, dir, cur, closing, endY);
+	}
+
+	/**
+	 * The steepest ramp towards desired heights that the track has fallen so far behind that no ramp ends on them
+	 * any more, or null if it has not. Without it the track would stay level from there on and fall further behind
+	 * with every block: on a diagonal the desired heights can climb faster than ramps do.
+	 */
+	private static int[] catchUpRamp(double[] desired, int k, int longest, int runEnd, Dir dir, int cur, boolean closing,
+		int endY) {
+		int[] best = null;
+		double steepest = 0;
+		for (int len = Layout.rampLength(1); len <= longest; len++) {
+			int rise = Layout.maxRise(dir);
+			while (Layout.rampLength(rise) > len)
+				rise--;
+			double want = desired[k + len] - cur;
+			if (Math.abs(want) < rise + 0.5)
+				continue;
+			if (want < 0)
+				rise = -rise;
+			if (closing && Math.abs(endY - cur - rise) > capacity(runEnd - k - len, dir))
+				continue;
+			double grade = Math.abs(rise) / (double) len;
+			if (grade > steepest) {
+				steepest = grade;
 				best = new int[] { len, rise };
 			}
 		}
