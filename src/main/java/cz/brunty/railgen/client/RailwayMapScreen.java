@@ -47,6 +47,9 @@ public final class RailwayMapScreen extends Screen {
 	private static final int STATUS = 14;
 	private static final int PANEL = 188;
 	private static final int ROW = 12;
+	private static final int BUTTON = 18;
+	/** The panel's buttons with a short label, [TP] and [XYZ]. */
+	private static final int SMALL_BUTTON = 28;
 	/** Pixels per block at the farthest and the closest zoom. */
 	private static final double MIN_SCALE = 1 / 14.0;
 	private static final double MAX_SCALE = 2.5;
@@ -240,15 +243,15 @@ public final class RailwayMapScreen extends Screen {
 		if (selected == null)
 			return;
 		Station station = selected;
+		// one row, so that all four lines fit above it on the smallest screen: the short buttons the chat has too,
+		// then the journey
 		List<Button> buttons = new ArrayList<>();
 		if (minecraft.player != null && minecraft.player.hasPermissions(2))
-			buttons.add(Button.builder(Component.translatable("railgen.map.button.tp"), b -> {
-				// the name is looked up from the station itself: a station of the same name may lie nearer the player
-				minecraft.player.connection.sendCommand("execute in minecraft:overworld positioned " + station.x() + " "
-					+ station.y() + " " + station.z() + " run railgen tp " + station.name());
+			buttons.add(Button.builder(Component.translatable("railgen.button.tp"), b -> {
+				minecraft.player.connection.sendCommand(Chat.command("tp", station.x(), station.z(), station.name()));
 				onClose();
 			}).tooltip(Tooltip.create(Component.translatable("railgen.hover.tp"))).build());
-		buttons.add(Button.builder(Component.translatable("railgen.map.button.copy"), b -> {
+		buttons.add(Button.builder(Component.translatable("railgen.button.copy"), b -> {
 			double[] p = NetworkQueries.platform(station.x(), station.y(), station.z(), station.kind());
 			minecraft.keyboardHandler.setClipboard((int) Math.floor(p[0]) + " " + (int) p[1] + " " + (int) Math.floor(p[2]));
 			flash(Component.translatable("railgen.map.copied"));
@@ -276,12 +279,17 @@ public final class RailwayMapScreen extends Screen {
 				rebuildPanel();
 			}).build());
 		int x = width - PANEL + 10;
-		int y = height - STATUS - 8 - buttons.size() * 22;
 		for (Button b : buttons) {
-			b.setRectangle(PANEL - 20, 18, x, y);
-			y += 22;
+			boolean last = b == buttons.getLast();
+			b.setRectangle(last ? width - 10 - x : SMALL_BUTTON, BUTTON, x, panelButtonsY());
+			x += SMALL_BUTTON + 4;
 			panelWidgets.add(addRenderableWidget(b));
 		}
+	}
+
+	/** The top of the panel's row of buttons. */
+	private int panelButtonsY() {
+		return height - STATUS - 8 - BUTTON;
 	}
 
 	private int mapRight() {
@@ -1034,7 +1042,7 @@ public final class RailwayMapScreen extends Screen {
 		int x0 = width - PANEL;
 		int x = x0 + 10;
 		int right = width - 10;
-		int bottom = height - STATUS - 8 - panelWidgets.size() * 22 - 6;
+		int bottom = panelButtonsY() - 6;
 		g.fill(x0, BAR, width, height - STATUS, PANEL_BG);
 		g.fill(x0, BAR, x0 + 1, height - STATUS, LINE);
 		links.clear();
