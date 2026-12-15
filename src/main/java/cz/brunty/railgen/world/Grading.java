@@ -24,6 +24,8 @@ final class Grading {
 	static final int MAX_FACE = 3;
 	/** Tallest retaining wall. */
 	static final int WALL_HEIGHT = 6;
+	/** Half the width of a wall's post, the widest post of any railing. */
+	static final double POST = 0.25;
 	/** A chunk measures its columns and this many beyond: a column must know how low the columns beside it are cut. */
 	static final int MARGIN = 1;
 	/** Points of the centre line this far from a chunk, along x or z, shape columns the chunk measures. */
@@ -68,6 +70,27 @@ final class Grading {
 	/** The top of the retaining wall of a column of natural height {@code ground}; its foot is the cut level. */
 	static int wallTop(double d, int ground) {
 		return Math.min(ground, cutLevel(d, false) + WALL_HEIGHT);
+	}
+
+	/**
+	 * Whether a box reaching {@code half} from the centre of a column {@code d} from the centre line stays outside the
+	 * gauge, on a line whose slice is {@code slice}: a square that wide reaches {@code half * slice} towards the line.
+	 */
+	static boolean clears(double d, double slice, double half) {
+		return d - half * slice >= GAUGE;
+	}
+
+	/**
+	 * Whether a column of a bridge carries the railing: the band one slice wide just outside the gauge where a railing
+	 * post, as wide as a wall's, stays clear of it, so the two rows of a diagonal railing touch and join up.
+	 */
+	static boolean railing(double d, double slice) {
+		return d > GAUGE + POST * slice && d <= deckEdge(slice);
+	}
+
+	/** How far from the centre line the deck of a bridge reaches, its railing included. */
+	static double deckEdge(double slice) {
+		return GAUGE + (1 + POST) * slice;
 	}
 
 	/**

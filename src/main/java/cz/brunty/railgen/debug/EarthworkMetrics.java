@@ -37,7 +37,8 @@ final class EarthworkMetrics {
 	private static final double CESS = 3.5;
 	/** The first columns of a slope lie between the cess and here. */
 	private static final double BESIDE = 4.5;
-	private static final double RAILING = GAUGE + 1.5;
+	/** The railing of a bridge stands in the slice of columns just beyond a wall post's width outside the gauge. */
+	private static final double RAILING = GAUGE + 1.25 * Math.sqrt(2);
 	private static final int CLEARANCE = 5;
 	/** A natural face this tall right beside the gauge counts as raw. */
 	private static final int FACE = 3;

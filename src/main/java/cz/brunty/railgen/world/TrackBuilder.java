@@ -63,6 +63,8 @@ final class TrackBuilder {
 	static final int EMBANKMENT_MAX = Earthworks.EMBANKMENT_MAX;
 	static final int MAX_PIER_DEPTH = 96;
 	static final int LIGHT_SPACING = 10;
+	/** Half the width of a hanging lantern, which must hang clear of the gauge. */
+	static final double LANTERN = 3 / 16.0;
 	/** Piers of the small bridge that carries the bed over a cave or ravine stand this far apart. */
 	static final int UNDERBRIDGE_SPAN = 8;
 	/** A climbing track this far above its bed gets a slab under it; the slab then stays below the sleepers. */
@@ -78,7 +80,7 @@ final class TrackBuilder {
 	private static final double FAR = Double.MAX_VALUE;
 	private static final double CORRIDOR_SQUARED = Grading.CORRIDOR * Grading.CORRIDOR;
 	/** Widest reach of a bridge deck with its railing, on a diagonal. */
-	private static final double DECK = GAUGE + Math.sqrt(2);
+	private static final double DECK = Grading.deckEdge(Math.sqrt(2));
 	private static final BlockState AIR = LineMaterials.AIR;
 
 	private final ChunkWriter out;
@@ -238,7 +240,7 @@ final class TrackBuilder {
 			return;
 		}
 		survey(i);
-		if (dist[i] > (bridge[i] || spanned(i) ? GAUGE + slice[i] : SIDE))
+		if (dist[i] > (bridge[i] || spanned(i) ? Grading.deckEdge(slice[i]) : SIDE))
 			slope(i);
 		else if (bridge[i])
 			bridgeColumn(i, gauge);
@@ -441,7 +443,8 @@ final class TrackBuilder {
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 		} else {
 			out.set(x, y - 1, z, stone.block());
-			out.setConnected(x, y, z, stone.wall());
+			if (Grading.railing(dist[i], slice[i]))
+				out.setConnected(x, y, z, stone.wall());
 		}
 		if (ground[i] != NONE && spanPosition(i, UNDERBRIDGE_SPAN) < 2)
 			for (int yy = y - 4; yy > ground[i]; yy--)
@@ -589,7 +592,7 @@ final class TrackBuilder {
 		out.set(x, y - 1, z, d <= CORE ? LineMaterials.DECK : LineMaterials.DECK_EDGE);
 		if (d > CORE && d <= GAUGE)
 			out.setConnected(x, y - 2, z, LineMaterials.girder(along, false));
-		if (d > GAUGE) {
+		if (Grading.railing(d, slice[i])) {
 			for (int yy = y; yy <= y + CLEARANCE; yy++)
 				if (post)
 					out.setConnected(x, yy, z, LineMaterials.girder(Direction.Axis.Y, false));
@@ -607,7 +610,7 @@ final class TrackBuilder {
 	private void arch(int i, int x, int y, int z, double d) {
 		Stone m = LineMaterials.stone(style[i]);
 		out.set(x, y - 1, z, m.block());
-		if (d > GAUGE)
+		if (Grading.railing(d, slice[i]))
 			out.setConnected(x, y, z, m.wall());
 		if (ground[i] == NONE)
 			return;
@@ -630,7 +633,7 @@ final class TrackBuilder {
 	private void steel(int i, int x, int y, int z, double d) {
 		boolean pier = spanPosition(i, 16) < slice[i];
 		out.set(x, y - 1, z, d <= CORE ? LineMaterials.DECK : LineMaterials.DECK_EDGE);
-		if (d > GAUGE)
+		if (Grading.railing(d, slice[i]))
 			out.setConnected(x, y, z, LineMaterials.BARS);
 		Direction.Axis along = axisAlong(i);
 		if (d > CORE && d <= GAUGE)
@@ -651,7 +654,7 @@ final class TrackBuilder {
 	private void stone(int i, int x, int y, int z, double d) {
 		Stone m = LineMaterials.stone(style[i]);
 		out.set(x, y - 1, z, m.block());
-		if (d > GAUGE)
+		if (Grading.railing(d, slice[i]))
 			out.setConnected(x, y, z, m.wall());
 		if (ground[i] == NONE)
 			return;
@@ -671,7 +674,7 @@ final class TrackBuilder {
 	/** A timber trestle: plank deck, fence railings, log bents; over lava the bents are masonry, which does not burn. */
 	private void timber(int i, int x, int y, int z, double d) {
 		out.set(x, y - 1, z, d <= GAUGE ? LineMaterials.PLANKS : LineMaterials.TIMBER);
-		if (d > GAUGE)
+		if (Grading.railing(d, slice[i]))
 			out.setConnected(x, y, z, LineMaterials.FENCE);
 		boolean bent = spanPosition(i, 8) < slice[i];
 		if (!bent || ground[i] == NONE)
@@ -706,13 +709,13 @@ final class TrackBuilder {
 		if (d <= GAUGE)
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, crown - y));
 		boolean lit = Math.floorMod(style[i] >> 8, 10) < 5;
-		if (lit && d > GAUGE && spanPosition(i, LIGHT_SPACING) < slice[i])
+		if (lit && Grading.clears(d, slice[i], LANTERN) && spanPosition(i, LIGHT_SPACING) < slice[i])
 			out.set(x, crown, z, LineMaterials.LAMP);
 	}
 
 	/**
-	 * Frames each tunnel mouth: open columns beside a tunnel column get masonry piers at the sides and a lintel over
-	 * the gauge, level with the tunnel's crown.
+	 * Frames each tunnel mouth: open columns beside a tunnel column get masonry piers at the sides, where a whole
+	 * block stands clear of the gauge, and a lintel over the rest, level with the tunnel's crown.
 	 */
 	private void portals() {
 		for (int lz = 0; lz < 16; lz++)
@@ -724,7 +727,8 @@ final class TrackBuilder {
 				int z = z(i);
 				int y = trackY[i];
 				BlockState stone = LineMaterials.stone(style[i]).block();
-				for (int yy = dist[i] > GAUGE ? y - 1 : y + TUNNEL_CLEARANCE + 1; yy <= y + TUNNEL_CLEARANCE + 2; yy++)
+				int from = Grading.clears(dist[i], slice[i], 0.5) ? y - 1 : y + TUNNEL_CLEARANCE + 1;
+				for (int yy = from; yy <= y + TUNNEL_CLEARANCE + 2; yy++)
 					out.set(x, yy, z, stone);
 			}
 	}

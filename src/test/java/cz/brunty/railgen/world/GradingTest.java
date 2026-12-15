@@ -49,6 +49,33 @@ class GradingTest {
 	}
 
 	@Test
+	void aRailingPostStaysOutsideTheGauge() {
+		double diagonal = Math.sqrt(2);
+		for (int k = 0; k <= 6; k++) {
+			double d = k;
+			assertEquals(k == 3, Grading.railing(d, 1), "railing " + d + " from a straight line along an axis");
+		}
+		for (int k = 0; k <= 8; k++) {
+			double d = k * diagonal / 2;
+			assertEquals(k == 5 || k == 6, Grading.railing(d, diagonal), "railing " + d + " from a diagonal line");
+		}
+		for (double slice = 1; slice <= diagonal; slice += 0.01)
+			for (double d = 0; d < 6; d += 0.01)
+				if (Grading.railing(d, slice)) {
+					assertTrue(d - Grading.POST * slice > Grading.GAUGE, "post " + d + " from the line reaches the gauge");
+					assertTrue(d <= Grading.deckEdge(slice), "railing " + d + " beyond the deck");
+				}
+	}
+
+	@Test
+	void aBlockClearsTheGaugeOnlyWhenItsCornerDoes() {
+		double diagonal = Math.sqrt(2);
+		assertTrue(Grading.clears(3, 1, 0.5), "a block three from a straight line touches the gauge");
+		assertFalse(Grading.clears(2 * diagonal, diagonal, 0.5), "its corner reaches in on a diagonal");
+		assertTrue(Grading.clears(2.5 * diagonal, diagonal, 0.5));
+	}
+
+	@Test
 	void groundTooHighToOpenStaysBehindAWall() {
 		assertFalse(Grading.capped(Grading.MAX_CUT));
 		assertTrue(Grading.capped(Grading.MAX_CUT + 1));
