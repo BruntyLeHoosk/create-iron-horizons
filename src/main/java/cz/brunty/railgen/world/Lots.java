@@ -30,8 +30,9 @@ import net.neoforged.neoforge.common.Tags;
  * Earthworks of station lots, and snow on what was built. A lot is levelled with everything above it cut away to the
  * sky and hollows below it filled; around it, terrain higher than a one-in-one slope up from the lot is cut back and
  * hollows down to a few blocks are filled with a berm. Where a lot is built up higher than that, its rim is a wall of
- * the station's masonry with buttresses. Everything is decided per column from the lot's geometry, the planned track
- * and this chunk's own blocks, so neighbouring chunks agree without reading each other.
+ * the station's masonry with buttresses, a coping and a railing, on land as on a quay. Everything is decided per
+ * column from the lot's geometry, the planned track and this chunk's own blocks, so neighbouring chunks agree without
+ * reading each other.
  */
 final class Lots {
 
@@ -121,13 +122,16 @@ final class Lots {
 		boolean gauge = track[i] <= TrackBuilder.GAUGE;
 		BlockState ground = out.get(x, y - 1, z);
 		BlockState surface = ground;
+		boolean sheer = false;
 		if (gauge)
 			fill(x, trackY[i] - 2, z, st.ground().fill());
 		else {
 			boolean rim = lot.rim(x, z);
-			boolean raised = fill(x, y - 2, z, rim ? st.walls().base() : st.ground().fill()) > 0;
-			surface = rim && raised ? st.walls().base() : track[i] <= TrackBuilder.SIDE ? BALLAST
-				: isSurface(ground, st) ? ground : st.ground().surface();
+			int raised = fill(x, y - 2, z, rim ? st.walls().base() : st.ground().fill());
+			// a wall too high for a berm in front of it, over dry land or water, gets a coping and a railing
+			sheer = rim && raised >= BERM_MAX && track[i] > TrackBuilder.SIDE;
+			surface = sheer ? st.walls().trim() : rim && raised > 0 ? st.walls().base() : track[i] <= TrackBuilder.SIDE
+				? BALLAST : isSurface(ground, st) ? ground : st.ground().surface();
 			if (surface != ground)
 				out.set(x, y - 1, z, surface);
 		}
@@ -140,6 +144,8 @@ final class Lots {
 				continue;
 			out.set(x, yy, z, AIR);
 		}
+		if (sheer)
+			out.setConnected(x, y, z, st.dress().lampPost());
 		if (!gauge && overgrown && surface.is(Blocks.GRASS_BLOCK) && out.get(x, y, z).isAir())
 			overgrow(x, y, z);
 	}
