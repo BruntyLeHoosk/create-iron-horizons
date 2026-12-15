@@ -1,0 +1,161 @@
+package cz.brunty.railgen.world;
+
+import com.simibubi.create.AllBlocks;
+import com.simibubi.create.content.decoration.girder.GirderBlock;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LanternBlock;
+import net.minecraft.world.level.block.RotatedPillarBlock;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.SlabType;
+
+/** The blocks of the line and its earthworks, looked up once, and how they follow from the terrain they replace. */
+final class LineMaterials {
+
+	static final BlockState AIR = Blocks.AIR.defaultBlockState();
+	static final BlockState BALLAST = Blocks.GRAVEL.defaultBlockState();
+	static final BlockState BED_SLAB = Blocks.ANDESITE_SLAB.defaultBlockState();
+	static final BlockState EARTH = Blocks.COARSE_DIRT.defaultBlockState();
+	static final BlockState DIRT = Blocks.DIRT.defaultBlockState();
+	static final BlockState PATH = Blocks.DIRT_PATH.defaultBlockState();
+	static final BlockState RUBBLE = Blocks.COBBLESTONE.defaultBlockState();
+	static final BlockState SANDSTONE = Blocks.SANDSTONE.defaultBlockState();
+	static final BlockState RED_SANDSTONE = Blocks.RED_SANDSTONE.defaultBlockState();
+	static final BlockState SNOW = Blocks.SNOW.defaultBlockState();
+
+	static final BlockState DECK = Palette.state("create:polished_cut_andesite", Blocks.POLISHED_ANDESITE);
+	static final BlockState DECK_SLAB = Palette.state("create:polished_cut_andesite_slab", Blocks.SMOOTH_STONE_SLAB);
+	static final BlockState DECK_EDGE = DECK_SLAB.setValue(SlabBlock.TYPE, SlabType.TOP);
+	static final BlockState BARS = Palette.state("create:andesite_bars", Blocks.IRON_BARS);
+	static final BlockState CASING = AllBlocks.ANDESITE_CASING.getDefaultState();
+	static final BlockState PLANKS = Blocks.SPRUCE_PLANKS.defaultBlockState();
+	static final BlockState PLANK_SLAB = Blocks.SPRUCE_SLAB.defaultBlockState();
+	static final BlockState TIMBER = Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState()
+		.setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+	static final BlockState FENCE = Blocks.SPRUCE_FENCE.defaultBlockState();
+	static final BlockState LAMP = Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true);
+
+	/** Masonry of one route: its tunnels, viaducts and walls share it. */
+	record Stone(BlockState block, BlockState wall, BlockState slab) {}
+
+	private static final Stone[] STONE = {
+		stone(0, Blocks.STONE_BRICK_SLAB.defaultBlockState()),
+		stone(1, Palette.state("create:cut_andesite_brick_slab", Blocks.STONE_BRICK_SLAB)),
+		stone(2, Palette.state("create:cut_deepslate_brick_slab", Blocks.DEEPSLATE_BRICK_SLAB)),
+		stone(3, Palette.state("create:cut_granite_brick_slab", Blocks.STONE_BRICK_SLAB)),
+		stone(4, Blocks.BRICK_SLAB.defaultBlockState()),
+		stone(5, Palette.state("create:cut_limestone_brick_slab", Blocks.SMOOTH_SANDSTONE_SLAB)) };
+
+	private static final BlockState[] GIRDER = new BlockState[6];
+
+	static {
+		for (Direction.Axis axis : Direction.Axis.values())
+			for (int wet = 0; wet < 2; wet++) {
+				BlockState state = AllBlocks.METAL_GIRDER.getDefaultState().setValue(GirderBlock.AXIS, axis)
+					.setValue(BlockStateProperties.WATERLOGGED, wet == 1);
+				GIRDER[axis.ordinal() * 2 + wet] = switch (axis) {
+				case X -> state.setValue(GirderBlock.X, true);
+				case Z -> state.setValue(GirderBlock.Z, true);
+				case Y -> state.setValue(GirderBlock.TOP, true).setValue(GirderBlock.BOTTOM, true);
+				};
+			}
+	}
+
+	private LineMaterials() {}
+
+	private static Stone stone(int variant, BlockState slab) {
+		Palette.Masonry masonry = Palette.masonry(variant);
+		return new Stone(masonry.block(), masonry.wall(), slab);
+	}
+
+	/** The masonry of the route whose style seed is {@code style}. */
+	static Stone stone(int style) {
+		return STONE[Math.floorMod(style >> 4, STONE.length)];
+	}
+
+	/** A Create girder along {@code axis}; one standing in water holds the water, so no dry hole is left around it. */
+	static BlockState girder(Direction.Axis axis, boolean inWater) {
+		return GIRDER[axis.ordinal() * 2 + (inWater ? 1 : 0)];
+	}
+
+	/** Ground the earthworks treat as terrain: not the plants that pass for it, which stand on the real ground. */
+	static boolean ground(BlockState state) {
+		return ChunkWriter.isGround(state) && !state.is(Blocks.CACTUS) && !state.is(Blocks.MANGROVE_ROOTS)
+			&& !state.is(Blocks.AZALEA) && !state.is(Blocks.FLOWERING_AZALEA) && !state.is(Blocks.PUMPKIN)
+			&& !state.is(Blocks.MELON);
+	}
+
+	/** Soil stands at a gentler slope than rock and is covered again once cut. */
+	static boolean soil(BlockState state) {
+		return state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(Blocks.GRAVEL) || state.is(Blocks.CLAY)
+			|| state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.POWDER_SNOW);
+	}
+
+	static Cover.Kind kind(BlockState top) {
+		if (top.is(Blocks.GRASS_BLOCK) || top.is(Blocks.PODZOL) || top.is(Blocks.MYCELIUM))
+			return Cover.Kind.TURF;
+		if (top.is(Blocks.SAND))
+			return Cover.Kind.SAND;
+		if (top.is(Blocks.RED_SAND))
+			return Cover.Kind.RED_SAND;
+		if (top.is(Blocks.GRAVEL))
+			return Cover.Kind.GRAVEL;
+		if (top.is(Blocks.SNOW_BLOCK))
+			return Cover.Kind.SNOW;
+		if (top.is(BlockTags.TERRACOTTA))
+			return Cover.Kind.TERRACOTTA;
+		if (top.is(Blocks.DIRT) || top.is(Blocks.COARSE_DIRT) || top.is(Blocks.ROOTED_DIRT) || top.is(Blocks.MUD)
+			|| top.is(Blocks.MOSS_BLOCK) || top.is(Blocks.CLAY))
+			return Cover.Kind.EARTH;
+		return Cover.Kind.ROCK;
+	}
+
+	/** The column's own top block as the new surface; turf shows snow only where snow lies on it. */
+	static BlockState surface(BlockState top, boolean underSnow) {
+		return top.hasProperty(BlockStateProperties.SNOWY) ? top.setValue(BlockStateProperties.SNOWY, underSnow) : top;
+	}
+
+	static BlockState core(Cover.Core core, BlockState top) {
+		return switch (core) {
+		case DIRT -> DIRT;
+		case SANDSTONE -> SANDSTONE;
+		case RED_SANDSTONE -> RED_SANDSTONE;
+		case RUBBLE -> RUBBLE;
+		case OWN -> top;
+		};
+	}
+
+	static BlockState cess(Cover.Cess cess) {
+		return switch (cess) {
+		case EARTH -> EARTH;
+		case GRAVEL -> BALLAST;
+		case PATH -> PATH;
+		};
+	}
+
+	/** The slab that raises a bed of {@code bed} half a block under a climbing track, or null for no such bed. */
+	static BlockState slabOn(BlockState bed, Stone stone) {
+		if (bed == BALLAST)
+			return BED_SLAB;
+		if (bed == stone.block())
+			return stone.slab();
+		if (bed == DECK || bed == DECK_EDGE)
+			return DECK_SLAB;
+		return bed == PLANKS ? PLANK_SLAB : null;
+	}
+
+	/** Whether a layer of snow stays on top of this block. */
+	static boolean carriesSnow(BlockState state) {
+		if (state.is(BlockTags.SNOW_LAYER_CANNOT_SURVIVE_ON))
+			return false;
+		return state.is(BlockTags.SNOW_LAYER_CAN_SURVIVE_ON)
+			|| Block.isFaceFull(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), Direction.UP);
+	}
+}

@@ -23,9 +23,6 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class PathModel {
 
-	/** Samples belong to every chunk within this many blocks, enough for the widest ground works. */
-	static final int SAMPLE_REACH = 4;
-
 	/**
 	 * A track block: its shape, the curves its block entity holds, and Create's tilt angle of a block in the middle
 	 * of a slope, or null where the block lies level.
@@ -133,12 +130,9 @@ public final class PathModel {
 	private void addSample(Vec3 p, double arc) {
 		int index = samples.size();
 		samples.add(new double[] { p.x, p.y, p.z, arc, 0, 0, Double.NaN, 0 });
-		int x0 = ((int) Math.floor(p.x) - SAMPLE_REACH) >> 4;
-		int x1 = ((int) Math.floor(p.x) + SAMPLE_REACH) >> 4;
-		int z0 = ((int) Math.floor(p.z) - SAMPLE_REACH) >> 4;
-		int z1 = ((int) Math.floor(p.z) + SAMPLE_REACH) >> 4;
-		for (int cx = x0; cx <= x1; cx++)
-			for (int cz = z0; cz <= z1; cz++)
+		// a sample belongs to every chunk that measures a column from it
+		for (int cx = Grading.firstChunk(p.x); cx <= Grading.lastChunk(p.x); cx++)
+			for (int cz = Grading.firstChunk(p.z); cz <= Grading.lastChunk(p.z); cz++)
 				samplesByChunk.computeIfAbsent(ChunkPos.asLong(cx, cz), k -> new ArrayList<>()).add(index);
 	}
 
@@ -157,6 +151,11 @@ public final class PathModel {
 
 	public List<Integer> samplesNear(ChunkPos chunk) {
 		return samplesByChunk.getOrDefault(chunk.toLong(), List.of());
+	}
+
+	/** Whether any of the works of this path can lie in {@code chunk}. */
+	public boolean reaches(ChunkPos chunk) {
+		return samplesByChunk.containsKey(chunk.toLong());
 	}
 
 	public int sampleCount() {
