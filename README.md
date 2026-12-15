@@ -142,7 +142,7 @@ distances in the overworld.
 - `/railgen selftest [repair]` (operator) – generates the station nearest to spawn with its routes, checks every
   track block, the curves, that the stations are connected on Create's graph and named, and how each route sits
   in the terrain: nothing in the loading gauge, no hill left hanging over open track, no raw face beside the cess,
-  no girder standing dry in water, no railing post left unjoined. It writes route maps and sheets of
+  no girder standing dry in water; it counts railing posts left unjoined. It writes route maps and sheets of
   cross-sections into `railgen-selftest/` in the server directory.
 
 ## Development

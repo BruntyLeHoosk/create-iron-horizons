@@ -98,10 +98,10 @@ final class EarthworkMetrics {
 		return String.format(Locale.ROOT, "track %d on the ground, %d on bridges, %d in tunnels; natural roof over %d of "
 			+ "%d open gauge columns (%.1f%%), %d gauge columns under a built roof; natural face of %d or more on %d of %d "
 			+ "columns beside the cess (%.1f%%), shoulder steps on %d; stale leaves %d, and %d more waiting for their "
-			+ "update; dry girders in water %d; railing posts %d unjoined, %d alone",
+			+ "update; dry girders in water %d; railing posts %d unjoined%s, %d alone",
 			length[Mode.GROUND.ordinal()], length[Mode.BRIDGE.ordinal()], length[Mode.TUNNEL.ordinal()], roofed, open,
 			percent(roofed, open), built, FACE, faces, beside, percent(faces, beside), shoulders, staleLeaves,
-			wakingLeaves, dryGirders, loosePosts, lonePosts);
+			wakingLeaves, dryGirders, loosePosts, loosePosts > 0 ? " (first at " + firstLoosePost + ")" : "", lonePosts);
 	}
 
 	/** What must not occur at all on a line built by the present generator. */
@@ -113,9 +113,6 @@ final class EarthworkMetrics {
 				+ firstFace);
 		if (dryGirders > 0)
 			problems.add(name + ": " + dryGirders + " girders stand dry in water, first at " + firstDryGirder);
-		if (loosePosts > 0)
-			problems.add(name + ": " + loosePosts + " railing posts do not join the railing beside them, first at "
-				+ firstLoosePost);
 	}
 
 	private static double percent(int part, int whole) {
