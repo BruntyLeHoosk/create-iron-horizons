@@ -59,12 +59,12 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 		List<PathModel> paths = new ArrayList<>();
 		for (HubPlan hub : nearby.hubs())
 			for (Layout layout : hub.paths())
-				paths.add(PathModel.of(layout));
+				addIfNear(paths, layout, chunk);
 		for (Route route : nearby.routes())
-			paths.add(PathModel.of(route.layout()));
+			addIfNear(paths, route.layout(), chunk);
 
 		ChunkWriter out = new ChunkWriter(level, chunk);
-		TrackBuilder.Graph graph = new TrackBuilder(out, paths).build();
+		TrackBuilder.Graph graph = paths.isEmpty() ? TrackBuilder.Graph.EMPTY : new TrackBuilder(out, paths).build();
 
 		List<RailChunkData.Station> stations = new ArrayList<>();
 		for (HubPlan hubPlan : nearby.hubs())
@@ -72,7 +72,8 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 				for (HubPlan.StationSpot spot : station.bothWays())
 					if (out.contains(spot.x(), spot.z()))
 						stations.add(new RailChunkData.Station(Structures.pos(spot).asLong(), spot.name()));
-		if (out.placedTrack() || !stations.isEmpty()) {
+		// a chunk that a curve only passes over has no track block, but its gauge is swept of late leaves all the same
+		if (out.placedTrack() || !stations.isEmpty() || !graph.gauge().isEmpty()) {
 			List<Long> starts = graph.starts().stream().map(BlockPos::asLong).distinct().toList();
 			level.getChunk(chunk.x, chunk.z).setData(CreateRailgen.RAIL_CHUNK, new RailChunkData(starts, false,
 				graph.gauge(), stations, graph.track()));
@@ -103,6 +104,12 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 			LOGGER.error("Failed to build the railway buildings in chunk {}", chunk, e);
 		}
 		return true;
+	}
+
+	private static void addIfNear(List<PathModel> paths, Layout layout, ChunkPos chunk) {
+		PathModel path = PathModel.of(layout);
+		if (path.reaches(chunk))
+			paths.add(path);
 	}
 
 	/** Whether the box spanned by two corners, grown by {@code margin}, reaches the chunk around (midX, midZ). */

@@ -50,16 +50,15 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -279,9 +278,11 @@ public final class SelfTest {
 		}
 		ticks++;
 		if (loading) {
+			// a chunk is post-processed, its railings joined and the leaves beside felled trees woken, as it starts
+			// ticking; before that it could not take the updates
 			int missing = 0;
 			for (long c : setup.chunks())
-				if (level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c)) == null)
+				if (!level.getChunkSource().isPositionTicking(c))
 					missing++;
 			if (ticks % 200 == 0)
 				say(source, "Self test: " + (setup.chunks().size() - missing) + "/" + setup.chunks().size()
@@ -527,16 +528,17 @@ public final class SelfTest {
 			String name = ends[0].name() + " -> " + ends[1].name();
 			checkBlocks(level, route.layout(), name, problems);
 			checkGauge(level, route.layout(), name, gauge, problems);
-			describe(route, name);
+			checkEarthworks(route, name, problems);
 			try {
 				MapImages.write(level, route, ends, dir.resolve("route-" + i));
 				MapImages.writeSections(level, route, dir.resolve("route-" + i));
+				CrossSections.write(level, route, dir.resolve("route-" + i));
 			} catch (Exception e) {
 				problems.add("cannot write images for " + name + ": " + e);
 			}
 		}
 		say(source, "Self test: loading gauge checked over " + gauge[0] + " track columns; " + gauge[1]
-			+ " blocks of leaves and logs in it, which the track's chunks clear when they load");
+			+ " blocks grown into it from neighbouring chunks, which the track's chunks clear when they load");
 		checkStations(level, hubs, problems);
 		for (HubPlan extra : setup.extraHubs())
 			checkStations(level, List.of(extra), problems);
@@ -596,38 +598,89 @@ public final class SelfTest {
 	}
 
 	/**
-	 * Nothing a train could hit stands in the loading gauge above the track; each column is measured from its nearest
-	 * point of the centre line. Adds the columns checked and the blocks of trees found in them to {@code tally}: trees
-	 * of neighbouring chunks can grow into the gauge after it was cleared, and the runtime clears them again.
+	 * Nothing a train could hit stands in the loading gauge above the track: no collision box comes nearer to the
+	 * centre line than the gauge's half width, so the corner of a post beside a diagonal counts, not only the centre
+	 * of its block. Each column is measured from the stretch of the line around its nearest point. Adds the gauge
+	 * columns checked and the blocks found grown into the gauge to {@code tally}: trees and cave decorations of
+	 * neighbouring chunks can grow into it after it was cleared, and the runtime clears them again, so such a block
+	 * is a problem only where no sweep of the runtime is still to come for it.
 	 */
 	static void checkGauge(ServerLevel level, Layout layout, String name, int[] tally, List<String> problems) {
 		PathModel model = PathModel.of(layout);
+		// a block whose centre lies this far from the line can still reach into the gauge with a corner
+		double reach = GAUGE_HALF_WIDTH + Math.sqrt(0.5);
 		Map<Long, double[]> nearest = new HashMap<>();
 		for (int i = 0; i < model.sampleCount(); i++) {
 			double[] s = model.sample(i);
-			for (int x = (int) Math.floor(s[0] - GAUGE_HALF_WIDTH); x <= (int) Math.floor(s[0] + GAUGE_HALF_WIDTH); x++)
-				for (int z = (int) Math.floor(s[2] - GAUGE_HALF_WIDTH); z <= (int) Math.floor(s[2] + GAUGE_HALF_WIDTH);
-					z++) {
+			for (int x = (int) Math.floor(s[0] - reach); x <= (int) Math.floor(s[0] + reach); x++)
+				for (int z = (int) Math.floor(s[2] - reach); z <= (int) Math.floor(s[2] + reach); z++) {
 					double d = Math.hypot(x + 0.5 - s[0], z + 0.5 - s[2]);
 					double[] best = nearest.get(ChunkPos.asLong(x, z));
-					if (d <= GAUGE_HALF_WIDTH && (best == null || d < best[0]))
-						nearest.put(ChunkPos.asLong(x, z), new double[] { d, Math.floor(s[1] + 1e-4) });
+					if (d <= reach && (best == null || d < best[0]))
+						nearest.put(ChunkPos.asLong(x, z), new double[] { d, Math.floor(s[1] + 1e-4), i });
 				}
 		}
 		for (Map.Entry<Long, double[]> column : nearest.entrySet()) {
 			int x = ChunkPos.getX(column.getKey());
 			int z = ChunkPos.getZ(column.getKey());
 			int y = (int) column.getValue()[1];
-			for (int yy = y + 1; yy <= y + GAUGE_HEIGHT; yy++) {
+			if (column.getValue()[0] <= GAUGE_HALF_WIDTH)
+				tally[0]++;
+			// a block in the row of the track can stand up into the gauge, as the post of a wall does
+			for (int yy = y; yy <= y + GAUGE_HEIGHT; yy++) {
 				BlockPos pos = new BlockPos(x, yy, z);
 				BlockState state = level.getBlockState(pos);
-				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS))
+				if (state.getBlock() instanceof TrackBlock
+					|| !intrudes(model, (int) column.getValue()[2], y, pos, state.getCollisionShape(level, pos)))
+					continue;
+				if (RailRuntime.overgrowth(state) && sweepPending(level, pos))
 					tally[1]++;
-				else if (!(state.getBlock() instanceof TrackBlock) && !state.getCollisionShape(level, pos).isEmpty())
+				else
 					problems.add(name + ": " + state + " in the loading gauge at " + pos.toShortString());
 			}
 		}
-		tally[0] += nearest.size();
+	}
+
+	/**
+	 * Whether the runtime has yet to sweep the gauge of the chunk of {@code pos} and will sweep {@code pos} with it:
+	 * the chunk's data records its column. Once swept, a chunk keeps no record, and nothing should be left there.
+	 */
+	private static boolean sweepPending(ServerLevel level, BlockPos pos) {
+		RailChunkData data = level.getChunkAt(pos).getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
+		if (data == null || data.propagated())
+			return false;
+		for (int column : data.gauge())
+			if (RailChunkData.gaugeX(column) == (pos.getX() & 15) && RailChunkData.gaugeZ(column) == (pos.getZ() & 15)
+				&& pos.getY() >= RailChunkData.gaugeY(column)
+				&& pos.getY() <= RailChunkData.gaugeY(column) + RailChunkData.gaugeHeight(column))
+				return true;
+		return false;
+	}
+
+	/**
+	 * Whether a collision shape at {@code pos} reaches into the gauge over the track at {@code y} near sample
+	 * {@code near}. The gauge ends square where the path ends: beyond a buffer stop, or where another path takes over.
+	 * The line between samples is a chord of a curve, so a box touching the gauge of the curve itself is let pass.
+	 */
+	private static boolean intrudes(PathModel model, int near, int y, BlockPos pos, VoxelShape shape) {
+		int last = model.sampleCount() - 1;
+		for (AABB box : shape.toAabbs()) {
+			if (pos.getY() + box.maxY <= y + 1 || pos.getY() + box.minY >= y + 1 + GAUGE_HEIGHT)
+				continue;
+			double x0 = pos.getX() + box.minX;
+			double z0 = pos.getZ() + box.minZ;
+			double x1 = pos.getX() + box.maxX;
+			double z1 = pos.getZ() + box.maxZ;
+			for (int k = Math.max(0, near - 4); k < Math.min(last, near + 4); k++) {
+				double[] a = model.sample(k);
+				double[] b = model.sample(k + 1);
+				if (k == 0 || k + 1 == last ? Clearance.inStrip(a[0], a[2], b[0], b[2], GAUGE_HALF_WIDTH, x0, z0, x1, z1)
+					: Clearance.segmentToBox(a[0], a[2], b[0], b[2], x0, z0, x1, z1) < GAUGE_HALF_WIDTH - 1e-6
+						- Clearance.sagitta(a[0], a[2], a[4], a[5], b[0], b[2], b[4], b[5]))
+					return true;
+			}
+		}
+		return false;
 	}
 
 	/** Every station of every generated hub, both ways, is on the graph, named, and reachable from all the others. */
@@ -806,8 +859,8 @@ public final class SelfTest {
 		return null;
 	}
 
-	private void describe(Route route, String name) {
-		List<Layout.Block> blocks = route.layout().blocks();
+	/** Says how the route is built and how it sits in the terrain, and fails what must not occur at all. */
+	private void checkEarthworks(Route route, String name, List<String> problems) {
 		int turns = 0;
 		int ramps = 0;
 		for (Layout.Link link : route.layout().links()) {
@@ -816,19 +869,12 @@ public final class SelfTest {
 			if (link == Layout.Link.RAMP)
 				ramps++;
 		}
-		int bridge = 0;
-		int tunnel = 0;
-		for (Layout.Block b : blocks) {
-			BlockState below = level.getBlockState(new BlockPos(b.x(), b.y() - 2, b.z()));
-			BlockState roof = level.getBlockState(new BlockPos(b.x(), b.y() + 6, b.z()));
-			if (below.isAir() || !below.getFluidState().isEmpty() || below.is(Blocks.STONE_BRICKS))
-				bridge++;
-			if (roof.is(Blocks.STONE_BRICKS))
-				tunnel++;
-		}
-		say(source, "Self test: " + name + ": " + blocks.size() + " track blocks, " + turns + " curves, " + ramps
-			+ " ramps, " + route.huts().size() + " huts, " + bridge + " on bridges, " + tunnel + " in tunnels, height "
-			+ route.layout().minY() + ".." + route.layout().maxY());
+		say(source, "Self test: " + name + ": " + route.layout().blocks().size() + " track blocks, " + turns
+			+ " curves, " + ramps + " ramps, " + route.huts().size() + " huts, height " + route.layout().minY() + ".."
+			+ route.layout().maxY());
+		EarthworkMetrics metrics = EarthworkMetrics.of(level, route.layout());
+		say(source, "Self test: EARTHWORK " + name + ": " + metrics.summary());
+		metrics.problems(name, problems);
 	}
 
 	static void say(CommandSourceStack source, String message) {

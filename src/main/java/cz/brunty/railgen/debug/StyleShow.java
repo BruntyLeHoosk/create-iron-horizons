@@ -320,8 +320,8 @@ public final class StyleShow {
 			LOGGER.error("Style show: cannot write the tour", e);
 			problems.add("cannot write the tour: " + e);
 		}
-		LOGGER.info("Style show: loading gauge checked over {} track columns; {} blocks of leaves and logs in it, which "
-			+ "the track's chunks clear when they load", gauge[0], gauge[1]);
+		LOGGER.info("Style show: loading gauge checked over {} track columns; {} blocks grown into it from neighbouring "
+			+ "chunks, which the track's chunks clear when they load", gauge[0], gauge[1]);
 		if (problems.isEmpty())
 			LOGGER.info("RAILGEN STYLES PASS: {} stations, images in {}", total, dir);
 		else {
