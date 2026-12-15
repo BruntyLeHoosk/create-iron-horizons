@@ -118,6 +118,11 @@ public final class TrainAssembler {
 		List<BlockPos> placed = new ArrayList<>();
 		for (TrainDesign.Part part : design.parts()) {
 			BlockPos pos = at(track, dir, part.a(), part.h(), part.s());
+			// Create reads the blocks beside every part as it gathers the train
+			for (Direction side : Direction.Plane.HORIZONTAL)
+				if (loadedChunk(level, pos.relative(side)) == null)
+					throw new Failure("the chunk at " + pos.relative(side).toShortString() + " beside the track at "
+						+ station.name + " is not loaded");
 			LevelChunk chunk = loadedChunk(level, pos);
 			if (chunk == null)
 				throw new Failure("the chunk at " + pos.toShortString() + " beside the track at " + station.name
