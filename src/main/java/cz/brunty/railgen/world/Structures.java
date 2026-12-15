@@ -318,7 +318,8 @@ public final class Structures extends Builder {
 		// the board covers the back wall opposite the entrance, so no windows behind it
 		box(hx - 4, hx + 4, y + 2, y + 5, z1, z1, st.walls().wall());
 		board(board, Direction.NORTH, 9, 3, plain(name));
-		clock(hx + 2, y + 6, z0 - 1, Direction.NORTH);
+		// under the shed's fascia, which runs along the front at y + 6
+		clock(hx + 2, y + 5, z0 - 1, Direction.NORTH);
 		return board;
 	}
 
