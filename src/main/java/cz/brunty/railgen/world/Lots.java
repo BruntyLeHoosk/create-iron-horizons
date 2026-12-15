@@ -45,13 +45,25 @@ final class Lots {
 
 	private final ChunkWriter out;
 	private final long seed;
-	/** For every column of the chunk: distance to the nearest track centre line, and that track's height. */
-	private final double[] track = new double[256];
-	private final int[] trackY = new int[256];
+	private final List<PathModel> paths;
+	/**
+	 * For every column of the chunk: distance to the nearest track centre line, and that track's height; found when
+	 * first asked, as most chunks have no lot.
+	 */
+	private double[] track;
+	private int[] trackY;
 
 	Lots(ChunkWriter out, List<PathModel> paths, long seed) {
 		this.out = out;
 		this.seed = seed;
+		this.paths = paths;
+	}
+
+	private void scan() {
+		if (track != null)
+			return;
+		track = new double[256];
+		trackY = new int[256];
 		Arrays.fill(track, Double.MAX_VALUE);
 		int baseX = out.chunk.getMinBlockX();
 		int baseZ = out.chunk.getMinBlockZ();
@@ -78,7 +90,10 @@ final class Lots {
 
 	/** Whether the column is in the loading gauge of a track. */
 	boolean inGauge(int x, int z) {
-		return out.contains(x, z) && track[index(x, z)] <= TrackBuilder.GAUGE;
+		if (!out.contains(x, z))
+			return false;
+		scan();
+		return track[index(x, z)] <= TrackBuilder.GAUGE;
 	}
 
 	/** Levels the lot and blends it into the terrain; an overgrown lot gets grass and bare patches. */
@@ -102,6 +117,7 @@ final class Lots {
 	private void flatten(LotShape lot, int x, int z, StationStyle st, boolean overgrown) {
 		int y = lot.y();
 		int i = index(x, z);
+		scan();
 		boolean gauge = track[i] <= TrackBuilder.GAUGE;
 		BlockState ground = out.get(x, y - 1, z);
 		BlockState surface = ground;
