@@ -17,6 +17,11 @@ public final class ProfileBuilder {
 	static final double MAX_GRADE = 0.12;
 	/** Steeper, but still gentler than the ramps Create allows along an axis (1 in 6 and steeper). */
 	static final double STEEP_GRADE = 0.16;
+	/**
+	 * Blocks of level track at each end, next to a station: more than the station's loading gauge reaches past its own
+	 * track, which a ramp starting where the two meet would leave cut a block too low.
+	 */
+	static final int LEVEL_END = 4;
 
 	private ProfileBuilder() {}
 
@@ -140,15 +145,19 @@ public final class ProfileBuilder {
 			while (b < m && planar.get(b) == Layout.Link.ADJ)
 				b++;
 			boolean lastRun = b == m;
+			int runEnd = lastRun ? b - LEVEL_END : b;
 			Dir dir = nodes.get(i).dir();
 			if (dir != nodes.get(i + 1).dir())
 				throw new IllegalStateException("straight run changes heading at " + nodes.get(i));
 			int k = i;
 			while (k < b) {
-				int[] ramp = followingRamp(desired, k, b, dir, cur, lastRun, endY);
-				// on the final run, stay level only while the end height can still be reached
-				if (ramp == null && lastRun && Math.abs(endY - cur) > capacity(b - k - 1, dir))
-					ramp = closingRamp(k, b, dir, cur, endY);
+				int[] ramp = null;
+				if (k >= LEVEL_END && k < runEnd) {
+					ramp = followingRamp(desired, k, runEnd, dir, cur, lastRun, endY);
+					// on the final run, stay level only while the end height can still be reached
+					if (ramp == null && lastRun && Math.abs(endY - cur) > capacity(runEnd - k - 1, dir))
+						ramp = closingRamp(k, runEnd, dir, cur, endY);
+				}
 				if (ramp != null) {
 					cur += ramp[1];
 					k += ramp[0];

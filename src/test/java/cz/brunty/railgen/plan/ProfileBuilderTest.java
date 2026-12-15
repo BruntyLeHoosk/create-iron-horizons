@@ -227,6 +227,17 @@ class ProfileBuilderTest {
 	}
 
 	@Test
+	void theTrackMeetsItsStationsOnTheLevel() {
+		// low ground between two high stations: the line would leave and reach them on a ramp straight away; the
+		// stations' loading gauge reaches two and a half blocks past their track
+		Layout layout = straightEast(dry(x -> 60), 300, 72, 70);
+		for (int at = 0; at <= 3; at++) {
+			assertEquals(72, layout.height(at), LongSections.draw(layout));
+			assertEquals(70, layout.height(layout.length() - at), LongSections.draw(layout));
+		}
+	}
+
+	@Test
 	void clearanceGrowsWithTheWidthOfTheWater() {
 		assertEquals(LongSection.WATER_CLEARANCE, LongSection.bridgeClearance(10));
 		assertTrue(LongSection.bridgeClearance(40) > LongSection.WATER_CLEARANCE);
