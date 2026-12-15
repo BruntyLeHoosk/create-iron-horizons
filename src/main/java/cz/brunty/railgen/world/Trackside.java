@@ -21,6 +21,15 @@ final class Trackside extends Builder {
 
 	/** Salts of the choices for a building along a route. */
 	private static final int KIND = 21, ROOF = 22, CORNER = 23;
+	/** How far from the centre of a hut site the eaves of its building reach, a block out of the walls. */
+	private static final int EAVES = Route.Hut.HALF + 1;
+	/** How far in front of a signal cabin's centre its signal post stands, a block out of the front wall. */
+	private static final int SIGNAL = Route.Hut.HALF + 1;
+	/**
+	 * The furthest from the centre of a hut site its building places a block, in any direction: the lamp on the front
+	 * of a signal cabin's post; everything else stays under the eaves.
+	 */
+	static final int REACH = Math.max(EAVES, SIGNAL + 1);
 
 	/** What stands on a hut site, from its position. */
 	private enum Kind {
@@ -74,8 +83,7 @@ final class Trackside extends Builder {
 		case CABIN -> cabin(f, y);
 		case SHED -> shed(f, y);
 		}
-		lots.snow(hut.x() - Route.Hut.HALF - 1, hut.z() - Route.Hut.HALF - 1, hut.x() + Route.Hut.HALF + 1,
-			hut.z() + Route.Hut.HALF + 1);
+		lots.snow(hut.x() - EAVES, hut.z() - EAVES, hut.x() + EAVES, hut.z() + EAVES);
 	}
 
 	/** Walls of the 5 by 5 footprint from y to {@code top}: a plinth course, corner posts, a door towards the track. */
@@ -91,8 +99,7 @@ final class Trackside extends Builder {
 
 	/** A pitched roof over the footprint with eaves a block out, from {@code y}; returns its ridge's height. */
 	private int roof(Frame f, int y, BlockState gableFill) {
-		int x0 = Math.min(f.x(-3, -3), f.x(3, 3)), x1 = Math.max(f.x(-3, -3), f.x(3, 3));
-		int z0 = Math.min(f.z(-3, -3), f.z(3, 3)), z1 = Math.max(f.z(-3, -3), f.z(3, 3));
+		int x0 = f.x - EAVES, x1 = f.x + EAVES, z0 = f.z - EAVES, z1 = f.z + EAVES;
 		gable(x0, x1, z0, z1, y, st.roof(), gableFill);
 		return y + gableRise(x0, x1, z0, z1);
 	}
@@ -150,9 +157,9 @@ final class Trackside extends Builder {
 		// the signal post at the corner towards the track, its lamp lit towards the line
 		int u = hash(f.x, y, f.z, CORNER) < 0.5 ? -2 : 2;
 		for (int yy = y; yy <= y + 4; yy++)
-			put(f.x(u, 3), yy, f.z(u, 3), st.wood().fence().defaultBlockState());
-		put(f.x(u, 3), y + 5, f.z(u, 3), st.paint().concrete());
-		put(f.x(u, 4), y + 5, f.z(u, 4), Blocks.REDSTONE_WALL_TORCH.defaultBlockState().setValue(
+			put(f.x(u, SIGNAL), yy, f.z(u, SIGNAL), st.wood().fence().defaultBlockState());
+		put(f.x(u, SIGNAL), y + 5, f.z(u, SIGNAL), st.paint().concrete());
+		put(f.x(u, SIGNAL + 1), y + 5, f.z(u, SIGNAL + 1), Blocks.REDSTONE_WALL_TORCH.defaultBlockState().setValue(
 			RedstoneWallTorchBlock.FACING, f.facing()));
 	}
 
@@ -167,8 +174,8 @@ final class Trackside extends Builder {
 					put(f.x(u, v), yy, f.z(u, v), post ? log(st.wood().strippedLog()) : back || side ? planks : AIR);
 			}
 		Direction ascent = f.facing().getOpposite();
-		for (int u = -3; u <= 3; u++)
-			for (int v = -3; v <= 3; v++)
+		for (int u = -EAVES; u <= EAVES; u++)
+			for (int v = -EAVES; v <= EAVES; v++)
 				put(f.x(u, v), v < 0 ? y + 4 : y + 3, f.z(u, v), v != 0 ? slab(st.roof().slab()) : u == 0 ? overLantern(
 					st.roof(), ascent) : tile(st.roof(), ascent));
 		for (int u = -2; u <= 2; u++)
