@@ -376,10 +376,17 @@ final class TrackBuilder {
 			}
 	}
 
-	/** A plant whose foot was graded away or built over goes with it: none is left standing on masonry. */
+	/**
+	 * A plant whose foot was graded away or built over goes with it: none is left standing on masonry. Snow stays
+	 * where it lies.
+	 */
 	void clearPlants(int x, int level, int z) {
-		for (int yy = level + 1; yy <= level + 2 && plant(out.get(x, yy, z)); yy++)
+		for (int yy = level + 1; yy <= level + 2; yy++) {
+			BlockState state = out.get(x, yy, z);
+			if (!plant(state) || state.is(LineMaterials.SNOW.getBlock()))
+				return;
 			out.set(x, yy, z, AIR);
+		}
 	}
 
 	/** Removes everything in a column from {@code from} up, or only what trees are made of. */

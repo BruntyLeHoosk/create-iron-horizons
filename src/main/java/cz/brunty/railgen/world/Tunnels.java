@@ -68,13 +68,16 @@ final class Tunnels {
 			if (b.clear(i, crown, crown, TrackBuilder.LANTERN) && Chainage.within(along, LIGHT) < slice)
 				b.out.set(x, crown, z, LineMaterials.LAMP);
 		}
-		if (!face)
+		if (!face) {
+			b.clearPlants(x, top, z);
 			return;
+		}
 		int head = y + Portal.top(d);
 		for (int yy = top + 1; yy <= head; yy++)
 			b.out.set(x, yy, z, yy == head && d > TrackBuilder.SIDE ? m.accent() : b.masonry(i, x, yy, z));
 		if (d <= TrackBuilder.SIDE)
-			b.out.set(x, head + 1, z, m.slab());
+			b.out.set(x, ++head, z, m.slab());
+		b.clearPlants(x, head, z);
 	}
 
 	private BlockState lining(int i, int x, int y, int z, boolean rib) {
@@ -105,6 +108,7 @@ final class Tunnels {
 		if (!Portal.wing(d)) {
 			for (int yy = y - 1; yy <= head; yy++)
 				b.out.set(x, yy, z, yy == head ? b.stone(i).accent() : b.masonry(i, x, yy, z));
+			b.clearPlants(x, head, z);
 			return;
 		}
 		for (int yy = y - 1; yy <= head; yy++)

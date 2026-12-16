@@ -53,6 +53,9 @@ final class Tour {
 	private static final double END_BACK = 12;
 	/** How far inside a tunnel the camera stands. */
 	private static final double INSIDE = 10;
+	/** Lamp posts stand this far apart; the camera stands a little before one and looks this far along the line. */
+	private static final double FURNITURE_SPACING = 48;
+	private static final double FURNITURE_BEFORE = 8;
 	private static final double FURNITURE_VIEW = 40;
 	private static final int GROUND = Earthworks.Works.GROUND.ordinal();
 	private static final int BRIDGE = Earthworks.Works.BRIDGE.ordinal();
@@ -263,16 +266,16 @@ final class Tour {
 		}
 	}
 
-	/** Along the open line from above the cess, where lamps, posts and fences stand. */
+	/** Along the open line from over the track, a little before a lamp post, where posts and fences stand. */
 	private void furniture(PathModel path, int[] works, String name, List<Stop> stops) {
 		int found = 0;
 		for (int[] run : runs(works, GROUND)) {
-			if (length(path, run) < 2 * FURNITURE_VIEW || path.sample(run[0])[3] < 2 * FURNITURE_VIEW)
+			double from = Math.ceil((path.sample(run[0])[8] + FURNITURE_VIEW) / FURNITURE_SPACING) * FURNITURE_SPACING;
+			if (from + FURNITURE_VIEW > path.sample(run[1])[8])
 				continue;
-			double[] from = path.sample(run[0] + (run[1] - run[0]) / 4);
-			double[] to = path.sample(at(path, from[3] + FURNITURE_VIEW));
-			stops.add(new Stop(from[3], lifted(name + "furniture-" + found, from[0] - from[5] * 2, from[1] + 5,
-				from[2] + from[4] * 2, to[0], to[1] + 1, to[2])));
+			double[] c = path.sampleAt(from - FURNITURE_BEFORE);
+			double[] t = path.sampleAt(from + FURNITURE_VIEW);
+			stops.add(new Stop(c[3], look(name + "furniture-" + found, c[0], c[1] + 4, c[2], t[0], t[1] + 1, t[2])));
 			if (++found == MOST)
 				return;
 		}

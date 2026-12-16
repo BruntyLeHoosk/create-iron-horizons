@@ -68,12 +68,21 @@ final class Crossing {
 	private final double[] piers;
 	/** Stretches of ground inside the bridge, as pairs of arc lengths: the deck lies on solid masonry there. */
 	private final double[] solid;
+	/** Whether the track keeps to one line along x or z all the way across. */
+	final boolean straight;
+	/** Whether the bridge begins, or ends, where its path does: the track runs on over a bridge of the next path. */
+	final boolean joinedFrom;
+	final boolean joinedTo;
 
-	private Crossing(Kind kind, double from, double to, double[] solid) {
+	private Crossing(Kind kind, double from, double to, double[] solid, boolean straight, boolean joinedFrom,
+		boolean joinedTo) {
 		this.kind = kind;
 		this.from = from;
 		this.to = to;
 		this.solid = solid;
+		this.straight = straight;
+		this.joinedFrom = joinedFrom;
+		this.joinedTo = joinedTo;
 		// a truss is made of whole panels, with a plain deck left at each end, and its piers stand under posts
 		double structure = kind == Kind.TRUSS ? PANEL * Math.floor((to - from - 2 * ABUTMENT) / PANEL) : to - from;
 		double first = from + (to - from - structure) / 2;
@@ -88,11 +97,15 @@ final class Crossing {
 	/**
 	 * The kind of bridge for a gap: from its length, the greatest height of the track over the ground or the bed of
 	 * the water, the depth of the water, and whether the track runs straight along an axis and level. The seed only
-	 * chooses where two kinds fit alike.
+	 * chooses where two kinds fit alike. A bridge {@code joined} to the bridge of another path at an end of its own
+	 * is of masonry whatever it crosses, as that one is, so the two meet as one.
 	 */
-	static Kind kind(double length, double height, int water, boolean straight, boolean level, int seed) {
+	static Kind kind(double length, double height, int water, boolean straight, boolean level, boolean joined,
+		int seed) {
 		if (length <= SLAB_LENGTH && height <= SLAB_HEIGHT)
 			return Kind.SLAB;
+		if (joined)
+			return height > ARCH_HEIGHT ? Kind.ARCHES : Kind.VIADUCT;
 		if (water > 0) {
 			if (length < WIDE)
 				return Kind.VIADUCT;
@@ -137,7 +150,7 @@ final class Crossing {
 			double from = runs.get(a).from();
 			double to = runs.get(b).to();
 			boolean level = heights.lowest(from, to) == heights.highest(from, to);
-			Kind kind = kind(length, height, water, straight, level, seed);
+			Kind kind = kind(length, height, water, straight, level, a == 0 || b == runs.size() - 1, seed);
 			for (int first = a; first <= b;) {
 				int last = first;
 				List<Double> solid = new ArrayList<>();
@@ -147,7 +160,8 @@ final class Crossing {
 					last += 2;
 				}
 				Crossing crossing = new Crossing(kind, runs.get(first).from(), runs.get(last).to(),
-					solid.stream().mapToDouble(Double::doubleValue).toArray());
+					solid.stream().mapToDouble(Double::doubleValue).toArray(), straight, first == 0,
+					last == runs.size() - 1);
 				for (int k = first; k <= last; k++)
 					crossings.set(k, crossing);
 				first = last + 2;
@@ -248,9 +262,17 @@ final class Crossing {
 		return false;
 	}
 
-	/** Whether an arc length lies in the outermost slice of columns of the bridge, where its railings end. */
+	/**
+	 * Whether an arc length lies in the outermost slice of columns of the bridge, where its railings end; they do not
+	 * end where the bridge runs on into the next path's.
+	 */
 	boolean end(double arc, double slice) {
-		return arc < from + slice || arc >= to - slice;
+		return !joinedFrom && arc < from + slice || !joinedTo && arc >= to - slice;
+	}
+
+	/** Whether the bridge runs on into the bridge of another path at either end. */
+	boolean joined() {
+		return joinedFrom || joinedTo;
 	}
 
 	/** Whether a post of the truss stands at an arc length: one every panel from the first pier to the last. */

@@ -3,6 +3,7 @@ package cz.brunty.railgen.world;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import com.simibubi.create.content.trains.track.BezierConnection;
@@ -143,8 +144,10 @@ public final class PathModel {
 			Earthworks.Run run = runs.get(k);
 			Crossing crossing = crossings.get(k);
 			if (crossing != null) {
+				// a bridge that runs on into the next path's takes its materials from where the two meet
 				if (stretches.isEmpty() || stretches.getLast().crossing != crossing)
-					addStretch(Earthworks.Works.BRIDGE, crossing.from, crossing.to, crossing, crossing.from);
+					addStretch(Earthworks.Works.BRIDGE, crossing.from, crossing.to, crossing,
+						crossing.joinedTo && !crossing.joinedFrom ? layout.length() : crossing.joinedFrom ? 0 : crossing.from);
 				continue;
 			}
 			int pieces = run.works() == Earthworks.Works.GROUND ? Math.max(1, (int) Math.ceil(run.length() / PIECE)) : 1;
@@ -193,12 +196,14 @@ public final class PathModel {
 
 		/**
 		 * The materials of the stretch, from the biome the generator puts at one point of it: a bridge takes the bank
-		 * it starts from, the others their middle, at the surface. Every chunk finds the same.
+		 * it starts from, the others their middle, at the surface. Every chunk finds the same. A bridge joined to the
+		 * next path's takes the first materials of the land, as that one does, whatever the seeds of the two paths.
 		 */
 		Tones tones(Structures.Biomes biomes, int seed) {
 			Tones known = tones;
 			if (known == null)
-				tones = known = Tones.of(StationStyles.Climate.of(biomes.at(x, y, z)), seed);
+				tones = known = Tones.of(StationStyles.Climate.of(biomes.at(x, y, z)),
+					crossing != null && crossing.joined() ? 0 : seed);
 			return known;
 		}
 	}
@@ -228,6 +233,19 @@ public final class PathModel {
 			&& stretches.get(stretch.index + 1).crossing != null)
 			return stretches.get(stretch.index + 1);
 		return null;
+	}
+
+	/** The stretches of the path in words, for the log: what each bridge was built as and where it lies. */
+	public String describe() {
+		StringBuilder text = new StringBuilder();
+		for (Stretch stretch : stretches) {
+			if (stretch.works == Earthworks.Works.GROUND)
+				continue;
+			text.append(text.isEmpty() ? "" : ", ").append(stretch.crossing == null ? "tunnel"
+				: stretch.crossing.kind.name().toLowerCase(Locale.ROOT) + " of " + stretch.crossing.spans() + " spans")
+				.append(String.format(Locale.ROOT, " %.0f..%.0f", stretch.from, stretch.to));
+		}
+		return text.isEmpty() ? "on the ground all the way" : text.toString();
 	}
 
 	/** The length of the path as the plan measures it. */

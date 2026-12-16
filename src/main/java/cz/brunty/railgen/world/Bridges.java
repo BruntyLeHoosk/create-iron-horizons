@@ -22,6 +22,8 @@ final class Bridges {
 	private static final int RISE = 4;
 	/** The two bents of a girder tower stand this far either side of its pier's place. */
 	private static final double TOWER = 1.5;
+	/** Half the length along the track of the masonry pier under a girder bridge that turns. */
+	private static final double PIER = 1;
 	/** The foot of a girder tower is masonry this high. */
 	private static final int PLINTH = 2;
 	/** Blocks of height between the ties of a girder tower, and of a trestle's bent. */
@@ -171,14 +173,22 @@ final class Bridges {
 	}
 
 	/**
-	 * A deck on Create girders: a beam under each edge, and at every pier a tower of two bents, each a pair of
-	 * girder legs on a masonry foot under a cross beam, tied to each other every few blocks of height.
+	 * A deck on Create girders: a beam under each edge, and at every pier of a straight bridge a tower of two bents,
+	 * each a pair of girder legs on a masonry foot under a cross beam, tied to each other every few blocks of
+	 * height. Girders lie along x or z only, so a bridge that turns stands on masonry piers instead.
 	 */
 	private void girders(int i, int x, int y, int z, Crossing crossing) {
 		double d = b.dist[i];
 		double a = b.arc[i];
 		Direction.Axis along = b.axisAlong(i);
 		boolean edge = d > TrackBuilder.CORE && d <= TrackBuilder.GAUGE;
+		if (!crossing.straight) {
+			if (edge)
+				b.carryConnected(i, x, y - 2, z, along == null ? LineMaterials.IRON : LineMaterials.girder(along, false));
+			if (d <= TrackBuilder.SIDE && crossing.pierAt(a, PIER))
+				fill(i, x, d <= TrackBuilder.CORE ? y - 2 : y - 3, z, true);
+			return;
+		}
 		boolean bent = crossing.sliceAt(a, -TOWER, b.slice[i], false) || crossing.sliceAt(a, TOWER, b.slice[i], false);
 		if (edge)
 			b.carryConnected(i, x, y - 2, z, along == null ? LineMaterials.IRON : LineMaterials.girder(along, false));

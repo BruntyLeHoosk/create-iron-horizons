@@ -883,6 +883,7 @@ public final class SelfTest {
 		say(source, "Self test: " + name + ": " + route.layout().blocks().size() + " track blocks, " + turns
 			+ " curves, " + ramps + " ramps, " + route.huts().size() + " huts, height " + route.layout().minY() + ".."
 			+ route.layout().maxY());
+		say(source, "Self test: WORKS " + name + ": " + PathModel.of(route.layout()).describe());
 		EarthworkMetrics metrics = EarthworkMetrics.of(level, route.layout());
 		say(source, "Self test: EARTHWORK " + name + ": " + metrics.summary());
 		metrics.problems(name, problems);

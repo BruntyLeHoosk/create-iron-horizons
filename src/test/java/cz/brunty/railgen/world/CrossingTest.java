@@ -34,17 +34,38 @@ class CrossingTest {
 
 	@Test
 	void theKindFollowsFromWhatIsCrossed() {
-		assertEquals(Kind.SLAB, Crossing.kind(9, 4, 2, true, true, 0), "a stream");
-		assertEquals(Kind.VIADUCT, Crossing.kind(20, 8, 3, true, true, 0), "a narrow river");
-		assertEquals(Kind.TRUSS, Crossing.kind(60, 12, 6, true, true, 0), "wide water, straight and level");
-		assertEquals(Kind.GIRDER, Crossing.kind(60, 12, 6, false, true, 0), "wide water on a curve");
-		assertEquals(Kind.GIRDER, Crossing.kind(60, 12, 6, true, false, 0), "wide water on a ramp");
-		assertEquals(Kind.TRESTLE, Crossing.kind(40, 8, 0, true, true, 0), "a dry dip");
-		assertEquals(Kind.ARCHES, Crossing.kind(90, 25, 0, false, false, 0), "a valley");
-		assertEquals(Kind.GIRDER, Crossing.kind(90, 55, 0, true, true, 0), "a gorge");
+		assertEquals(Kind.SLAB, Crossing.kind(9, 4, 2, true, true, false, 0), "a stream");
+		assertEquals(Kind.VIADUCT, Crossing.kind(20, 8, 3, true, true, false, 0), "a narrow river");
+		assertEquals(Kind.TRUSS, Crossing.kind(60, 12, 6, true, true, false, 0), "wide water, straight and level");
+		assertEquals(Kind.GIRDER, Crossing.kind(60, 12, 6, false, true, false, 0), "wide water on a curve");
+		assertEquals(Kind.GIRDER, Crossing.kind(60, 12, 6, true, false, false, 0), "wide water on a ramp");
+		assertEquals(Kind.TRESTLE, Crossing.kind(40, 8, 0, true, true, false, 0), "a dry dip");
+		assertEquals(Kind.ARCHES, Crossing.kind(90, 25, 0, false, false, false, 0), "a valley");
+		assertEquals(Kind.GIRDER, Crossing.kind(90, 55, 0, true, true, false, 0), "a gorge");
 		for (int seed = 0; seed < 6; seed++)
-			assertEquals(seed % 3 == 0 ? Kind.GIRDER : Kind.VIADUCT, Crossing.kind(120, 9, 0, true, true, seed),
+			assertEquals(seed % 3 == 0 ? Kind.GIRDER : Kind.VIADUCT, Crossing.kind(120, 9, 0, true, true, false, seed),
 				"long and low: the seed chooses");
+	}
+
+	@Test
+	void aBridgeThatRunsOnIntoTheNextPathIsOfMasonryAndItsRailingsDoNotEndThere() {
+		assertEquals(Kind.VIADUCT, Crossing.kind(60, 12, 6, true, true, true, 0));
+		assertEquals(Kind.ARCHES, Crossing.kind(60, 30, 0, true, true, true, 0));
+		assertEquals(Kind.SLAB, Crossing.kind(9, 4, 2, true, true, true, 0));
+		List<Crossing> crossings = Crossing.along(List.of(bridge(0, 60, 9, 6), ground(60, 200, 0), bridge(200, 280, 9, 6),
+			ground(280, 400, 0), bridge(400, 460, 9, 6)), LEVEL, 1);
+		Crossing first = crossings.get(0);
+		assertEquals(Kind.VIADUCT, first.kind);
+		assertTrue(first.joined());
+		assertFalse(first.end(0, 1), "the railing runs on");
+		assertTrue(first.end(59, 1));
+		assertTrue(first.solid(0), "a pier stands where the two bridges meet");
+		assertEquals(Kind.TRUSS, crossings.get(2).kind);
+		assertFalse(crossings.get(2).joined());
+		Crossing last = crossings.get(4);
+		assertEquals(Kind.VIADUCT, last.kind);
+		assertTrue(last.end(400, 1));
+		assertFalse(last.end(459, 1));
 	}
 
 	@Test
@@ -88,10 +109,10 @@ class CrossingTest {
 
 	@Test
 	void bridgesFarApartChooseForThemselves() {
-		List<Crossing> crossings = Crossing.along(List.of(bridge(0, 40, 8, 0), ground(40, 40 + Crossing.GAP, 0),
-			bridge(40 + Crossing.GAP, 150, 20, 0)), LEVEL, 1);
-		assertEquals(Kind.TRESTLE, crossings.get(0).kind);
-		assertEquals(Kind.ARCHES, crossings.get(2).kind);
+		List<Crossing> crossings = Crossing.along(List.of(ground(0, 10, 0), bridge(10, 50, 8, 0),
+			ground(50, 50 + Crossing.GAP, 0), bridge(50 + Crossing.GAP, 160, 20, 0), ground(160, 200, 0)), LEVEL, 1);
+		assertEquals(Kind.TRESTLE, crossings.get(1).kind);
+		assertEquals(Kind.ARCHES, crossings.get(3).kind);
 	}
 
 	@Test
@@ -111,7 +132,7 @@ class CrossingTest {
 	@Test
 	void everyPierIsOneSliceOfColumnsAlongAnAxisAndOnADiagonal() {
 		Crossing crossing = only(bridge(100, 191, 9, 0));
-		assertEquals(Kind.GIRDER, Crossing.kind(91, 9, 0, true, true, 3));
+		assertEquals(Kind.GIRDER, Crossing.kind(91, 9, 0, true, true, false, 3));
 		for (double step : new double[] { 1, Math.sqrt(2) / 2 }) {
 			double slice = step == 1 ? 1 : Math.sqrt(2);
 			// on a diagonal the columns of one line along the track lie a slice apart, those of the next half a slice on
