@@ -3,6 +3,7 @@ package cz.brunty.railgen.plan;
 import java.util.List;
 
 import cz.brunty.railgen.plan.v1.PlannerV1;
+import cz.brunty.railgen.plan.v2.PlannerV2;
 
 /**
  * The rules a world's network is planned by. A world keeps the version it was begun with: chunks generated later
@@ -17,11 +18,13 @@ public record PlanRules(int version, FrozenPlanner frozen) {
 
 	/** The network of the mod's version 0.1.0. */
 	public static final PlanRules V1 = new PlanRules(1, new PlannerV1());
-	public static final PlanRules V2 = new PlanRules(2, null);
+	/** The network of the mod's version 0.2.0. */
+	public static final PlanRules V2 = new PlanRules(2, new PlannerV2());
+	public static final PlanRules V3 = new PlanRules(3, null);
 	/** The rules of a new world. */
-	public static final PlanRules NEWEST = V2;
+	public static final PlanRules NEWEST = V3;
 
-	private static final List<PlanRules> ALL = List.of(V1, V2);
+	private static final List<PlanRules> ALL = List.of(V1, V2, V3);
 
 	/** Every version, oldest first. */
 	public static List<PlanRules> all() {
