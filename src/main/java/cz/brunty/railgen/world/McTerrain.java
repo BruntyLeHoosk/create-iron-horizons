@@ -1,5 +1,6 @@
 package cz.brunty.railgen.world;
 
+import java.util.List;
 import java.util.OptionalInt;
 import java.util.function.Predicate;
 
@@ -16,20 +17,24 @@ import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.RandomState;
 
-/** Terrain heights straight from the chunk generator's noise; usable before any chunk exists. */
-public record McTerrain(ChunkGenerator generator, RandomState randomState, LevelHeightAccessor heights)
-	implements Terrain {
+/**
+ * Terrain heights straight from the chunk generator's noise, and the villages from where the generator will start
+ * them; usable before any chunk exists.
+ */
+public record McTerrain(ChunkGenerator generator, RandomState randomState, LevelHeightAccessor heights,
+	VillageSites villageSites) implements Terrain {
 
 	/** The terrain of {@code level}'s generator for {@code seed}: the level's own, or what another seed would give. */
 	public static McTerrain of(ServerLevel level, long seed) {
 		ChunkGenerator generator = level.getChunkSource().getGenerator();
-		if (seed == level.getSeed())
-			return new McTerrain(generator, level.getChunkSource().randomState(), level);
-		// as the level makes its own
-		NoiseGeneratorSettings settings = generator instanceof NoiseBasedChunkGenerator noise
-			? noise.generatorSettings().value() : NoiseGeneratorSettings.dummy();
-		return new McTerrain(generator, RandomState.create(settings, level.registryAccess().lookupOrThrow(
-			Registries.NOISE), seed), level);
+		RandomState randomState = level.getChunkSource().randomState();
+		if (seed != level.getSeed()) {
+			// as the level makes its own
+			NoiseGeneratorSettings settings = generator instanceof NoiseBasedChunkGenerator noise
+				? noise.generatorSettings().value() : NoiseGeneratorSettings.dummy();
+			randomState = RandomState.create(settings, level.registryAccess().lookupOrThrow(Registries.NOISE), seed);
+		}
+		return new McTerrain(generator, randomState, level, new VillageSites(generator, randomState, level, seed));
 	}
 
 	/** Where the game starts looking for the spawn point of a world with this terrain. */
@@ -83,6 +88,11 @@ public record McTerrain(ChunkGenerator generator, RandomState randomState, Level
 	@Override
 	public int floor(int x, int z) {
 		return generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, heights, randomState);
+	}
+
+	@Override
+	public List<int[]> villages(int minX, int minZ, int maxX, int maxZ) {
+		return villageSites.within(minX, minZ, maxX, maxZ);
 	}
 
 	@Override

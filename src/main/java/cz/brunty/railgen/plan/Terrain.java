@@ -1,6 +1,11 @@
 package cz.brunty.railgen.plan;
 
-/** Terrain heights as the world generator will produce them, before features and carvers. Must be thread safe. */
+import java.util.List;
+
+/**
+ * Terrain heights as the world generator will produce them, before features and carvers, and the villages it will
+ * build on them. Must be thread safe.
+ */
 public interface Terrain {
 
 	/** Y of the first air block above the ground or above sea-level water. */
@@ -16,6 +21,14 @@ public interface Terrain {
 	default int[] column(int x, int z) {
 		int surface = surface(x, z);
 		return new int[] { surface, surface > seaLevel() ? surface : floor(x, z) };
+	}
+
+	/**
+	 * The centres {x, z} of the villages that will stand between (minX, minZ) and (maxX, maxZ), as far as they can be
+	 * told before the world exists: none for a terrain that knows of none.
+	 */
+	default List<int[]> villages(int minX, int minZ, int maxX, int maxZ) {
+		return List.of();
 	}
 
 	int seaLevel();

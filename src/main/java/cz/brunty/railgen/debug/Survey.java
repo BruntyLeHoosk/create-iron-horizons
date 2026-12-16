@@ -62,6 +62,8 @@ public final class Survey {
 	/** The ground under a station is judged on columns this far apart. */
 	private static final int FOOTPRINT_GRID = 8;
 	private static final double WET_FOOTPRINT = 0.05;
+	/** As far along either axis as the game lets a village's streets and houses reach from its centre. */
+	private static final int VILLAGE_REACH = 80;
 	/** A bridge or a tunnel shorter than this is counted as a stub. */
 	private static final int SHORT_WORKS = 12;
 	/** A cutting is counted as deep from this many blocks of ground above the bottom of the track. */
@@ -166,6 +168,11 @@ public final class Survey {
 			int[] column = terrain.column(x, z);
 			count(started);
 			return column;
+		}
+
+		@Override
+		public List<int[]> villages(int minX, int minZ, int maxX, int maxZ) {
+			return terrain.villages(minX, minZ, maxX, maxZ);
 		}
 
 		private void count(long started) {
@@ -553,6 +560,25 @@ public final class Survey {
 			fill.add(f[2]);
 			deviation.add(Math.max(f[1], f[2]));
 		}
+		List<int[]> villages = raw.villages((minX - 1) * NetworkPlan.CELL, (minZ - 1) * NetworkPlan.CELL, (maxX + 2)
+			* NetworkPlan.CELL, (maxZ + 2) * NetworkPlan.CELL);
+		int inVillage = 0, throughVillage = 0, villageBlocks = 0;
+		for (Hub hub : hubs.values())
+			if (villages.stream().anyMatch(v -> Math.abs(hub.x() - v[0]) <= hub.halfX() + VILLAGE_REACH && Math.abs(hub.z()
+				- v[1]) <= hub.halfZ() + VILLAGE_REACH))
+				inVillage++;
+		for (Route route : routes.values()) {
+			int blocks = 0;
+			for (Layout.Block block : route.layout().blocks())
+				if (villages.stream().anyMatch(v -> Math.abs(block.x() - v[0]) <= VILLAGE_REACH && Math.abs(block.z() - v[1])
+					<= VILLAGE_REACH))
+					blocks++;
+			villageBlocks += blocks;
+			throughVillage += blocks > 0 ? 1 : 0;
+		}
+		rows.put("stations where a village will stand", inVillage + " of " + hubs.size());
+		rows.put("routes through a village", throughVillage + " of " + routes.size() + ", " + villageBlocks
+			+ " blocks of track");
 		rows.put("water under a station's footprint", wet.meanWorst("%.1f %%"));
 		rows.put("  stations with over 5 % of it", wetHubs + " of " + hubs.size() + " (" + percent(wetHubs, hubs.size())
 			+ ")");

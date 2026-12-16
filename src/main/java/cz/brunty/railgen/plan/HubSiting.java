@@ -15,7 +15,9 @@ import java.util.List;
  * go on to use. Every place on the lattice is first judged by the few nodes of a coarser grid under its footprint;
  * the most promising are then measured on every node, and the best is checked for water between the nodes: for a
  * pond half way between them, and for a river where it would have to cross the outline of the footprint. Only a
- * cell where a river runs through every place gets its station over one.
+ * cell where a river runs through every place gets its station over one, and only a cell with no other place at all
+ * gets it where a village will stand: a station keeps clear of villages, with the first blocks of its lines where
+ * the cell has room for that.
  */
 final class HubSiting {
 
@@ -64,23 +66,47 @@ final class HubSiting {
 	 * which must be a node of the coarse grid, or null if no ground there can carry one.
 	 */
 	static int[] site(int minX, int minZ, int range, Hub.Kind kind, TerrainCache cache, int step) {
-		for (boolean river : new boolean[] { false, true })
-			for (boolean shore : new boolean[] { false, true }) {
-				int[] site = site(minX, minZ, range, kind, cache, step, shore, river);
-				if (site != null)
-					return site;
-			}
+		return site(minX, minZ, range, kind, cache, step, true);
+	}
+
+	/**
+	 * As {@link #site(int, int, int, Hub.Kind, TerrainCache, int)}; {@code anywhere} tells whether a cell with no
+	 * better place gets its station over a river or where a village will stand.
+	 */
+	static int[] site(int minX, int minZ, int range, Hub.Kind kind, TerrainCache cache, int step, boolean anywhere) {
+		// the lines leave a station straight ahead: their approaches keep clear of a village too where they can
+		int reachX = kind.halfX() + NetworkPlan.APPROACH;
+		int reachZ = kind.halfZ() + NetworkPlan.APPROACH;
+		Villages villages = new Villages(cache.terrain(), minX - reachX, minZ - reachZ, minX + range + reachX, minZ + range
+			+ reachZ);
+		// clear of the villages with its approaches, then with its footprint, then not at all
+		for (int near = 0; near <= (villages.none() ? 0 : anywhere ? 2 : 1); near++)
+			for (boolean river : anywhere ? new boolean[] { false, true } : new boolean[] { false })
+				for (boolean shore : new boolean[] { false, true }) {
+					int[] site = site(minX, minZ, range, kind, cache, step, shore, river, near == 2 ? null : villages,
+						near == 0 ? reachX : kind.halfX(), near == 0 ? reachZ : kind.halfZ());
+					if (site != null)
+						return site;
+				}
 		return null;
 	}
 
+	/**
+	 * @param shore   whether the station may stand on a shore
+	 * @param river   whether a river may run through it
+	 * @param clearOf the villages it keeps clear of, as far as {@code clearX} and {@code clearZ} from its middle, or
+	 *                null if it may stand in one
+	 */
 	private static int[] site(int minX, int minZ, int range, Hub.Kind kind, TerrainCache cache, int step,
-		boolean shore, boolean river) {
+		boolean shore, boolean river, Villages clearOf, int clearX, int clearZ) {
 		int seaLevel = cache.terrain().seaLevel();
 		int reachX = kind.halfX() - kind.halfX() % step;
 		int reachZ = kind.halfZ() - kind.halfZ() % step;
 		List<Ground> places = new ArrayList<>();
 		for (int x = minX; x <= minX + range; x += step)
 			for (int z = minZ; z <= minZ + range; z += step) {
+				if (clearOf != null && clearOf.reach(x, z, clearX, clearZ))
+					continue;
 				Ground rough = measure(cache, x, z, reachX, reachZ, step, COARSE);
 				// the nodes that make a place wet are among those of its full measure
 				if (rough.dry(shore))

@@ -152,6 +152,27 @@ class HubSitingTest {
 	}
 
 	@Test
+	void aStationKeepsClearOfAVillage() {
+		for (Hub.Kind kind : new Hub.Kind[] { Hub.Kind.HALT, Hub.Kind.GRAND }) {
+			// on level ground a station stands where the village is put
+			int[] free = site(new LakeTerrain(), kind);
+			int[] site = site(new LakeTerrain().withVillages(new int[] { free[0], free[2] }), kind);
+			assertNotNull(site, kind + " beside the village");
+			assertTrue(Math.abs(site[0] - free[0]) > kind.halfX() + Villages.REACH || Math.abs(site[2] - free[2]) > kind
+				.halfZ() + Villages.REACH, kind + " at " + site[0] + "," + site[2] + " in the village at " + free[0] + ","
+					+ free[2]);
+		}
+	}
+
+	@Test
+	void aCellFullOfVillagesStillGetsItsStation() {
+		int[][] villages = new int[25][];
+		for (int i = 0; i < villages.length; i++)
+			villages[i] = new int[] { 256 + 128 * (i % 5), 256 + 128 * (i / 5) };
+		assertNotNull(site(new LakeTerrain().withVillages(villages), Hub.Kind.HALT));
+	}
+
+	@Test
 	void levelGroundIsPreferredToAHillsideAndToAHollow() {
 		// a slope in the west half of the window, a pit in its south-east corner, level ground in the north-east
 		Terrain terrain = new Terrain() {

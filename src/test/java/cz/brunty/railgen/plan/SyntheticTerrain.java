@@ -1,7 +1,16 @@
 package cz.brunty.railgen.plan;
 
-/** Rolling hills with valleys below sea level, so routes meet slopes, ridges and water. */
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Rolling hills with valleys below sea level, so routes meet slopes, ridges and water, and a village on the dry
+ * ground of every third square of the villages' grid.
+ */
 public final class SyntheticTerrain implements Terrain {
+
+	/** The side of a square of the grid that holds at most one village, as in the game. */
+	static final int VILLAGE_SPACING = 544;
 
 	private final double amplitude;
 
@@ -23,6 +32,22 @@ public final class SyntheticTerrain implements Terrain {
 	@Override
 	public int floor(int x, int z) {
 		return ground(x, z);
+	}
+
+	@Override
+	public List<int[]> villages(int minX, int minZ, int maxX, int maxZ) {
+		List<int[]> villages = new ArrayList<>();
+		for (int i = Math.floorDiv(minX, VILLAGE_SPACING); i <= Math.floorDiv(maxX, VILLAGE_SPACING); i++)
+			for (int j = Math.floorDiv(minZ, VILLAGE_SPACING); j <= Math.floorDiv(maxZ, VILLAGE_SPACING); j++) {
+				long hash = (i * 0x9E3779B97F4A7C15L ^ j * 0xC2B2AE3D27D4EB4FL) * 0xBF58476D1CE4E5B9L;
+				hash ^= hash >>> 31;
+				int x = i * VILLAGE_SPACING + (int) Long.remainderUnsigned(hash >>> 8, 416);
+				int z = j * VILLAGE_SPACING + (int) Long.remainderUnsigned(hash >>> 24, 416);
+				if (Long.remainderUnsigned(hash, 3) == 0 && x >= minX && x <= maxX && z >= minZ && z <= maxZ && ground(x,
+					z) > seaLevel())
+					villages.add(new int[] { x, z });
+			}
+		return villages;
 	}
 
 	@Override
