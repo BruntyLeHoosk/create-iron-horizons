@@ -21,16 +21,23 @@ import net.minecraft.world.level.saveddata.SavedData;
 public final class GraphedChunks extends SavedData {
 
 	public static final String ID = "create_railgen_graphed_chunks";
+	/**
+	 * The version of the planning rules the network follows, kept here too: a world whose own record of it was lost
+	 * must not be taken for one of the mod's version 0.1.0, which wrote this record without it.
+	 */
+	public static final String PLAN_VERSION = "plan_version";
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
 
 	private final LongOpenHashSet chunks;
 	private boolean complete;
 	private final LongOpenHashSet rejoin;
+	private int planVersion;
 
-	private GraphedChunks(LongOpenHashSet chunks, boolean complete, LongOpenHashSet rejoin) {
+	private GraphedChunks(LongOpenHashSet chunks, boolean complete, LongOpenHashSet rejoin, int planVersion) {
 		this.chunks = chunks;
 		this.complete = complete;
 		this.rejoin = rejoin;
+		this.planVersion = planVersion;
 	}
 
 	/**
@@ -42,13 +49,22 @@ public final class GraphedChunks extends SavedData {
 			boolean fresh = level.getGameTime() == 0;
 			LOGGER.info(fresh ? "Recording which chunks join Create's track graph from the start of this world"
 				: "Recording which chunks join Create's track graph; track generated before is checked on disk once");
-			return new GraphedChunks(new LongOpenHashSet(), fresh, new LongOpenHashSet());
+			return new GraphedChunks(new LongOpenHashSet(), fresh, new LongOpenHashSet(), 0);
 		}, GraphedChunks::load), ID);
 	}
 
-	private static GraphedChunks load(CompoundTag tag, HolderLookup.Provider registries) {
+	static GraphedChunks load(CompoundTag tag, HolderLookup.Provider registries) {
 		return new GraphedChunks(new LongOpenHashSet(tag.getLongArray("chunks")), tag.getBoolean("complete"),
-			new LongOpenHashSet(tag.getLongArray("rejoin")));
+			new LongOpenHashSet(tag.getLongArray("rejoin")), tag.getInt(PLAN_VERSION));
+	}
+
+	/** Keeps the version of the planning rules the level's network follows. */
+	public static void notePlanVersion(ServerLevel level, int version) {
+		GraphedChunks record = of(level);
+		if (record.planVersion != version) {
+			record.planVersion = version;
+			record.setDirty();
+		}
 	}
 
 	@Override
@@ -56,6 +72,8 @@ public final class GraphedChunks extends SavedData {
 		tag.putLongArray("chunks", chunks.toLongArray());
 		tag.putBoolean("complete", complete);
 		tag.putLongArray("rejoin", rejoin.toLongArray());
+		if (planVersion > 0)
+			tag.putInt(PLAN_VERSION, planVersion);
 		return tag;
 	}
 
