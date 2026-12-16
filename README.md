@@ -51,7 +51,8 @@ The network is planned from the world seed by rules that have versions, and a wo
 with: after an update of the mod, newly generated chunks still get track that meets the track generated before. Better
 stations and routes of newer rules appear only in worlds begun with them, or in a world the mod is added to. A world
 cannot be opened with a version of the mod older than its rules; the mod stops the server then instead of cutting the
-lines.
+lines. The stations and earthworks a newer version builds do reach the newly generated chunks of an older world, so a
+station generated partly before an update and partly after it shows both looks where they meet.
 
 ## Trains
 
