@@ -275,6 +275,47 @@ class NetworkPlanTest {
 		assertTrue(checked > 20, "only " + checked + " routes");
 	}
 
+	/** {stations that stand in a village, blocks of track that run through one} among a plan's cells -2..1. */
+	private static int[] inVillages(NetworkPlan plan, Terrain terrain) {
+		List<int[]> villages = terrain.villages(-3 * NetworkPlan.CELL, -3 * NetworkPlan.CELL, 3 * NetworkPlan.CELL, 3
+			* NetworkPlan.CELL);
+		assertTrue(villages.size() > 20, "only " + villages.size() + " villages");
+		// as far as the game lets a village's streets and houses reach from its centre
+		int reach = 80;
+		int[] in = new int[2];
+		for (int cx = -2; cx <= 1; cx++)
+			for (int cz = -2; cz <= 1; cz++) {
+				Hub hub = plan.hub(cx, cz);
+				for (int[] village : villages)
+					if (hub != null && Math.abs(hub.x() - village[0]) <= hub.halfX() + reach && Math.abs(hub.z() - village[1])
+						<= hub.halfZ() + reach)
+						in[0]++;
+				for (Dir dir : new Dir[] { Dir.E, Dir.S }) {
+					Route route = plan.route(cx, cz, dir);
+					if (route == null)
+						continue;
+					for (Layout.Block block : route.layout().blocks())
+						for (int[] village : villages)
+							if (Math.abs(block.x() - village[0]) <= reach && Math.abs(block.z() - village[1]) <= reach)
+								in[1]++;
+				}
+			}
+		return in;
+	}
+
+	/** A line still clips the edge of a village that lies right before a station with no other place to stand. */
+	@Test
+	void stationsAndLinesKeepOutOfVillages() {
+		Terrain terrain = new SyntheticTerrain(24);
+		int[] heedless = inVillages(new NetworkPlan(1L, terrain, PlanRules.V2), terrain);
+		assertTrue(heedless[0] > 0 && heedless[1] > 100, "version 2 has " + heedless[0] + " stations and " + heedless[1]
+			+ " blocks of track in villages");
+		int[] heedful = inVillages(new NetworkPlan(1L, terrain, PlanRules.NEWEST), terrain);
+		assertEquals(0, heedful[0], "stations in villages");
+		assertTrue(heedful[1] * 3 <= heedless[1], heedful[1] + " blocks of track in villages, " + heedless[1]
+			+ " by version 2");
+	}
+
 	@Test
 	void aStraitOfTheWidestWaterALineMayCrossIsBridged() {
 		Terrain strait = new LakeTerrain(new int[] { 768, -4000, 767 + NetworkPlan.MAX_WATER_BLOCKS, 4000 });

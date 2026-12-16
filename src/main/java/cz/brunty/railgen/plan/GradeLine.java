@@ -49,9 +49,10 @@ final class GradeLine {
 	/** The same for each block it runs lower than a low bridge would: there the water would be in the way. */
 	static final double IN_WATER = 30;
 
-	private static final int GROUND = 0;
-	private static final int OVER = 1;
-	private static final int UNDER = 2;
+	/** How a block of track is carried: on the ground, over a bridge or under the ground. */
+	static final int GROUND = 0;
+	static final int OVER = 1;
+	static final int UNDER = 2;
 
 	private final LongSection section;
 	/** The point of the section at each station. */
@@ -212,21 +213,12 @@ final class GradeLine {
 		int last = point[k + 1];
 		double start = section.arc[first];
 		double length = section.arc[last] - start;
-		int was = kind(from, first);
+		int was = kind(from, section.surface[first], section.depth[first]);
 		double cost = CLIMB * Math.abs(to - from);
 		for (int p = first + 1; p <= last; p++) {
 			double y = from + (to - from) * (section.arc[p] - start) / length;
-			double above = y - section.surface[p];
-			double block;
-			int now = kind(y, p);
-			if (now == UNDER)
-				block = TUNNEL;
-			else if (now == OVER)
-				block = BRIDGE + BRIDGE_HEIGHT * Math.max(0, above);
-			else if (above >= 0)
-				block = (FILL + FILL_SQUARE * above) * above;
-			else
-				block = (CUT - CUT_SQUARE * above) * -above;
+			int now = kind(y, section.surface[p], section.depth[p]);
+			double block = block(now, y - section.surface[p]);
 			if (y < section.deck[p]) {
 				double low = section.surface[p] + LongSection.WATER_CLEARANCE;
 				block += UNDER_DECK * (section.deck[p] - y) + IN_WATER * Math.max(0, low - y);
@@ -240,14 +232,22 @@ final class GradeLine {
 		return cost;
 	}
 
+	/** What a block of track costs that is carried as {@code kind} says and runs {@code above} the surface. */
+	static double block(int kind, double above) {
+		if (kind == UNDER)
+			return TUNNEL;
+		if (kind == OVER)
+			return BRIDGE + BRIDGE_HEIGHT * Math.max(0, above);
+		return above >= 0 ? (FILL + FILL_SQUARE * above) * above : (CUT - CUT_SQUARE * above) * -above;
+	}
+
 	/** What it costs to end a bridge or a tunnel. */
-	private static double end(int kind) {
+	static double end(int kind) {
 		return kind == OVER ? ABUTMENT : kind == UNDER ? PORTAL : 0;
 	}
 
-	/** How track at {@code y} is carried over a point of the section, by the rules the runs start from. */
-	private int kind(double y, int p) {
-		return Earthworks.tunnel(y, section.surface[p]) ? UNDER : Earthworks.bridge(y, section.surface[p],
-			section.depth[p]) ? OVER : GROUND;
+	/** How track at {@code y} is carried over a surface with water of a depth, by the rules the runs start from. */
+	static int kind(double y, double surface, int depth) {
+		return Earthworks.tunnel(y, surface) ? UNDER : Earthworks.bridge(y, surface, depth) ? OVER : GROUND;
 	}
 }

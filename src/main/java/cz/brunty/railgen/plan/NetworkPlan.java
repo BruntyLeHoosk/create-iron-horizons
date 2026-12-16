@@ -293,17 +293,30 @@ public final class NetworkPlan {
 			target.z() + 0.5))
 			return skipped(name, Missing.NO_ROOM, "its ends lie outside the allowed area");
 
-		RouteSearch.Result search = RouteSearch.find(searchStart, target, region, cache);
+		double startHeight = approachHeight(a, searchStart, cache);
+		double targetHeight = approachHeight(b, target, cache);
+		Villages villages = dir == Dir.E ? new Villages(cache.terrain(), a.x(), cz * CELL, b.x(), (cz + 1) * CELL)
+			: new Villages(cache.terrain(), cx * CELL, a.z(), (cx + 1) * CELL, b.z());
+		// a way is looked for on half the lattice's nodes: the columns of the others cost more than they tell
+		TerrainCache rough = cache.chequered();
+		RouteSearch.Result search = RouteSearch.find(searchStart, startHeight, target, targetHeight, region, villages,
+			rough);
 		if (search.moves() == null)
 			return skipped(name, Missing.NO_WAY, "no route found (" + search.describe() + ")");
-		List<Move> found = search.moves();
-		List<Move> moves = new ArrayList<>();
-		moves.add(new Move.Straight(APPROACH));
-		moves.addAll(found);
-		moves.add(new Move.Straight(APPROACH));
-		moves = RouteSearch.mergeStraights(moves);
-
-		ProfileBuilder.Result profile = ProfileBuilder.build(start, moves, a.y(), b.y(), cache);
+		ProfileBuilder.Result profile = ProfileBuilder.build(start, withApproaches(search.moves()), a.y(), b.y(), cache);
+		if (profile.layout() != null && profile.waterBlocks() > MAX_WATER_BLOCKS) {
+			// the search sees water only on its lattice: the profile's count is the one a way is judged by, and a way
+			// round the water is worth every node of the lattice
+			RouteSearch.Result dry = RouteSearch.findDry(searchStart, startHeight, target, targetHeight, region, villages,
+				cache);
+			if (dry.moves() != null) {
+				ProfileBuilder.Result drier = ProfileBuilder.build(start, withApproaches(dry.moves()), a.y(), b.y(), cache);
+				if (drier.layout() != null && drier.waterBlocks() <= MAX_WATER_BLOCKS) {
+					search = dry;
+					profile = drier;
+				}
+			}
+		}
 		if (profile.layout() == null)
 			return skipped(name, Missing.NO_PROFILE, profile.failure());
 		Layout layout = profile.layout();
@@ -317,6 +330,21 @@ public final class NetworkPlan {
 			layout.blocks().size(), route.huts().size(), route.ruins().size(), route.spurs().size(),
 			search.expansions(), (System.nanoTime() - started) / 1_000_000);
 		return Attempt.of(route);
+	}
+
+	/** The moves of a route whose search found {@code moves} between the ends of its stations' approaches. */
+	private static List<Move> withApproaches(List<Move> moves) {
+		List<Move> all = new ArrayList<>();
+		all.add(new Move.Straight(APPROACH));
+		all.addAll(moves);
+		all.add(new Move.Straight(APPROACH));
+		return RouteSearch.mergeStraights(all);
+	}
+
+	/** The height of the track where a station's approach ends: the ground's, as far as the approach can climb to it. */
+	private static double approachHeight(Hub hub, Cursor end, TerrainCache cache) {
+		double reach = ProfileBuilder.MAX_GRADE * (APPROACH - ProfileBuilder.LEVEL_END);
+		return Math.max(hub.y() - reach, Math.min(hub.y() + reach, cache.approxSurface(end.x() + 0.5, end.z() + 0.5)));
 	}
 
 	private static Attempt skipped(String name, Missing reason, String failure) {

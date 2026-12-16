@@ -95,6 +95,49 @@ class TerrainCacheTest {
 	}
 
 	@Test
+	void aChequeredCacheSamplesEveryOtherNode() {
+		Counted terrain = new Counted();
+		Lattice lattice = new Lattice(terrain, STEP, 16);
+		TerrainCache cache = new TerrainCache(lattice).chequered();
+		// a square standing on its corner
+		for (int x = -224; x <= 224; x += 4)
+			for (int z = -224; z <= 224; z += 4)
+				if (Math.abs(x) + Math.abs(z) <= 7 * STEP) {
+					cache.approxSurface(x, z);
+					cache.approxWaterDepth(x, z);
+				}
+		// its diagonal cells -4..3 both ways have the nodes -4..4
+		assertEquals(9 * 9, terrain.columns.get());
+		assertEquals(9 * 9, lattice.size());
+	}
+
+	@Test
+	void aChequeredCacheAnswersFromTheNodesAround() {
+		Terrain terrain = new SyntheticTerrain(30);
+		TerrainCache cache = new TerrainCache(terrain, STEP).chequered();
+		Random random = new Random(11);
+		for (int i = 0; i < 2000; i++) {
+			double x = (random.nextDouble() * 2 - 1) * (i < 500 ? 70 : 3000);
+			double z = (random.nextDouble() * 2 - 1) * (i < 500 ? 70 : 3000);
+			// its cells lie diagonally: p counts them along x + z, q along x - z
+			double p = (x + z) / (2 * STEP), q = (x - z) / (2 * STEP);
+			int p0 = (int) Math.floor(p), q0 = (int) Math.floor(q);
+			double fp = p - p0, fq = q - q0;
+			double near = surface(terrain, p0, q0) * (1 - fp) + surface(terrain, p0 + 1, q0) * fp;
+			double far = surface(terrain, p0, q0 + 1) * (1 - fp) + surface(terrain, p0 + 1, q0 + 1) * fp;
+			assertEquals(near * (1 - fq) + far * fq, cache.approxSurface(x, z), 1e-9, "surface at " + x + "," + z);
+
+			int np = (int) Math.round(p), nq = (int) Math.round(q);
+			assertEquals(terrain.surface((np + nq) * STEP, (np - nq) * STEP) - terrain.floor((np + nq) * STEP, (np - nq)
+				* STEP), cache.approxWaterDepth(x, z), "water at " + x + "," + z);
+		}
+	}
+
+	private static int surface(Terrain terrain, int p, int q) {
+		return terrain.surface((p + q) * STEP, (p - q) * STEP);
+	}
+
+	@Test
 	void keepsColumnsOffTheLatticeOnlyForOneComputation() {
 		Counted terrain = new Counted();
 		Lattice lattice = new Lattice(terrain, STEP, 16);

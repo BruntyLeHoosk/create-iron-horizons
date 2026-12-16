@@ -23,8 +23,9 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
   platform track has a named Create station; names say what kind of station it is and repeat only 48 cells
   apart east to west and 36 north to south.
 - **Routes** connect every station to the stations of the cells east, west, north and south of it. They follow
-  valleys and avoid lakes where they can (A* over the generator's terrain), climb with gentle ramps, and turn with 45°
-  curves.
+  valleys and avoid lakes where they can (A* over the generator's terrain), go around a mountain rather than through
+  it where that is the shorter work, climb with gentle ramps, and turn with 45° curves. Stations and routes keep
+  clear of the villages the world will have.
 - **Engineering** around the track: a ballast bed with a cess beside it, on embankments with sloped sides and in
   cuttings open to the sky whose sides slope up to the ground, steeper in rock. The slopes are covered again with
   the ground they were made in (grass, sand, snow, terracotta), soil that would stand too high gets a retaining
