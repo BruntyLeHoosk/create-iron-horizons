@@ -1,6 +1,7 @@
 package cz.brunty.railgen.debug;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -44,8 +45,8 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
  * designs into {@code railgen-traintest/} and sees that Create would gather every block of them, sees that no train is
  * prepared while nobody is online, then keeps the level awake and waits until the trains of the config run, each
  * carries every block of its design and has gone round its whole schedule back to where it was built, then crashes
- * one and waits until the train that takes its place has called at a second stop, and stops the server with PASS
- * or FAIL in the log.
+ * one and waits until the train that takes its place has called at a second stop, writes the camera stops of
+ * {@link TrainShots} into {@code railgen-traintest/tour.txt} and stops the server with PASS or FAIL in the log.
  */
 public final class TrainTest {
 
@@ -220,6 +221,7 @@ public final class TrainTest {
 			for (TrainRecords.Entry e : entries)
 				if (!counted.contains(e.train()))
 					problems.add("the blocks of " + TrainService.name(e.number()).getString() + " were never counted");
+			writeTour();
 			long longestTick = watchdog.stop();
 			boolean stalled = longestTick > TickWatchdog.LIMIT_MILLIS;
 			if (!done)
@@ -254,6 +256,15 @@ public final class TrainTest {
 			problems.add(name + " carries " + carried + " of the " + designed + " blocks of its design");
 		if (!e.colossus() && train.carriages.size() != Consist.regional().cars().size())
 			problems.add(name + " has " + train.carriages.size() + " carriages");
+	}
+
+	private void writeTour() {
+		Path file = level.getServer().getServerDirectory().resolve("railgen-traintest").resolve("tour.txt");
+		try {
+			Files.write(file, TrainShots.tour(level, level.getSharedSpawnPos()));
+		} catch (IOException | RuntimeException e) {
+			LOGGER.error("Train test: cannot write the tour", e);
+		}
 	}
 
 	/** The train that took the crashed one's place has left the station it was built at and called at another. */

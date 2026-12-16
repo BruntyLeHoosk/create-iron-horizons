@@ -182,11 +182,15 @@ distances in the overworld.
 ./gradlew runSelftest -PselftestMode=styles -PshowKinds=halt -PshowNatural=true   # only stations whose own biome
                                               # chose their style, looked for further from spawn
 ./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each carries every block
-                        # of its design and has gone round its line and a crashed one is replaced, and exits
+                        # of its design and has gone round its line and a crashed one is replaced, writes a tour of
+                        # the trains for runTour, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the
                         # self test wrote, saving run/screenshots/tour-*.png, then quits
 ./gradlew runTour -PtourFile=<path>                 # another tour: lines of "name x y z yaw pitch"
+./gradlew runTour -PtourWorld=run/traintest/world -PtourFile=run/traintest/railgen-traintest/tour.txt
+                        # the trains of the train test: each at a platform from outside and inside, and running, then
+                        # every livery side by side
 ./gradlew runClient
 ./gradlew runClient -PquickPlay=<world>             # straight into a single player world in run/saves
 ./gradlew runClient -PquickPlay=<world> -PdevShots  # walks through the map and the commands, the commands and
