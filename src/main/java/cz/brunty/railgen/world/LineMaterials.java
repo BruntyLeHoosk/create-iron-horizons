@@ -25,6 +25,8 @@ final class LineMaterials {
 	static final BlockState AIR = Blocks.AIR.defaultBlockState();
 	static final BlockState BALLAST = Blocks.GRAVEL.defaultBlockState();
 	static final BlockState BED_SLAB = Blocks.ANDESITE_SLAB.defaultBlockState();
+	static final BlockState TUFF = Blocks.TUFF.defaultBlockState();
+	static final BlockState TUFF_SLAB = Blocks.TUFF_SLAB.defaultBlockState();
 	static final BlockState EARTH = Blocks.COARSE_DIRT.defaultBlockState();
 	static final BlockState DIRT = Blocks.DIRT.defaultBlockState();
 	static final BlockState PATH = Blocks.DIRT_PATH.defaultBlockState();
@@ -53,11 +55,6 @@ final class LineMaterials {
 	 */
 	record Stone(BlockState block, BlockState wall, BlockState slab, BlockState stairs, BlockState accent,
 		BlockState varied) {
-
-		/** The slab as it lies in the upper half of its block. */
-		BlockState topSlab() {
-			return slab.setValue(SlabBlock.TYPE, SlabType.TOP);
-		}
 	}
 
 	/** Timber of a stretch of line: a trestle and the fences along the line share it. */
@@ -204,18 +201,25 @@ final class LineMaterials {
 		};
 	}
 
-	static BlockState cess(Cover.Cess cess) {
+	/** The cess beside a bed of {@code ballast}: where it is of stone it is of the same stone. */
+	static BlockState cess(Cover.Cess cess, BlockState ballast) {
 		return switch (cess) {
 		case EARTH -> EARTH;
-		case GRAVEL -> BALLAST;
+		case GRAVEL -> ballast;
 		case PATH -> PATH;
 		};
+	}
+
+	static BlockState ballast(Tones tones) {
+		return tones.ballast() == Tones.Ballast.TUFF ? TUFF : BALLAST;
 	}
 
 	/** The slab that raises a bed of {@code bed} half a block under a climbing track, or null for no such bed. */
 	static BlockState slabOn(BlockState bed, Stone stone, Timber timber) {
 		if (bed == BALLAST)
 			return BED_SLAB;
+		if (bed == TUFF)
+			return TUFF_SLAB;
 		if (bed == stone.block())
 			return stone.slab();
 		if (bed == DECK || bed == DECK_EDGE)

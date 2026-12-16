@@ -3,11 +3,12 @@ package cz.brunty.railgen.world;
 import cz.brunty.railgen.world.StationStyles.Climate;
 
 /**
- * The masonry and the timber of a stretch of line, chosen from the land it runs through: sandstone in deserts, red
- * stone in badlands, mossy stone under dark trees and in swamps, deepslate and spruce in the snow. The path's seed
- * chooses among the few that suit a climate, so neighbouring lines differ and a line keeps its character.
+ * The masonry, the timber and the ballast of a stretch of line, chosen from the land it runs through: sandstone in
+ * deserts, red stone in badlands, mossy stone under dark trees and in swamps, deepslate and spruce on a bed of dark
+ * tuff in the snow. The path's seed chooses among the few that suit a climate, so neighbouring lines differ and a
+ * line keeps its character.
  */
-record Tones(Masonry masonry, Wood wood) {
+record Tones(Masonry masonry, Wood wood, Ballast ballast) {
 
 	/** A family of masonry blocks: bricks with their wall, slab and stairs, an accent and a variation. */
 	enum Masonry {
@@ -17,10 +18,18 @@ record Tones(Masonry masonry, Wood wood) {
 
 	enum Wood { OAK, SPRUCE, BIRCH, JUNGLE, ACACIA, DARK_OAK, MANGROVE, CHERRY }
 
+	/** What the track is bedded in: gravel, as in the stations, or crushed tuff where snow lies. */
+	enum Ballast { GRAVEL, TUFF }
+
 	static Tones of(Climate climate, int seed) {
 		Masonry[] masonry = masonry(climate);
 		Wood[] wood = wood(climate);
-		return new Tones(masonry[Math.floorMod(seed >> 4, masonry.length)], wood[Math.floorMod(seed >> 12, wood.length)]);
+		return new Tones(masonry[Math.floorMod(seed >> 4, masonry.length)], wood[Math.floorMod(seed >> 12, wood.length)],
+			ballast(climate));
+	}
+
+	static Ballast ballast(Climate climate) {
+		return climate == Climate.SNOWY || climate == Climate.MOUNTAIN ? Ballast.TUFF : Ballast.GRAVEL;
 	}
 
 	static Masonry[] masonry(Climate climate) {

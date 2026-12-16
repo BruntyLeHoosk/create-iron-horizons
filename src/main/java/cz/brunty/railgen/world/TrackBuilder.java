@@ -84,6 +84,7 @@ final class TrackBuilder {
 
 	final ChunkWriter out;
 	final List<PathModel> paths;
+	private final int yards;
 	private final Structures.Biomes biomes;
 	private final Bridges bridges = new Bridges(this);
 	private final Tunnels tunnels = new Tunnels(this);
@@ -117,9 +118,11 @@ final class TrackBuilder {
 	final boolean[] lava = new boolean[GRID * GRID];
 	private final LongArrayList felled = new LongArrayList();
 
-	TrackBuilder(ChunkWriter out, List<PathModel> paths, Structures.Biomes biomes) {
+	/** The first {@code yards} of the paths are those of stations, whose track lies in gravel like their yards. */
+	TrackBuilder(ChunkWriter out, List<PathModel> paths, int yards, Structures.Biomes biomes) {
 		this.out = out;
 		this.paths = paths;
+		this.yards = yards;
 		this.biomes = biomes;
 		this.pathDist = new double[paths.size()][GRID * GRID];
 		this.pathPoint = new double[paths.size()][GRID * GRID][];
@@ -475,11 +478,11 @@ final class TrackBuilder {
 		for (int yy = ground[i] + 1; yy < level; yy++)
 			carry(i, x, yy, z, stone.block());
 		if (d <= GAUGE) {
-			carry(i, x, level, z, LineMaterials.BALLAST);
+			carry(i, x, level, z, ballast(i));
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 			return;
 		}
-		carry(i, x, level, z, LineMaterials.cess(Cover.cess(x, z, snow[i])));
+		carry(i, x, level, z, LineMaterials.cess(Cover.cess(x, z, snow[i]), ballast(i)));
 		snow(i, x, level, z);
 	}
 
@@ -490,6 +493,14 @@ final class TrackBuilder {
 
 	LineMaterials.Timber timber(int i) {
 		return LineMaterials.timber(tones[i]);
+	}
+
+	/**
+	 * What the track of a column is bedded in: the ballast of the land, and gravel in stations and on the first and
+	 * the last stretch of a line, which meet them.
+	 */
+	BlockState ballast(int i) {
+		return owner[i] < yards || path(i).outer(stretch[i]) ? LineMaterials.BALLAST : LineMaterials.ballast(tones[i]);
 	}
 
 	/** The path a column is nearest to. */
@@ -512,7 +523,7 @@ final class TrackBuilder {
 		carry(i, x, y - 3, z, stone.block());
 		carry(i, x, y - 2, z, stone.block());
 		if (dist[i] <= GAUGE) {
-			carry(i, x, y - 1, z, LineMaterials.BALLAST);
+			carry(i, x, y - 1, z, ballast(i));
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 		} else {
 			carry(i, x, y - 1, z, stone.block());

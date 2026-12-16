@@ -7,7 +7,9 @@ import java.util.Map;
 import cz.brunty.railgen.world.LineMaterials.Stone;
 import cz.brunty.railgen.world.LineMaterials.Timber;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.material.Fluids;
 
 /**
@@ -75,7 +77,7 @@ final class Bridges {
 		if (solid || kind == Crossing.Kind.SLAB || kind == Crossing.Kind.VIADUCT || kind == Crossing.Kind.ARCHES) {
 			b.carry(i, x, y - 2, z, m.block());
 			boolean bedded = d <= TrackBuilder.GAUGE && b.out.get(x, y - 2, z) == m.block();
-			b.carry(i, x, y - 1, z, bedded ? LineMaterials.BALLAST : d <= TrackBuilder.GAUGE ? m.block() : m.accent());
+			b.carry(i, x, y - 1, z, bedded ? b.ballast(i) : d <= TrackBuilder.GAUGE ? m.block() : m.accent());
 		} else if (kind == Crossing.Kind.TRESTLE) {
 			Timber w = b.timber(i);
 			Direction.Axis along = b.axisAlong(i);
@@ -94,7 +96,8 @@ final class Bridges {
 
 	/**
 	 * The railing of the bridge's kind, and in its place a masonry pillar where the bridge ends and over the piers of
-	 * a viaduct; lanterns stand on the pillars and on the railing over the piers of the other kinds.
+	 * a viaduct; lanterns stand on the pillars and on the railing over the piers of the other kinds. Off the axes the
+	 * posts of a wall would stand in a zigzag, each one a corner, so a masonry parapet is of whole blocks there.
 	 */
 	private void railing(int i, int x, int y, int z, Crossing crossing) {
 		double a = b.arc[i];
@@ -109,6 +112,10 @@ final class Bridges {
 				b.out.set(x, y + 1, z, LineMaterials.LAMP_STANDING);
 			return;
 		}
+		if (masonry && b.axisAlong(i) == null && b.clear(i, y, y, 0.5)) {
+			b.out.set(x, y, z, b.stone(i).block());
+			return;
+		}
 		BlockState rail = masonry ? b.stone(i).wall()
 			: crossing.kind == Crossing.Kind.TRESTLE ? b.timber(i).fence() : LineMaterials.BARS;
 		b.out.setConnected(x, y, z, rail);
@@ -119,7 +126,7 @@ final class Bridges {
 	/**
 	 * A viaduct: piers down to the ground and arches between them, low ones or round ones. Each arch is laid out
 	 * from the lowest track of its span, so it is whole where the track climbs over it, and its ring is drawn in the
-	 * accent of the masonry.
+	 * accent of the masonry. Along an axis a stair under the ring rounds every step the ring takes down to a pier.
 	 */
 	private void arches(int i, int x, int y, int z, Crossing crossing) {
 		if (b.ground[i] == TrackBuilder.NONE)
@@ -130,10 +137,23 @@ final class Bridges {
 			fill(i, x, y - 3, z, false);
 			return;
 		}
-		int crown = level(i, crossing, crossing.spanAt(a)) - (round ? 3 : 2);
-		int bottom = crown - crossing.soffit(a, round ? 0 : RISE);
+		int span = crossing.spanAt(a);
+		int rise = round ? 0 : RISE;
+		int bottom = level(i, crossing, span) - Crossing.crown(crossing.kind) - crossing.soffit(a, rise);
 		for (int yy = y - 3; yy >= Math.max(bottom, b.ground[i] + 1); yy--)
 			b.carry(i, x, yy, z, yy == bottom ? b.stone(i).accent() : b.masonry(i, x, yy, z));
+		Direction.Axis along = b.axisAlong(i);
+		if (along == null || bottom - 1 <= b.ground[i] || !b.out.get(x, bottom - 1, z).isAir())
+			return;
+		boolean onwards = a >= (crossing.pier(span) + crossing.pier(span + 1)) / 2;
+		double beside = onwards ? a + 1 : a - 1;
+		if (crossing.pierAt(beside, crossing.kind.pier) || crossing.soffit(beside, rise) == crossing.soffit(a, rise))
+			return;
+		double heading = along == Direction.Axis.X ? b.point[i][4] : b.point[i][5];
+		Direction pier = Direction.fromAxisAndDirection(along,
+			heading > 0 == onwards ? Direction.AxisDirection.POSITIVE : Direction.AxisDirection.NEGATIVE);
+		b.carry(i, x, bottom - 1, z, b.stone(i).stairs().setValue(StairBlock.FACING, pier).setValue(StairBlock.HALF,
+			Half.TOP));
 	}
 
 	/** The level of the lowest track of a span, from the plan, so every chunk lays the arch out alike. */
@@ -228,16 +248,16 @@ final class Bridges {
 
 	/**
 	 * The sides and the top of a through truss, from its first post to its last: a bottom, a middle and a top chord
-	 * of girders along each side, a post every panel, and a girder across the track over every pair of posts, above
-	 * the loading gauge.
+	 * of girders along each side, a post every panel, and a girder across the track from every post to the one
+	 * opposite, level with the top chords and above the loading gauge.
 	 */
 	private void truss(int i, int x, int y, int z, Crossing crossing) {
 		Direction.Axis along = b.axisAlong(i);
 		boolean post = crossing.post(b.arc[i], b.slice[i]);
 		BlockState brace = LineMaterials.girder(TrackBuilder.across(along), false);
-		if (!b.railing(i, y + CHORD + 1)) {
+		if (!b.railing(i, y + CHORD)) {
 			if (post)
-				b.out.setConnected(x, y + CHORD + 1, z, brace);
+				b.out.setConnected(x, y + CHORD, z, brace);
 			return;
 		}
 		for (int yy = y; yy < y + CHORD; yy++)
@@ -246,8 +266,6 @@ final class Bridges {
 			else if (yy == y || yy == y + CHORD / 2)
 				b.out.setConnected(x, yy, z, LineMaterials.girder(along, false));
 		b.out.setConnected(x, y + CHORD, z, LineMaterials.girder(along, false));
-		if (post)
-			b.out.setConnected(x, y + CHORD + 1, z, brace);
 	}
 
 	/**

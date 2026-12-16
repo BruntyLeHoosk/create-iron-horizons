@@ -60,13 +60,14 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 		for (HubPlan hub : nearby.hubs())
 			for (Layout layout : hub.paths())
 				addIfNear(paths, layout, chunk);
+		int yards = paths.size();
 		for (Route route : nearby.routes())
 			addIfNear(paths, route.layout(), chunk);
 
 		ChunkWriter out = new ChunkWriter(level, chunk);
 		Structures.Biomes biomes = Structures.biomes(server);
 		TrackBuilder.Graph graph = paths.isEmpty() ? TrackBuilder.Graph.EMPTY
-			: new TrackBuilder(out, paths, biomes).build(buildings(nearby));
+			: new TrackBuilder(out, paths, yards, biomes).build(buildings(nearby));
 
 		List<RailChunkData.Station> stations = new ArrayList<>();
 		for (HubPlan hubPlan : nearby.hubs())

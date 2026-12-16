@@ -34,14 +34,16 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
     viaduct of low arches over a narrow river or a long shallow valley, round arches on tall piers over a deep one,
     a deck on girder towers over wide water and gorges, and a through truss where the track crosses wide water
     straight and level. Piers stand at equal distances between the two abutments, arches are whole where the track
-    climbs over them, railings end in lit pillars, and bridges with only a short stretch of ground between them are
-    built as one.
+    climbs over them, and a span too low for an arch over dry ground is built as a wall. Railings end in lit
+    pillars, bridges with only a short stretch of ground between them are built as one, and a bridge that reaches
+    the end of its line is of masonry, like the bridge of the line that runs on from there.
   - **Tunnels** are vaulted and lined, with a rib every eight blocks and lanterns at every second rib; each mouth
     has a portal with a headwall, pilasters and wing walls. Where a tunnel crosses a cave its lining stays closed
     and its ribs stand on the cave's floor.
   - **Materials** follow the land: sandstone and acacia in deserts, red sandstone in badlands, mossy stone and dark
     oak under dark forests and in swamps, deepslate and spruce in the snow, brick, andesite and oak elsewhere. A
-    bridge or a tunnel is of one masonry and one timber from end to end.
+    bridge or a tunnel is of one masonry and one timber from end to end. The track lies in gravel, and in dark tuff
+    through snow and mountains, away from the stations.
   - Water and lava the works would let out are walled off, and trees along the line are felled.
 - **Along the line**: lamp posts every 48 blocks, mile posts, a signal post before each station, and fences where
   the line runs level through grass; lineman's huts, signal cabins and tool sheds in the style of the biome they

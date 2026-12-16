@@ -26,6 +26,10 @@ class TonesTest {
 		assertEquals(List.of(Wood.SPRUCE), List.of(Tones.wood(Climate.SNOWY)));
 		assertEquals(List.of(Wood.DARK_OAK), List.of(Tones.wood(Climate.SPOOKY)));
 		assertEquals(List.of(Wood.ACACIA), List.of(Tones.wood(Climate.DESERT)));
+		assertEquals(Tones.Ballast.TUFF, Tones.ballast(Climate.SNOWY));
+		assertEquals(Tones.Ballast.TUFF, Tones.of(Climate.MOUNTAIN, 5).ballast());
+		assertEquals(Tones.Ballast.GRAVEL, Tones.ballast(Climate.DESERT));
+		assertEquals(Tones.Ballast.GRAVEL, Tones.of(Climate.TEMPERATE, 5).ballast());
 		Set<Masonry> warm = EnumSet.of(Masonry.SANDSTONE, Masonry.RED_SANDSTONE, Masonry.LIMESTONE, Masonry.OCHRUM,
 			Masonry.CRIMSITE, Masonry.GRANITE);
 		for (Climate climate : new Climate[] { Climate.DESERT, Climate.BADLANDS })

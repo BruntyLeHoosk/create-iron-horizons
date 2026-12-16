@@ -60,6 +60,11 @@ final class Crossing {
 	static final int ABUTMENT = 2;
 	/** The panels of a truss, from post to post. */
 	static final int PANEL = 4;
+	/**
+	 * An arch whose crown would stand lower than this over dry ground under the middle of its span is not opened: the
+	 * span is built as a wall, since a slot is all that would show of it. Over water even a slot stays open.
+	 */
+	static final int OPENING = 2;
 
 	final Kind kind;
 	final double from;
@@ -68,14 +73,16 @@ final class Crossing {
 	private final double[] piers;
 	/** Stretches of ground inside the bridge, as pairs of arc lengths: the deck lies on solid masonry there. */
 	private final double[] solid;
+	/** The spans of a viaduct that are built as a wall, the ground under them being too high for an arch. */
+	private final boolean[] walled;
 	/** Whether the track keeps to one line along x or z all the way across. */
 	final boolean straight;
-	/** Whether the bridge begins, or ends, where its path does: the track runs on over a bridge of the next path. */
+	/** Whether the bridge begins, or ends, where its path does: the next path may run on over a bridge of its own. */
 	final boolean joinedFrom;
 	final boolean joinedTo;
 
-	private Crossing(Kind kind, double from, double to, double[] solid, boolean straight, boolean joinedFrom,
-		boolean joinedTo) {
+	private Crossing(Kind kind, double from, double to, double[] solid, Heights heights, boolean straight,
+		boolean joinedFrom, boolean joinedTo) {
 		this.kind = kind;
 		this.from = from;
 		this.to = to;
@@ -92,13 +99,26 @@ final class Crossing {
 			double along = structure * k / spans;
 			piers[k] = first + (kind == Kind.TRUSS ? PANEL * Math.round(along / PANEL) : along);
 		}
+		walled = new boolean[spans];
+		if (kind == Kind.VIADUCT || kind == Kind.ARCHES)
+			for (int k = 0; k < spans; k++) {
+				double middle = (piers[k] + piers[k + 1]) / 2;
+				double third = (piers[k + 1] - piers[k]) / 6;
+				walled[k] = !heights.wet(piers[k], piers[k + 1])
+					&& heights.room(middle - third, middle + third) < crown(kind) + OPENING;
+			}
+	}
+
+	/** How far below the bottom of the track the crown of an arch of a kind lies, its ring included. */
+	static int crown(Kind kind) {
+		return kind == Kind.ARCHES ? 3 : 2;
 	}
 
 	/**
 	 * The kind of bridge for a gap: from its length, the greatest height of the track over the ground or the bed of
 	 * the water, the depth of the water, and whether the track runs straight along an axis and level. The seed only
-	 * chooses where two kinds fit alike. A bridge {@code joined} to the bridge of another path at an end of its own
-	 * is of masonry whatever it crosses, as that one is, so the two meet as one.
+	 * chooses where two kinds fit alike. A bridge {@code joined} to the next path, at an end of its own, is of masonry
+	 * whatever it crosses, as a bridge of that path is there, so the two meet as one.
 	 */
 	static Kind kind(double length, double height, int water, boolean straight, boolean level, boolean joined,
 		int seed) {
@@ -160,7 +180,7 @@ final class Crossing {
 					last += 2;
 				}
 				Crossing crossing = new Crossing(kind, runs.get(first).from(), runs.get(last).to(),
-					solid.stream().mapToDouble(Double::doubleValue).toArray(), straight, first == 0,
+					solid.stream().mapToDouble(Double::doubleValue).toArray(), heights, straight, first == 0,
 					last == runs.size() - 1);
 				for (int k = first; k <= last; k++)
 					crossings.set(k, crossing);
@@ -171,15 +191,43 @@ final class Crossing {
 		return crossings;
 	}
 
-	/** The height of the bottom of the track along a path. */
+	/** The height of the bottom of the track along a path, and of the planned surface under it. */
 	interface Heights {
 
 		int lowest(double from, double to);
 
 		int highest(double from, double to);
 
-		static Heights of(DoubleUnaryOperator height) {
+		/** The least number of rows open between the surface and the bottom of the track, between two arc lengths. */
+		int room(double from, double to);
+
+		/** Whether water lies under the track anywhere between two arc lengths. */
+		boolean wet(double from, double to);
+
+		/**
+		 * From the height of the track, of the first air over the ground or the water, and the depth of the water, by
+		 * arc length.
+		 */
+		static Heights of(DoubleUnaryOperator height, DoubleUnaryOperator surface, DoubleUnaryOperator water) {
 			return new Heights() {
+
+				@Override
+				public boolean wet(double from, double to) {
+					for (double at = from; at < to + 1; at++)
+						if (water.applyAsDouble(Math.min(at, to)) > 0)
+							return true;
+					return false;
+				}
+
+				@Override
+				public int room(double from, double to) {
+					double room = Double.MAX_VALUE;
+					for (double at = from; at < to + 1; at++) {
+						double arc = Math.min(at, to);
+						room = Math.min(room, Math.floor(height.applyAsDouble(arc) + 1e-4) - surface.applyAsDouble(arc));
+					}
+					return (int) Math.floor(room);
+				}
 
 				@Override
 				public int lowest(double from, double to) {
@@ -202,10 +250,6 @@ final class Crossing {
 
 	private static boolean gap(Earthworks.Run run) {
 		return run.works() == Earthworks.Works.GROUND && run.length() < GAP;
-	}
-
-	double length() {
-		return to - from;
 	}
 
 	int spans() {
@@ -252,9 +296,12 @@ final class Crossing {
 		return distance >= -slice / 2 && distance < slice / 2;
 	}
 
-	/** Whether the deck at an arc length lies on an abutment or on ground inside the bridge. */
+	/**
+	 * Whether the deck at an arc length lies on an abutment, on ground inside the bridge, or on a span built as a
+	 * wall.
+	 */
 	boolean solid(double arc) {
-		if (arc < from + ABUTMENT || arc >= to - ABUTMENT)
+		if (arc < from + ABUTMENT || arc >= to - ABUTMENT || walled[spanAt(arc)])
 			return true;
 		for (int k = 0; k < solid.length; k += 2)
 			if (arc >= solid[k] - ABUTMENT && arc < solid[k + 1] + ABUTMENT)
@@ -262,15 +309,12 @@ final class Crossing {
 		return false;
 	}
 
-	/**
-	 * Whether an arc length lies in the outermost slice of columns of the bridge, where its railings end; they do not
-	 * end where the bridge runs on into the next path's.
-	 */
+	/** Whether an arc length lies in the outermost slice of columns of the bridge, where its railings end. */
 	boolean end(double arc, double slice) {
-		return !joinedFrom && arc < from + slice || !joinedTo && arc >= to - slice;
+		return arc < from + slice || arc >= to - slice;
 	}
 
-	/** Whether the bridge runs on into the bridge of another path at either end. */
+	/** Whether the bridge reaches an end of its path, where the next path may run on over a bridge of its own. */
 	boolean joined() {
 		return joinedFrom || joinedTo;
 	}

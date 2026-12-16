@@ -137,7 +137,8 @@ public final class PathModel {
 		}
 
 		planned = layout.hasGround();
-		heights = Crossing.Heights.of(layout::height);
+		heights = planned ? Crossing.Heights.of(layout::height, layout.ground()::surface, layout.ground()::water)
+			: Crossing.Heights.of(layout::height, at -> Double.NEGATIVE_INFINITY, at -> 0);
 		List<Earthworks.Run> runs = layout.runs();
 		List<Crossing> crossings = Crossing.along(runs, heights, style);
 		for (int k = 0; k < runs.size(); k++) {
@@ -161,7 +162,9 @@ public final class PathModel {
 
 	private void addStretch(Earthworks.Works works, double from, double to, Crossing crossing, double biomeAt) {
 		double[] s = sampleAt(biomeAt);
-		int y = (int) Math.floor(Double.isNaN(s[6]) ? s[1] : s[6]);
+		// the track is as high for the next path where the two meet; the surface each plans under it may differ
+		boolean atTrack = Double.isNaN(s[6]) || crossing != null && crossing.joined();
+		int y = (int) Math.floor(atTrack ? s[1] : s[6]);
 		stretches.add(new Stretch(stretches.size(), works, from, to, crossing, (int) Math.floor(s[0]), y,
 			(int) Math.floor(s[2])));
 	}
@@ -233,6 +236,11 @@ public final class PathModel {
 			&& stretches.get(stretch.index + 1).crossing != null)
 			return stretches.get(stretch.index + 1);
 		return null;
+	}
+
+	/** Whether a stretch is the first or the last of the path, where it meets a station or the next path. */
+	boolean outer(Stretch stretch) {
+		return stretch.index == 0 || stretch.index == stretches.size() - 1;
 	}
 
 	/** The stretches of the path in words, for the log: what each bridge was built as and where it lies. */

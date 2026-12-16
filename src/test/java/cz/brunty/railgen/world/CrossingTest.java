@@ -17,7 +17,7 @@ import cz.brunty.railgen.world.Crossing.Kind;
 
 class CrossingTest {
 
-	private static final Crossing.Heights LEVEL = Crossing.Heights.of(at -> 70);
+	private static final Crossing.Heights LEVEL = Crossing.Heights.of(at -> 70, at -> 40, at -> 0);
 
 	private static Run ground(double from, double to, double cover) {
 		return new Run(Works.GROUND, from, to, 0, 0, cover, true);
@@ -48,7 +48,7 @@ class CrossingTest {
 	}
 
 	@Test
-	void aBridgeThatRunsOnIntoTheNextPathIsOfMasonryAndItsRailingsDoNotEndThere() {
+	void aBridgeAtAnEndOfItsPathIsOfMasonryToMeetTheNextPathsBridge() {
 		assertEquals(Kind.VIADUCT, Crossing.kind(60, 12, 6, true, true, true, 0));
 		assertEquals(Kind.ARCHES, Crossing.kind(60, 30, 0, true, true, true, 0));
 		assertEquals(Kind.SLAB, Crossing.kind(9, 4, 2, true, true, true, 0));
@@ -57,15 +57,36 @@ class CrossingTest {
 		Crossing first = crossings.get(0);
 		assertEquals(Kind.VIADUCT, first.kind);
 		assertTrue(first.joined());
-		assertFalse(first.end(0, 1), "the railing runs on");
+		assertTrue(first.end(0, 1), "a pillar stands where the paths meet, whatever the next path is built as");
 		assertTrue(first.end(59, 1));
 		assertTrue(first.solid(0), "a pier stands where the two bridges meet");
 		assertEquals(Kind.TRUSS, crossings.get(2).kind);
 		assertFalse(crossings.get(2).joined());
 		Crossing last = crossings.get(4);
 		assertEquals(Kind.VIADUCT, last.kind);
-		assertTrue(last.end(400, 1));
-		assertFalse(last.end(459, 1));
+		assertTrue(last.joined());
+	}
+
+	@Test
+	void aSpanTooLowForAnArchIsBuiltAsAWall() {
+		// the ground stands three rows under the track up to arc 136 and falls away beyond
+		Crossing.Heights heights = Crossing.Heights.of(at -> 70, at -> at < 136 ? 67 : 50, at -> 0);
+		Crossing crossing = Crossing.along(List.of(ground(0, 100, 0), bridge(100, 190, 20, 0), ground(190, 240, 0)),
+			heights, 1).get(1);
+		assertEquals(Kind.ARCHES, crossing.kind);
+		assertEquals(5, crossing.spans());
+		assertTrue(crossing.solid(109), "the first span");
+		assertTrue(crossing.solid(127), "the second span");
+		assertFalse(crossing.solid(145), "an arch where the valley is deep");
+		assertFalse(crossing.solid(181));
+		assertEquals(3, heights.room(100, 130));
+		assertEquals(3, heights.room(130, 140));
+		assertEquals(20, heights.room(136, 190));
+		Crossing.Heights wet = Crossing.Heights.of(at -> 70, at -> 67, at -> at >= 120 && at < 130 ? 2 : 0);
+		Crossing river = Crossing.along(List.of(ground(0, 100, 0), bridge(100, 190, 20, 0), ground(190, 240, 0)), wet, 1)
+			.get(1);
+		assertTrue(river.solid(109));
+		assertFalse(river.solid(127), "water runs through the second span");
 	}
 
 	@Test
@@ -214,7 +235,7 @@ class CrossingTest {
 
 	@Test
 	void theLevelOfASpanIsItsLowestTrack() {
-		Crossing.Heights ramp = Crossing.Heights.of(at -> 70 + Math.max(0, Math.min(4, (at - 20) / 5)));
+		Crossing.Heights ramp = Crossing.Heights.of(at -> 70 + Math.max(0, Math.min(4, (at - 20) / 5)), at -> 40, at -> 0);
 		assertEquals(70, ramp.lowest(0, 20));
 		assertEquals(70, ramp.lowest(18, 36));
 		assertEquals(73, ramp.highest(18, 36));

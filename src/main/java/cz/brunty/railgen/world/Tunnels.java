@@ -57,7 +57,7 @@ final class Tunnels {
 			int crown = Math.max(d <= TrackBuilder.GAUGE ? y + TrackBuilder.TUNNEL_CLEARANCE
 				: y + TrackBuilder.TUNNEL_CLEARANCE - 1, b.gaugeTop(i));
 			b.carry(i, x, y - 1, z, d <= TrackBuilder.CORE && ChunkWriter.isGround(b.out.get(x, y - 2, z))
-				? LineMaterials.BALLAST : m.block());
+				? b.ballast(i) : m.block());
 			for (int yy = Math.min(y, b.gaugeFloor(i)); yy <= crown; yy++)
 				if (!b.out.get(x, yy, z).isAir())
 					b.out.set(x, yy, z, LineMaterials.AIR);
