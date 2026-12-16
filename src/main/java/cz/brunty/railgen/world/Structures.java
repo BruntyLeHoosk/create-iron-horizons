@@ -462,6 +462,8 @@ public final class Structures extends Builder {
 	 * offsets from the middle of the shed, every {@code bay} blocks.
 	 */
 	private void trainShed(int x0, int x1, Shed shed, int[] columnRows, int bay) {
+		if (!out.overlaps(x0, shed.z0(), x1, shed.z1()))
+			return;
 		BlockState glass = Materials.state("create:framed_glass", Blocks.GLASS);
 		for (int z = shed.z0(); z <= shed.z1(); z++) {
 			int top = shed.top(z);

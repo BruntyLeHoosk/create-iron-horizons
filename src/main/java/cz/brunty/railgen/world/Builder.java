@@ -395,6 +395,8 @@ abstract class Builder {
 	 * doors are cut in afterwards.
 	 */
 	void facade(int x0, int x1, int y, int y1, int z0, int z1, int bay, int... bands) {
+		if (!out.overlaps(x0, z0, x1, z1))
+			return;
 		int mid = (x0 + x1) / 2;
 		boolean tall = y1 - y >= 4;
 		for (int x = x0; x <= x1; x++)
