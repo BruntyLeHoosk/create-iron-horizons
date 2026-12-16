@@ -10,6 +10,7 @@ import com.simibubi.create.content.trains.track.TrackMaterial;
 import com.simibubi.create.content.trains.track.TrackShape;
 
 import cz.brunty.railgen.plan.Dir;
+import cz.brunty.railgen.plan.Earthworks;
 import cz.brunty.railgen.plan.Layout;
 import net.createmod.catnip.data.Couple;
 import net.minecraft.core.BlockPos;
@@ -35,6 +36,11 @@ public final class PathModel {
 	private final int style;
 	private final Map<Long, List<Integer>> samplesByChunk = new HashMap<>();
 	private final Map<Long, List<Integer>> blocksByChunk = new HashMap<>();
+	private final List<Stretch> stretches = new ArrayList<>();
+	private final boolean planned;
+	private final Crossing.Heights heights;
+	/** Ground is built in pieces no longer than this, each in the materials of the land around it. */
+	private static final int PIECE = 192;
 
 	public static PathModel of(Layout layout) {
 		return layout.attachment(() -> new PathModel(layout));
@@ -94,20 +100,22 @@ public final class PathModel {
 			blockArc[i + 1] = arc;
 		}
 
-		// planned terrain along the centre line, so a whole cross-section is built the same way in every chunk
+		// the plan's arc length and its terrain along the centre line, so a whole cross-section is built the same way
+		// in every chunk
 		int seg = 0;
 		for (double[] sample : samples) {
-			if (!layout.hasGround() || lb.size() < 2) {
-				sample[6] = Double.NaN;
+			if (lb.size() < 2)
 				continue;
-			}
 			while (seg < lb.size() - 2 && blockArc[seg + 1] < sample[3])
 				seg++;
 			double span = Math.max(1e-9, blockArc[seg + 1] - blockArc[seg]);
 			double f = Math.max(0, Math.min(1, (sample[3] - blockArc[seg]) / span));
 			double at = layout.arc(seg) + (layout.arc(seg + 1) - layout.arc(seg)) * f;
-			sample[6] = layout.ground().surface(at);
-			sample[7] = layout.ground().water(at);
+			sample[8] = at;
+			if (layout.hasGround()) {
+				sample[6] = layout.ground().surface(at);
+				sample[7] = layout.ground().water(at);
+			}
 		}
 
 		for (int i = 0; i < samples.size(); i++) {
@@ -126,11 +134,139 @@ public final class PathModel {
 			blocks.add(new TrackBlock(pos, shape(b.dir()), List.copyOf(owned.get(i)), tilts[i]));
 			blocksByChunk.computeIfAbsent(ChunkPos.asLong(b.x() >> 4, b.z() >> 4), k -> new ArrayList<>()).add(i);
 		}
+
+		planned = layout.hasGround();
+		heights = Crossing.Heights.of(layout::height);
+		List<Earthworks.Run> runs = layout.runs();
+		List<Crossing> crossings = Crossing.along(runs, heights, style);
+		for (int k = 0; k < runs.size(); k++) {
+			Earthworks.Run run = runs.get(k);
+			Crossing crossing = crossings.get(k);
+			if (crossing != null) {
+				if (stretches.isEmpty() || stretches.getLast().crossing != crossing)
+					addStretch(Earthworks.Works.BRIDGE, crossing.from, crossing.to, crossing, crossing.from);
+				continue;
+			}
+			int pieces = run.works() == Earthworks.Works.GROUND ? Math.max(1, (int) Math.ceil(run.length() / PIECE)) : 1;
+			for (int piece = 0; piece < pieces; piece++) {
+				double from = run.from() + run.length() * piece / pieces;
+				double to = run.from() + run.length() * (piece + 1) / pieces;
+				addStretch(run.works(), from, to, null, (from + to) / 2);
+			}
+		}
+	}
+
+	private void addStretch(Earthworks.Works works, double from, double to, Crossing crossing, double biomeAt) {
+		double[] s = sampleAt(biomeAt);
+		int y = (int) Math.floor(Double.isNaN(s[6]) ? s[1] : s[6]);
+		stretches.add(new Stretch(stretches.size(), works, from, to, crossing, (int) Math.floor(s[0]), y,
+			(int) Math.floor(s[2])));
+	}
+
+	/**
+	 * A stretch of the path that is built in one way and of one set of materials: a bridge with the ground inside
+	 * it, a tunnel, or a piece of the line on the ground.
+	 */
+	static final class Stretch {
+
+		final int index;
+		final Earthworks.Works works;
+		final double from;
+		final double to;
+		/** The bridge, or null on the ground and in a tunnel. */
+		final Crossing crossing;
+		private final int x;
+		private final int y;
+		private final int z;
+		private volatile Tones tones;
+
+		private Stretch(int index, Earthworks.Works works, double from, double to, Crossing crossing, int x, int y, int z) {
+			this.index = index;
+			this.works = works;
+			this.from = from;
+			this.to = to;
+			this.crossing = crossing;
+			this.x = x;
+			this.y = y;
+			this.z = z;
+		}
+
+		/**
+		 * The materials of the stretch, from the biome the generator puts at one point of it: a bridge takes the bank
+		 * it starts from, the others their middle, at the surface. Every chunk finds the same.
+		 */
+		Tones tones(Structures.Biomes biomes, int seed) {
+			Tones known = tones;
+			if (known == null)
+				tones = known = Tones.of(StationStyles.Climate.of(biomes.at(x, y, z)), seed);
+			return known;
+		}
+	}
+
+	/** The stretch an arc length of the plan lies in; one beyond an end of the path belongs to the stretch there. */
+	Stretch stretchAt(double arc) {
+		int lo = 0;
+		int hi = stretches.size() - 1;
+		while (lo < hi) {
+			int mid = (lo + hi + 1) >>> 1;
+			if (stretches.get(mid).from <= arc)
+				lo = mid;
+			else
+				hi = mid - 1;
+		}
+		return stretches.get(lo);
+	}
+
+	/**
+	 * The bridge beside a stretch of ground that ends within {@code reach} of an arc length: its abutment's wing walls
+	 * stand there. Null where there is none.
+	 */
+	Stretch bridgeBeside(Stretch stretch, double arc, double reach) {
+		if (arc - stretch.from < reach && stretch.index > 0 && stretches.get(stretch.index - 1).crossing != null)
+			return stretches.get(stretch.index - 1);
+		if (stretch.to - arc <= reach && stretch.index < stretches.size() - 1
+			&& stretches.get(stretch.index + 1).crossing != null)
+			return stretches.get(stretch.index + 1);
+		return null;
+	}
+
+	/** The length of the path as the plan measures it. */
+	double length() {
+		return samples.getLast()[8];
+	}
+
+	/** Whether the path carries planned terrain, by which its bridges and tunnels are laid out. */
+	public boolean planned() {
+		return planned;
+	}
+
+	/** The height of the bottom of the track between arc lengths of the plan. */
+	Crossing.Heights heights() {
+		return heights;
+	}
+
+	/** How the track is carried at a point of the centre line: on the ground wherever the plan knows no terrain. */
+	public Earthworks.Works works(double[] sample) {
+		return stretchAt(sample[8]).works;
+	}
+
+	/** The point of the centre line nearest to an arc length of the plan. */
+	public double[] sampleAt(double arc) {
+		int lo = 0;
+		int hi = samples.size() - 1;
+		while (lo < hi) {
+			int mid = (lo + hi) >>> 1;
+			if (samples.get(mid)[8] < arc)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+		return samples.get(lo);
 	}
 
 	private void addSample(Vec3 p, double arc) {
 		int index = samples.size();
-		samples.add(new double[] { p.x, p.y, p.z, arc, 0, 0, Double.NaN, 0 });
+		samples.add(new double[] { p.x, p.y, p.z, arc, 0, 0, Double.NaN, 0, 0 });
 		// a sample belongs to every chunk that measures a column from it
 		for (int cx = Grading.firstChunk(p.x); cx <= Grading.lastChunk(p.x); cx++)
 			for (int cz = Grading.firstChunk(p.z); cz <= Grading.lastChunk(p.z); cz++)
@@ -163,7 +299,7 @@ public final class PathModel {
 		return samples.size();
 	}
 
-	/** Seed of this path's building style: bridge type, masonry, tunnel lighting. */
+	/** Seed of this path's building style: it chooses among the bridges and materials that suit a place alike. */
 	public int style() {
 		return style;
 	}
@@ -175,8 +311,9 @@ public final class PathModel {
 	}
 
 	/**
-	 * {x, y, z, arc length, tangent x, tangent z, planned surface, planned water depth} of a centre-line point; y is
-	 * the bottom of the track; the planned surface is NaN when the layout carries no terrain.
+	 * {x, y, z, arc length, tangent x, tangent z, planned surface, planned water depth, arc length in the plan} of a
+	 * centre-line point; y is the bottom of the track; the planned surface is NaN when the layout carries no terrain.
+	 * The plan measures a ramp as long as it is flat, and its runs of bridge and tunnel lie at its arc lengths.
 	 */
 	public double[] sample(int index) {
 		return samples.get(index);

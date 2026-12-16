@@ -3,6 +3,8 @@ package cz.brunty.railgen.world;
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.decoration.girder.GirderBlock;
 
+import java.util.Locale;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
@@ -37,23 +39,64 @@ final class LineMaterials {
 	static final BlockState DECK_EDGE = DECK_SLAB.setValue(SlabBlock.TYPE, SlabType.TOP);
 	static final BlockState BARS = Palette.state("create:andesite_bars", Blocks.IRON_BARS);
 	static final BlockState CASING = AllBlocks.ANDESITE_CASING.getDefaultState();
-	static final BlockState PLANKS = Blocks.SPRUCE_PLANKS.defaultBlockState();
-	static final BlockState PLANK_SLAB = Blocks.SPRUCE_SLAB.defaultBlockState();
-	static final BlockState TIMBER = Blocks.STRIPPED_SPRUCE_LOG.defaultBlockState()
-		.setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
-	static final BlockState FENCE = Blocks.SPRUCE_FENCE.defaultBlockState();
+	static final BlockState IRON = Palette.state("create:industrial_iron_block", Blocks.IRON_BLOCK);
 	static final BlockState LAMP = Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true);
+	static final BlockState LAMP_STANDING = Blocks.LANTERN.defaultBlockState();
+	static final BlockState SIGNAL = Blocks.WAXED_OXIDIZED_COPPER_BULB.defaultBlockState()
+		.setValue(BlockStateProperties.LIT, true);
+	static final BlockState SIGNAL_POST = Blocks.ANDESITE_WALL.defaultBlockState();
+	static final BlockState MILE_CAP = Blocks.SMOOTH_QUARTZ_SLAB.defaultBlockState();
 
-	/** Masonry of one route: its tunnels, viaducts and walls share it. */
-	record Stone(BlockState block, BlockState wall, BlockState slab) {}
+	/**
+	 * Masonry of a stretch of line: its tunnels, viaducts and walls share it. The accent draws arch rings and
+	 * copings, the varied block breaks up large faces.
+	 */
+	record Stone(BlockState block, BlockState wall, BlockState slab, BlockState stairs, BlockState accent,
+		BlockState varied) {
 
-	private static final Stone[] STONE = {
-		stone(0, Blocks.STONE_BRICK_SLAB.defaultBlockState()),
-		stone(1, Palette.state("create:cut_andesite_brick_slab", Blocks.STONE_BRICK_SLAB)),
-		stone(2, Palette.state("create:cut_deepslate_brick_slab", Blocks.DEEPSLATE_BRICK_SLAB)),
-		stone(3, Palette.state("create:cut_granite_brick_slab", Blocks.STONE_BRICK_SLAB)),
-		stone(4, Blocks.BRICK_SLAB.defaultBlockState()),
-		stone(5, Palette.state("create:cut_limestone_brick_slab", Blocks.SMOOTH_SANDSTONE_SLAB)) };
+		/** The slab as it lies in the upper half of its block. */
+		BlockState topSlab() {
+			return slab.setValue(SlabBlock.TYPE, SlabType.TOP);
+		}
+	}
+
+	/** Timber of a stretch of line: a trestle and the fences along the line share it. */
+	record Timber(BlockState planks, BlockState slab, BlockState log, BlockState fence) {
+
+		/** The log lying along a horizontal axis, or standing for null. */
+		BlockState beam(Direction.Axis axis) {
+			return log.setValue(RotatedPillarBlock.AXIS, axis == null ? Direction.Axis.Y : axis);
+		}
+	}
+
+	private static final Stone[] STONE = new Stone[Tones.Masonry.values().length];
+	private static final Timber[] TIMBER = new Timber[Tones.Wood.values().length];
+
+	static {
+		for (Tones.Masonry masonry : Tones.Masonry.values())
+			STONE[masonry.ordinal()] = switch (masonry) {
+			case STONE_BRICK -> vanilla("stone_brick", "stone_bricks", "chiseled_stone_bricks", "cracked_stone_bricks");
+			case MOSSY -> vanilla("mossy_stone_brick", "mossy_stone_bricks", "chiseled_stone_bricks", "stone_bricks");
+			case BRICK -> vanilla("brick", "bricks", "smooth_stone", "bricks");
+			case MUD -> vanilla("mud_brick", "mud_bricks", "packed_mud", "mud_bricks");
+			case SANDSTONE -> new Stone(Blocks.CUT_SANDSTONE.defaultBlockState(), Blocks.SANDSTONE_WALL.defaultBlockState(),
+				Blocks.CUT_SANDSTONE_SLAB.defaultBlockState(), Blocks.SANDSTONE_STAIRS.defaultBlockState(),
+				Blocks.CHISELED_SANDSTONE.defaultBlockState(), Blocks.SMOOTH_SANDSTONE.defaultBlockState());
+			case RED_SANDSTONE -> new Stone(Blocks.CUT_RED_SANDSTONE.defaultBlockState(),
+				Blocks.RED_SANDSTONE_WALL.defaultBlockState(), Blocks.CUT_RED_SANDSTONE_SLAB.defaultBlockState(),
+				Blocks.RED_SANDSTONE_STAIRS.defaultBlockState(), Blocks.CHISELED_RED_SANDSTONE.defaultBlockState(),
+				Blocks.SMOOTH_RED_SANDSTONE.defaultBlockState());
+			default -> cut(masonry.name().toLowerCase(Locale.ROOT));
+			};
+		for (Tones.Wood wood : Tones.Wood.values()) {
+			String name = "minecraft:" + wood.name().toLowerCase(Locale.ROOT);
+			TIMBER[wood.ordinal()] = new Timber(Palette.state(name + "_planks", Blocks.SPRUCE_PLANKS),
+				Palette.state(name + "_slab", Blocks.SPRUCE_SLAB),
+				Palette.state("minecraft:stripped_" + wood.name().toLowerCase(Locale.ROOT) + "_log",
+					Blocks.STRIPPED_SPRUCE_LOG),
+				Palette.state(name + "_fence", Blocks.SPRUCE_FENCE));
+		}
+	}
 
 	private static final BlockState[] GIRDER = new BlockState[6];
 
@@ -72,14 +115,32 @@ final class LineMaterials {
 
 	private LineMaterials() {}
 
-	private static Stone stone(int variant, BlockState slab) {
-		Palette.Masonry masonry = Palette.masonry(variant);
-		return new Stone(masonry.block(), masonry.wall(), slab);
+	/** A vanilla family named like its slab, with the full block, the accent and the varied block given by id. */
+	private static Stone vanilla(String name, String block, String accent, String varied) {
+		return new Stone(vanilla(block), vanilla(name + "_wall"), vanilla(name + "_slab"), vanilla(name + "_stairs"),
+			vanilla(accent), vanilla(varied));
 	}
 
-	/** The masonry of the route whose style seed is {@code style}. */
-	static Stone stone(int style) {
-		return STONE[Math.floorMod(style >> 4, STONE.length)];
+	private static BlockState vanilla(String id) {
+		return Palette.state("minecraft:" + id, Blocks.STONE_BRICKS);
+	}
+
+	/** One of Create's families of cut stone. */
+	private static Stone cut(String name) {
+		return new Stone(Palette.state("create:cut_" + name + "_bricks", Blocks.STONE_BRICKS),
+			Palette.state("create:cut_" + name + "_brick_wall", Blocks.STONE_BRICK_WALL),
+			Palette.state("create:cut_" + name + "_brick_slab", Blocks.STONE_BRICK_SLAB),
+			Palette.state("create:cut_" + name + "_brick_stairs", Blocks.STONE_BRICK_STAIRS),
+			Palette.state("create:polished_cut_" + name, Blocks.CHISELED_STONE_BRICKS),
+			Palette.state("create:small_" + name + "_bricks", Blocks.CRACKED_STONE_BRICKS));
+	}
+
+	static Stone stone(Tones tones) {
+		return STONE[tones.masonry().ordinal()];
+	}
+
+	static Timber timber(Tones tones) {
+		return TIMBER[tones.wood().ordinal()];
 	}
 
 	/** A Create girder along {@code axis}; one standing in water holds the water, so no dry hole is left around it. */
@@ -152,14 +213,14 @@ final class LineMaterials {
 	}
 
 	/** The slab that raises a bed of {@code bed} half a block under a climbing track, or null for no such bed. */
-	static BlockState slabOn(BlockState bed, Stone stone) {
+	static BlockState slabOn(BlockState bed, Stone stone, Timber timber) {
 		if (bed == BALLAST)
 			return BED_SLAB;
 		if (bed == stone.block())
 			return stone.slab();
 		if (bed == DECK || bed == DECK_EDGE)
 			return DECK_SLAB;
-		return bed == PLANKS ? PLANK_SLAB : null;
+		return bed == timber.planks() ? timber.slab() : null;
 	}
 
 	/** Whether a layer of snow stays on top of this block. */

@@ -64,7 +64,9 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 			addIfNear(paths, route.layout(), chunk);
 
 		ChunkWriter out = new ChunkWriter(level, chunk);
-		TrackBuilder.Graph graph = paths.isEmpty() ? TrackBuilder.Graph.EMPTY : new TrackBuilder(out, paths).build();
+		Structures.Biomes biomes = Structures.biomes(server);
+		TrackBuilder.Graph graph = paths.isEmpty() ? TrackBuilder.Graph.EMPTY
+			: new TrackBuilder(out, paths, biomes).build(buildings(nearby));
 
 		List<RailChunkData.Station> stations = new ArrayList<>();
 		for (HubPlan hubPlan : nearby.hubs())
@@ -81,7 +83,7 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 
 		// buildings are decoration; a failure there must not cost the track its connection to Create's graph
 		try {
-			Structures structures = new Structures(out, server.getSeed(), Structures.biomes(server), paths);
+			Structures structures = new Structures(out, server.getSeed(), biomes, paths);
 			for (HubPlan hubPlan : nearby.hubs())
 				structures.hub(hubPlan);
 			int midX = chunk.getMiddleBlockX();
@@ -105,6 +107,34 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 			LOGGER.error("Failed to build the railway buildings in chunk {}", chunk, e);
 		}
 		return true;
+	}
+
+	/** Room kept free of trackside furniture beside a building or a spur, and around a station. */
+	private static final int BESIDE = 4;
+	private static final int STATION = 12;
+
+	/** The boxes, as {x0, z0, x1, z1}, in which stations and the buildings along the routes stand. */
+	private static List<int[]> buildings(NetworkPlan.Nearby nearby) {
+		List<int[]> boxes = new ArrayList<>();
+		for (HubPlan hub : nearby.hubs())
+			for (Layout layout : hub.paths())
+				boxes.add(new int[] { layout.minX() - STATION, layout.minZ() - STATION, layout.maxX() + STATION,
+					layout.maxZ() + STATION });
+		for (Route route : nearby.routes()) {
+			for (Route.Hut hut : route.huts())
+				boxes.add(box(hut.x(), hut.z(), hut.x(), hut.z(), Route.Hut.HALF + BESIDE));
+			for (Route.Ruin ruin : route.ruins())
+				boxes.add(box(ruin.x(), ruin.z(), ruin.x(), ruin.z(), Math.max(ruin.halfAlong(), ruin.halfAcross()) + BESIDE));
+			for (Route.Spur spur : route.spurs())
+				boxes.add(box(spur.x(), spur.z(), spur.x() + spur.dir().dx * (spur.length() - 1),
+					spur.z() + spur.dir().dz * (spur.length() - 1), BESIDE + 2));
+		}
+		return boxes;
+	}
+
+	private static int[] box(int x0, int z0, int x1, int z1, int margin) {
+		return new int[] { Math.min(x0, x1) - margin, Math.min(z0, z1) - margin, Math.max(x0, x1) + margin,
+			Math.max(z0, z1) + margin };
 	}
 
 	private static void addIfNear(List<PathModel> paths, Layout layout, ChunkPos chunk) {
