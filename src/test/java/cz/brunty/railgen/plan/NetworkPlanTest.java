@@ -259,6 +259,66 @@ class NetworkPlanTest {
 		assertTrue(checked > 0, "no route on steep terrain");
 	}
 
+	@Test
+	void noRampIsSteeperThanTheGrade() {
+		NetworkPlan plan = new NetworkPlan(1L, new SyntheticTerrain(24), PlanRules.NEWEST);
+		int checked = 0;
+		for (int cx = -2; cx <= 1; cx++)
+			for (int cz = -2; cz <= 1; cz++)
+				for (Dir dir : new Dir[] { Dir.E, Dir.S }) {
+					Route route = plan.route(cx, cz, dir);
+					if (route == null)
+						continue;
+					checked++;
+					ProfileBuilderTest.assertWithinGrade(route.layout());
+				}
+		assertTrue(checked > 20, "only " + checked + " routes");
+	}
+
+	@Test
+	void aStraitOfTheWidestWaterALineMayCrossIsBridged() {
+		Terrain strait = new LakeTerrain(new int[] { 768, -4000, 767 + NetworkPlan.MAX_WATER_BLOCKS, 4000 });
+		NetworkPlan plan = new NetworkPlan(1L, strait, PlanRules.NEWEST);
+		assertNotNull(plan.route(0, 0, Dir.E), plan.attempt(0, 0, Dir.E).failure());
+	}
+
+	/** A station 140 blocks above the next is reached where the steep grade just fits the straight between them. */
+	@Test
+	void aPlateauIsClimbedByTheSteepGrade() {
+		Terrain plateau = new Terrain() {
+
+			@Override
+			public int surface(int x, int z) {
+				return x < 900 ? 70 : 210;
+			}
+
+			@Override
+			public int floor(int x, int z) {
+				return surface(x, z);
+			}
+
+			@Override
+			public int seaLevel() {
+				return 63;
+			}
+
+			@Override
+			public int minY() {
+				return -64;
+			}
+
+			@Override
+			public int maxY() {
+				return 320;
+			}
+		};
+		NetworkPlan plan = new NetworkPlan(1L, plateau, PlanRules.NEWEST);
+		Route route = plan.route(0, 0, Dir.E);
+		assertNotNull(route, plan.attempt(0, 0, Dir.E).failure());
+		assertEquals(140, plan.hub(1, 0).y() - plan.hub(0, 0).y());
+		ProfileBuilderTest.assertWithinGrade(route.layout());
+	}
+
 	/**
 	 * Paths of different routes must stay apart, except where a hub branch meets the main line it leaves from and
 	 * where a route meets the hub track at a port.

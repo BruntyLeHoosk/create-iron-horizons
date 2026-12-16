@@ -7,6 +7,10 @@ import java.util.List;
  * The terrain under a route before it has heights: the generator's columns along the centre line, on the straights
  * and along the curves alike. A column is sampled every {@link #SAMPLE_SPACING} blocks; where two samples disagree
  * about water the bank between them is searched for, so the water ends within a block of where the section says.
+ * Between two dry samples on low ground one more column is looked at, for water narrower than the spacing.
+ *
+ * <p>It is also the one measure of the open water a way crosses: the search judges the ways it finds by it, and a
+ * route is given up for it.
  */
 final class LongSection {
 
@@ -18,6 +22,11 @@ final class LongSection {
 	static final int HIGH_BRIDGE_CLEARANCE = 8;
 	/** Water up to this many blocks across keeps the low clearance; beyond it the deck rises a block per 8 blocks. */
 	static final double NARROW_WATER = 16;
+	/**
+	 * Water lies at sea level, so between two dry samples it hides only where the ground comes down to it: the gap
+	 * is looked into where either sample is no higher above the sea than this, as the banks of a river are.
+	 */
+	static final int LOW_BANK = 3;
 
 	/** Arc length of every point of the section: each block of a straight, and a point a block along the curves. */
 	final double[] arc;
@@ -32,6 +41,8 @@ final class LongSection {
 	final GroundLine ground;
 	/** Blocks of the route that lie over water. */
 	final int waterBlocks;
+	/** Blocks of the widest water the route crosses in one go. */
+	final int widestWater;
 
 	/**
 	 * @param nodes the route's blocks: every block of its straights and both ends of its curves
@@ -70,46 +81,59 @@ final class LongSection {
 		int points = count[0];
 		arc = Arrays.copyOf(arcs, points);
 
+		int low = terrain.terrain().seaLevel() + LOW_BANK;
 		int[][] column = new int[points][];
-		int sampled = 0;
 		int previous = -1;
 		double next = 0;
 		for (int p = 0; p < points; p++) {
 			if (arc[p] < next && p != points - 1)
 				continue;
 			column[p] = terrain.column(x[p], z[p]);
-			sampled++;
-			// between a wet sample and a dry one, the bank is narrowed down to two neighbouring points
-			int near = previous;
-			int far = p;
-			while (near >= 0 && wet(column[near]) != wet(column[far]) && far - near > 1) {
-				int middle = (near + far) >>> 1;
+			if (previous >= 0 && wet(column[previous]) != wet(column[p]))
+				bank(column, x, z, previous, p, terrain);
+			else if (previous >= 0 && !wet(column[p]) && p - previous > 1 && Math.min(column[previous][0],
+				column[p][0]) <= low) {
+				int middle = (previous + p) >>> 1;
 				column[middle] = terrain.column(x[middle], z[middle]);
-				sampled++;
-				if (wet(column[middle]) == wet(column[near]))
-					near = middle;
-				else
-					far = middle;
+				if (wet(column[middle])) {
+					bank(column, x, z, previous, middle, terrain);
+					bank(column, x, z, middle, p, terrain);
+				}
 			}
 			previous = p;
 			next = arc[p] + SAMPLE_SPACING;
 		}
+		int sampled = 0;
+		for (int p = 0; p < points; p++)
+			if (column[p] != null)
+				sampled++;
 		double[] sampleArc = new double[sampled];
 		int[] sampleSurface = new int[sampled];
 		int[] sampleDepth = new int[sampled];
+		// a bank lies half way between the wet sample and the dry one next to it
 		double water = 0;
+		double crossing = 0;
+		double widest = 0;
 		for (int p = 0, k = 0; p < points; p++) {
 			if (column[p] == null)
 				continue;
 			sampleArc[k] = arc[p];
 			sampleSurface[k] = column[p][0];
 			sampleDepth[k] = column[p][0] - column[p][1];
-			if (k > 0 && Math.max(sampleDepth[k - 1], sampleDepth[k]) > 0)
-				water += sampleArc[k] - sampleArc[k - 1];
+			if (k > 0) {
+				int wet = (sampleDepth[k - 1] > 0 ? 1 : 0) + (sampleDepth[k] > 0 ? 1 : 0);
+				double over = (sampleArc[k] - sampleArc[k - 1]) * wet / 2;
+				water += over;
+				crossing = wet == 0 ? 0 : crossing + over;
+				widest = Math.max(widest, crossing);
+				if (sampleDepth[k] == 0)
+					crossing = 0;
+			}
 			k++;
 		}
 		ground = new GroundLine(sampleArc, sampleSurface, sampleDepth);
 		waterBlocks = (int) Math.round(water);
+		widestWater = (int) Math.round(widest);
 
 		surface = new double[points];
 		depth = new int[points];
@@ -141,6 +165,18 @@ final class LongSection {
 
 	private static boolean wet(int[] column) {
 		return column[0] > column[1];
+	}
+
+	/** Narrows the bank between a wet sample and a dry one, {@code near} and {@code far}, down to neighbouring points. */
+	private static void bank(int[][] column, int[] x, int[] z, int near, int far, TerrainCache terrain) {
+		while (far - near > 1) {
+			int middle = (near + far) >>> 1;
+			column[middle] = terrain.column(x[middle], z[middle]);
+			if (wet(column[middle]) == wet(column[near]))
+				near = middle;
+			else
+				far = middle;
+		}
 	}
 
 	/** Track height above water {@code span} blocks across: low over brooks, a proper bridge over rivers and lakes. */

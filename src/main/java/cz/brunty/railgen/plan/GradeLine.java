@@ -14,6 +14,11 @@ final class GradeLine {
 
 	/** Stations stand this far apart along a straight. */
 	static final double STATION_SPACING = 17;
+	/**
+	 * Stations of a line that has to climb as steeply as the track can stand this far apart: over 25 blocks either
+	 * grade rises by whole height steps, where a shorter piece would have to leave a part of a step unused.
+	 */
+	static final double STEEP_SPACING = 25;
 	/** Heights are planned in steps of this. */
 	static final double HEIGHT_STEP = 0.5;
 	/** The smallest change of grade: one step of height more or less from one station to the next. */
@@ -61,12 +66,13 @@ final class GradeLine {
 	 * The planned height at every node of a route from {@code startY} to {@code endY}, or null if the grade limit
 	 * cannot join the two.
 	 *
-	 * @param planar how each node joins the next: neighbouring blocks or a curve
-	 * @param arc    arc length of each node
-	 * @param grade  the steepest the track can climb from each node to the next
+	 * @param planar  how each node joins the next: neighbouring blocks or a curve
+	 * @param arc     arc length of each node
+	 * @param grade   the steepest the track can climb from each node to the next
+	 * @param spacing how far apart stations stand along a straight
 	 */
-	static double[] plan(LongSection section, List<Layout.Link> planar, double[] arc, double[] grade, int startY,
-		int endY, Terrain terrain) {
+	static double[] plan(LongSection section, List<Layout.Link> planar, double[] arc, double[] grade, double spacing,
+		int startY, int endY, Terrain terrain) {
 		int n = arc.length;
 		int[] station = new int[n];
 		// the ends of a straight and of a curve lie at whole heights, as the blocks of the track there will
@@ -76,10 +82,11 @@ final class GradeLine {
 		for (int i = 0; i < n - 1;) {
 			int b = i + 1;
 			if (planar.get(i) == Layout.Link.ADJ) {
-				while (b < n - 1 && planar.get(b) == Layout.Link.ADJ)
+				// a straight is cut where it begins and ends to climb
+				while (b < n - 1 && planar.get(b) == Layout.Link.ADJ && grade[b] == grade[i])
 					b++;
-				// a straight that can climb is cut into pieces; one too short for a ramp joins the piece before it
-				int piece = (int) Math.round(STATION_SPACING / (arc[i + 1] - arc[i]));
+				// what can climb is cut into pieces; one too short for a ramp joins the piece before it
+				int piece = (int) Math.round(spacing / (arc[i + 1] - arc[i]));
 				for (int s = i + piece; grade[i] > 0 && b - s >= Layout.rampLength(1); s += piece)
 					station[stations++] = s;
 			}
