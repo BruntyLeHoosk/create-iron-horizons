@@ -2,6 +2,7 @@ package cz.brunty.railgen.world;
 
 import cz.brunty.railgen.plan.Dir;
 import cz.brunty.railgen.plan.Route;
+import cz.brunty.railgen.world.StationStyle.Roof;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.AnvilBlock;
 import net.minecraft.world.level.block.Blocks;
@@ -20,6 +21,15 @@ final class Trackside extends Builder {
 
 	/** Salts of the choices for a building along a route. */
 	private static final int KIND = 21, ROOF = 22, CORNER = 23;
+	/** How far from the centre of a hut site the eaves of its building reach, a block out of the walls. */
+	private static final int EAVES = Route.Hut.HALF + 1;
+	/** How far in front of a signal cabin's centre its signal post stands, a block out of the front wall. */
+	private static final int SIGNAL = Route.Hut.HALF + 1;
+	/**
+	 * The furthest from the centre of a hut site its building places a block, in any direction: the lamp on the front
+	 * of a signal cabin's post; everything else stays under the eaves.
+	 */
+	static final int REACH = Math.max(EAVES, SIGNAL + 1);
 
 	/** What stands on a hut site, from its position. */
 	private enum Kind {
@@ -73,8 +83,7 @@ final class Trackside extends Builder {
 		case CABIN -> cabin(f, y);
 		case SHED -> shed(f, y);
 		}
-		lots.snow(hut.x() - Route.Hut.HALF - 1, hut.z() - Route.Hut.HALF - 1, hut.x() + Route.Hut.HALF + 1,
-			hut.z() + Route.Hut.HALF + 1);
+		lots.snow(hut.x() - EAVES, hut.z() - EAVES, hut.x() + EAVES, hut.z() + EAVES);
 	}
 
 	/** Walls of the 5 by 5 footprint from y to {@code top}: a plinth course, corner posts, a door towards the track. */
@@ -90,8 +99,7 @@ final class Trackside extends Builder {
 
 	/** A pitched roof over the footprint with eaves a block out, from {@code y}; returns its ridge's height. */
 	private int roof(Frame f, int y, BlockState gableFill) {
-		int x0 = Math.min(f.x(-3, -3), f.x(3, 3)), x1 = Math.max(f.x(-3, -3), f.x(3, 3));
-		int z0 = Math.min(f.z(-3, -3), f.z(3, 3)), z1 = Math.max(f.z(-3, -3), f.z(3, 3));
+		int x0 = f.x - EAVES, x1 = f.x + EAVES, z0 = f.z - EAVES, z1 = f.z + EAVES;
 		gable(x0, x1, z0, z1, y, st.roof(), gableFill);
 		return y + gableRise(x0, x1, z0, z1);
 	}
@@ -149,9 +157,9 @@ final class Trackside extends Builder {
 		// the signal post at the corner towards the track, its lamp lit towards the line
 		int u = hash(f.x, y, f.z, CORNER) < 0.5 ? -2 : 2;
 		for (int yy = y; yy <= y + 4; yy++)
-			put(f.x(u, 3), yy, f.z(u, 3), st.wood().fence().defaultBlockState());
-		put(f.x(u, 3), y + 5, f.z(u, 3), st.paint().concrete());
-		put(f.x(u, 4), y + 5, f.z(u, 4), Blocks.REDSTONE_WALL_TORCH.defaultBlockState().setValue(
+			put(f.x(u, SIGNAL), yy, f.z(u, SIGNAL), st.wood().fence().defaultBlockState());
+		put(f.x(u, SIGNAL), y + 5, f.z(u, SIGNAL), st.paint().concrete());
+		put(f.x(u, SIGNAL + 1), y + 5, f.z(u, SIGNAL + 1), Blocks.REDSTONE_WALL_TORCH.defaultBlockState().setValue(
 			RedstoneWallTorchBlock.FACING, f.facing()));
 	}
 
@@ -165,10 +173,11 @@ final class Trackside extends Builder {
 				for (int yy = y; yy <= y + 2; yy++)
 					put(f.x(u, v), yy, f.z(u, v), post ? log(st.wood().strippedLog()) : back || side ? planks : AIR);
 			}
-		for (int u = -3; u <= 3; u++)
-			for (int v = -3; v <= 3; v++)
-				put(f.x(u, v), v < 0 ? y + 4 : y + 3, f.z(u, v), v == 0 ? tile(st.roof(), f.facing().getOpposite())
-					: slab(st.roof().slab()));
+		Direction ascent = f.facing().getOpposite();
+		for (int u = -EAVES; u <= EAVES; u++)
+			for (int v = -EAVES; v <= EAVES; v++)
+				put(f.x(u, v), v < 0 ? y + 4 : y + 3, f.z(u, v), v != 0 ? slab(st.roof().slab()) : u == 0 ? overLantern(
+					st.roof(), ascent) : tile(st.roof(), ascent));
 		for (int u = -2; u <= 2; u++)
 			put(f.x(u, -2), y + 3, f.z(u, -2), planks);
 		put(f.x(-1, -1), y, f.z(-1, -1), Blocks.GRINDSTONE.defaultBlockState().setValue(GrindstoneBlock.FACE,
@@ -179,6 +188,15 @@ final class Trackside extends Builder {
 		for (int yy = y; yy <= y + 1; yy++)
 			put(f.x(0, -1), yy, f.z(0, -1), log(st.wood().log(), f.across().getAxis()));
 		lantern(f.x(0, 0), y + 2, f.z(0, 0));
+	}
+
+	/**
+	 * The roof over the middle of a tool shed, where its lantern hangs: the roof's tile, or a whole block of the roof
+	 * where the tile's underside gives the lantern no hold, as stairs laid upside down for snow do.
+	 */
+	static BlockState overLantern(Roof roof, Direction ascent) {
+		BlockState tile = tile(roof, ascent);
+		return holdsLantern(tile) ? tile : roof.block();
 	}
 
 	/**
@@ -226,7 +244,7 @@ final class Trackside extends Builder {
 		chest(f.x(0, -(c - 1)), y, f.z(0, -(c - 1)), f.facing(), ABANDONED_LOOT);
 		if (ruin.large())
 			for (int u = -a + 2; u <= a - 2; u += 2)
-				barrel(f.x(u, -(c - 2)), y, f.z(u, -(c - 2)), ABANDONED_LOOT);
+				barrel(f.x(u, -(c - 2)), y, f.z(u, -(c - 2)));
 		else
 			// a beam that came down lies across the floor
 			for (int u = -1; u <= 1; u++)
