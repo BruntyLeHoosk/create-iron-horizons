@@ -60,8 +60,9 @@ public final class TrainShots {
 			held = train.id;
 		}
 		Consist consist = consist(entry, train);
-		Vec3 eye = at(train, consist, view[0], view[1], view[2]);
-		Vec3 look = at(train, consist, view[3], view[4], view[5]).subtract(eye);
+		boolean fromRear = moving ? train.speed < 0 : rearAtStation(train);
+		Vec3 eye = at(train, consist, fromRear, view[0], view[1], view[2]);
+		Vec3 look = at(train, consist, fromRear, view[3], view[4], view[5]).subtract(eye);
 		float yaw = (float) Math.toDegrees(Math.atan2(-look.x, look.z));
 		float pitch = (float) Math.toDegrees(-Math.atan2(look.y, Math.hypot(look.x, look.z)));
 		player.teleportTo(level, eye.x, eye.y - player.getEyeHeight(), eye.z, yaw, pitch);
@@ -72,19 +73,32 @@ public final class TrainShots {
 		return entry.colossus() ? Consist.colossus(train.carriages.size() - 2) : Consist.regional();
 	}
 
+	/** Whether the train stands with its rear end at its station, having come in backwards. */
+	private static boolean rearAtStation(Train train) {
+		Vec3 station = Vec3.atCenterOf(train.getCurrentStation().getBlockEntityPos());
+		Vec3 front = train.carriages.getFirst().getLeadingPoint().getPosition(train.graph);
+		Vec3 rear = train.carriages.getLast().getTrailingPoint().getPosition(train.graph);
+		return rear.distanceToSqr(station) < front.distanceToSqr(station);
+	}
+
 	/**
-	 * Where the middle of the design's block {@code a}, lifted by {@code h} from the rail and moved {@code s} to the
-	 * right, is in the world: along the carriage it belongs to, which stands as its own wheels do.
+	 * Where the middle of the design's block {@code a}, {@code h} above the bottom of the track and {@code s} to the
+	 * right, is in the world: along the carriage it belongs to, which stands as its own wheels do. {@code fromRear}:
+	 * counted from the rear end of the train instead, which is the mirror image of its front.
 	 */
-	private static Vec3 at(Train train, Consist consist, double a, double h, double s) {
+	private static Vec3 at(Train train, Consist consist, boolean fromRear, double a, double h, double s) {
+		if (fromRear) {
+			a = consist.front() + consist.end() - a;
+			s = -s;
+		}
 		int car = 0;
 		while (car < consist.cars().size() - 1 && a > consist.cars().get(car).to() + 0.5)
 			car++;
 		Vec3 leading = train.carriages.get(car).getLeadingPoint().getPosition(train.graph);
 		Vec3 trailing = train.carriages.get(car).getTrailingPoint().getPosition(train.graph);
 		Vec3 along = trailing.subtract(leading).normalize();
-		// the leading wheels turn a block ahead of the middle of their bogey
-		return leading.add(along.scale(a - consist.cars().get(car).bogeyA() + 1)).add(0, h, 0).add(-along.z * s, 0,
+		// the leading wheels turn a block ahead of the middle of their bogey, a block above the bottom of the track
+		return leading.add(along.scale(a - consist.cars().get(car).bogeyA() + 1)).add(0, h - 1, 0).add(-along.z * s, 0,
 			along.x * s);
 	}
 
@@ -106,12 +120,13 @@ public final class TrainShots {
 			Consist consist = consist(e, train);
 			String name = e.colossus() ? "colossus" : "regional-" + e.number();
 			int end = consist.end();
-			double middle = (consist.front() + end) / 2.0;
-			double away = consist.overall() / 2.0 / 1.2 + 6;
+			// the side of the first cars: from far enough to see a whole Colossus, something stands in the way
+			double middle = consist.front() + Math.min(consist.overall(), 44) / 2.0;
+			double away = 24;
 			for (int side = -1; side <= 1; side += 2) {
 				String which = side < 0 ? "-left" : "-right";
 				stop(lines, name + "-front" + which, e, -8, 4.2, side * 6, 4, 2.8, 0);
-				stop(lines, name + "-side" + which, e, middle, 5, side * away, middle, 2.5, 0);
+				stop(lines, name + "-side" + which, e, middle, 7, side * away, middle, 2.5, 0);
 				stop(lines, name + "-doors" + which, e, -3, 3.2, side * 4.5, 14, 2.5, side * 1.5);
 			}
 			stop(lines, name + "-rear", e, end + 8, 4.2, 6, end - 4, 2.8, 0);
