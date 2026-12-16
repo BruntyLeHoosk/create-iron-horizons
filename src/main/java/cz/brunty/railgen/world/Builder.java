@@ -36,6 +36,7 @@ import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
 import net.minecraft.world.level.block.BannerBlock;
 import net.minecraft.world.level.block.BarrelBlock;
@@ -50,6 +51,7 @@ import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.SupportType;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.TransparentBlock;
 import net.minecraft.world.level.block.VineBlock;
@@ -393,6 +395,8 @@ abstract class Builder {
 	 * doors are cut in afterwards.
 	 */
 	void facade(int x0, int x1, int y, int y1, int z0, int z1, int bay, int... bands) {
+		if (!out.overlaps(x0, z0, x1, z1))
+			return;
 		int mid = (x0 + x1) / 2;
 		boolean tall = y1 - y >= 4;
 		for (int x = x0; x <= x1; x++)
@@ -1054,14 +1058,24 @@ abstract class Builder {
 			put(x, y, z, Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING, true));
 	}
 
+	/** Whether a lantern can hang under the block: its underside holds the lantern's middle. */
+	static boolean holdsLantern(BlockState above) {
+		return above.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.DOWN, SupportType.CENTER);
+	}
+
 	void chest(int x, int y, int z, Direction facing, ResourceLocation loot) {
 		out.set(x, y, z, Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, facing));
 		lootTag(x, y, z, "minecraft:chest", loot);
 	}
 
 	void barrel(int x, int y, int z, ResourceLocation loot) {
-		out.set(x, y, z, Blocks.BARREL.defaultBlockState().setValue(BarrelBlock.FACING, Direction.UP));
+		barrel(x, y, z);
 		lootTag(x, y, z, "minecraft:barrel", loot);
+	}
+
+	/** An empty barrel, for stock that is only for show. */
+	void barrel(int x, int y, int z) {
+		out.set(x, y, z, Blocks.BARREL.defaultBlockState().setValue(BarrelBlock.FACING, Direction.UP));
 	}
 
 	private void lootTag(int x, int y, int z, String type, ResourceLocation loot) {
@@ -1095,10 +1109,13 @@ abstract class Builder {
 					out.set(x, floor + 1, z, pick(x, floor, z, 62, rubble));
 					if (keep < 0.5 && chance(x, floor, z, 63, 0.3) && isFree(x, floor + 2, z))
 						out.set(x, floor + 2, z, slab(st.walls().step()));
-				} else if (keep < 1 && !dry && chance(x, floor, z, 64, 0.35))
-					out.set(x, floor + 1, z, (chance(x, floor, z, 65, 0.6) ? Blocks.MOSS_CARPET : Blocks.SHORT_GRASS)
-						.defaultBlockState());
-				else if (inside && keep >= 1 && (x == x0 + 1 || x == x1 - 1) && (z == z0 + 1 || z == z1 - 1))
+				} else if (keep < 1 && !dry && chance(x, floor, z, 64, 0.35)) {
+					BlockState weed = (chance(x, floor, z, 65, 0.6) ? Blocks.MOSS_CARPET : Blocks.SHORT_GRASS)
+						.defaultBlockState();
+					// moss grows on any floor, grass only on soil
+					if (weed.canSurvive(out.level, new BlockPos(x, floor + 1, z)))
+						out.set(x, floor + 1, z, weed);
+				} else if (inside && keep >= 1 && (x == x0 + 1 || x == x1 - 1) && (z == z0 + 1 || z == z1 - 1))
 					out.set(x, top - 1 > floor + 1 && isFree(x, top - 1, z) ? top - 1 : floor + 1, z, Blocks.COBWEB
 						.defaultBlockState());
 			}

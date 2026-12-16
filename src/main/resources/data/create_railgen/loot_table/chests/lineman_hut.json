@@ -4,51 +4,25 @@
     {
       "rolls": {
         "type": "minecraft:uniform",
-        "min": 2,
-        "max": 5
+        "min": 1,
+        "max": 3
       },
       "entries": [
         {
-          "type": "minecraft:item",
-          "name": "create:track",
-          "weight": 18,
-          "functions": [
-            {
-              "function": "minecraft:set_count",
-              "count": {
-                "type": "minecraft:uniform",
-                "min": 4,
-                "max": 12
-              }
-            }
-          ]
+          "type": "minecraft:empty",
+          "weight": 15
         },
         {
           "type": "minecraft:item",
-          "name": "create:andesite_alloy",
+          "name": "create:track",
           "weight": 14,
           "functions": [
             {
               "function": "minecraft:set_count",
               "count": {
                 "type": "minecraft:uniform",
-                "min": 1,
-                "max": 6
-              }
-            }
-          ]
-        },
-        {
-          "type": "minecraft:item",
-          "name": "minecraft:iron_nugget",
-          "weight": 12,
-          "functions": [
-            {
-              "function": "minecraft:set_count",
-              "count": {
-                "type": "minecraft:uniform",
                 "min": 2,
-                "max": 9
+                "max": 6
               }
             }
           ]
@@ -62,8 +36,8 @@
               "function": "minecraft:set_count",
               "count": {
                 "type": "minecraft:uniform",
-                "min": 4,
-                "max": 12
+                "min": 2,
+                "max": 6
               }
             }
           ]
@@ -78,15 +52,15 @@
               "count": {
                 "type": "minecraft:uniform",
                 "min": 1,
-                "max": 3
+                "max": 2
               }
             }
           ]
         },
         {
           "type": "minecraft:item",
-          "name": "minecraft:cooked_beef",
-          "weight": 6,
+          "name": "create:andesite_alloy",
+          "weight": 10,
           "functions": [
             {
               "function": "minecraft:set_count",
@@ -100,33 +74,23 @@
         },
         {
           "type": "minecraft:item",
-          "name": "minecraft:iron_shovel",
-          "weight": 4
+          "name": "minecraft:iron_nugget",
+          "weight": 10,
+          "functions": [
+            {
+              "function": "minecraft:set_count",
+              "count": {
+                "type": "minecraft:uniform",
+                "min": 1,
+                "max": 5
+              }
+            }
+          ]
         },
         {
           "type": "minecraft:item",
-          "name": "minecraft:iron_pickaxe",
-          "weight": 3
-        },
-        {
-          "type": "minecraft:item",
-          "name": "create:wrench",
-          "weight": 2
-        },
-        {
-          "type": "minecraft:item",
-          "name": "create:goggles",
-          "weight": 2
-        },
-        {
-          "type": "minecraft:item",
-          "name": "create:super_glue",
-          "weight": 2
-        },
-        {
-          "type": "minecraft:item",
-          "name": "create:railway_casing",
-          "weight": 3,
+          "name": "minecraft:cooked_beef",
+          "weight": 5,
           "functions": [
             {
               "function": "minecraft:set_count",
@@ -141,17 +105,37 @@
         {
           "type": "minecraft:item",
           "name": "minecraft:lantern",
-          "weight": 6,
-          "functions": [
-            {
-              "function": "minecraft:set_count",
-              "count": {
-                "type": "minecraft:uniform",
-                "min": 1,
-                "max": 2
-              }
-            }
-          ]
+          "weight": 4
+        },
+        {
+          "type": "minecraft:item",
+          "name": "create:railway_casing",
+          "weight": 2
+        },
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:iron_shovel",
+          "weight": 2
+        },
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:iron_pickaxe",
+          "weight": 1
+        },
+        {
+          "type": "minecraft:item",
+          "name": "create:wrench",
+          "weight": 1
+        },
+        {
+          "type": "minecraft:item",
+          "name": "create:goggles",
+          "weight": 1
+        },
+        {
+          "type": "minecraft:item",
+          "name": "create:super_glue",
+          "weight": 1
         }
       ]
     }
