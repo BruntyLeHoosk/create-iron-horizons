@@ -90,8 +90,7 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 			int midZ = chunk.getMiddleBlockZ();
 			for (Route route : nearby.routes()) {
 				for (Route.Hut hut : route.huts())
-					// the rain barrel stands a block in front of the hut
-					if (near(hut.x(), hut.z(), hut.x(), hut.z(), Route.Hut.HALF + 1, midX, midZ))
+					if (near(hut.x(), hut.z(), hut.x(), hut.z(), Trackside.REACH, midX, midZ))
 						structures.hut(hut);
 				for (Route.Ruin ruin : route.ruins())
 					if (near(ruin.x(), ruin.z(), ruin.x(), ruin.z(), ruin.halfAlong() + 1, midX, midZ))
