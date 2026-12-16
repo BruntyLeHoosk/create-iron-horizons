@@ -19,7 +19,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * Camera stops at the network's trains for the screenshot tour, written by the train test: a line
@@ -61,11 +64,47 @@ public final class TrainShots {
 		}
 		Consist consist = consist(entry, train);
 		boolean fromRear = moving ? train.speed < 0 : rearAtStation(train);
-		Vec3 eye = at(train, consist, fromRear, view[0], view[1], view[2]);
-		Vec3 look = at(train, consist, fromRear, view[3], view[4], view[5]).subtract(eye);
+		double[] clear = clearView(level, train, consist, fromRear, view);
+		Vec3 eye = at(train, consist, fromRear, clear[0], clear[1], clear[2]);
+		Vec3 look = at(train, consist, fromRear, clear[3], clear[4], clear[5]).subtract(eye);
 		float yaw = (float) Math.toDegrees(Math.atan2(-look.x, look.z));
 		float pitch = (float) Math.toDegrees(-Math.atan2(look.y, Math.hypot(look.x, look.z)));
 		player.teleportTo(level, eye.x, eye.y - player.getEyeHeight(), eye.z, yaw, pitch);
+		return true;
+	}
+
+	/**
+	 * The view itself if nothing of the world stands between its camera and the train, else the first of its
+	 * variations that sees the train: from the other side, from higher up, from nearer. A camera inside the train
+	 * stays where it is.
+	 */
+	private static double[] clearView(ServerLevel level, Train train, Consist consist, boolean fromRear, double[] view) {
+		if (Math.abs(view[2]) < 1.5)
+			return view;
+		for (double lift : new double[] { 0, 3, 6, 10 })
+			for (double near : new double[] { 1, 0.7, 0.5 })
+				for (int side = 1; side >= -1; side -= 2) {
+					double[] v = { view[0], view[1] + lift, Math.max(3.5, Math.abs(view[2]) * near) * Math.signum(view[2])
+						* side, view[3], view[4], view[5] * side };
+					if (sees(level, train, consist, fromRear, v))
+						return v;
+				}
+		return view;
+	}
+
+	/** Whether the camera stands in the open and sees the train's side at its target and six blocks either way. */
+	private static boolean sees(ServerLevel level, Train train, Consist consist, boolean fromRear, double[] v) {
+		Vec3 eye = at(train, consist, fromRear, v[0], v[1], v[2]);
+		if (!level.getBlockState(BlockPos.containing(eye)).isAir())
+			return false;
+		double side = Math.signum(v[2]) * 1.6;
+		for (int along = -6; along <= 6; along += 6) {
+			double a = Math.clamp(v[3] + along, consist.front(), consist.end());
+			Vec3 target = at(train, consist, fromRear, a, 3.5, side);
+			if (level.clip(new ClipContext(eye, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE,
+				CollisionContext.empty())).getType() != HitResult.Type.MISS)
+				return false;
+		}
 		return true;
 	}
 
@@ -132,8 +171,8 @@ public final class TrainShots {
 			stop(lines, name + "-rear", e, end + 8, 4.2, 6, end - 4, 2.8, 0);
 			stop(lines, name + "-roof", e, -6, 11, 5, 8, 4, 0);
 			if (e.colossus()) {
-				stop(lines, name + "-cab", e, 3.6, 4.62, 0, -6, 4.2, 0);
-				stop(lines, name + "-engine", e, 10.5, 3.62, 0, 3, 3.6, 0);
+				stop(lines, name + "-cab", e, 5.4, 4.62, 0, -6, 4.2, 0);
+				stop(lines, name + "-engine", e, 10.5, 3.62, 0, 4, 3.8, 0);
 				stop(lines, name + "-coach", e, 23.5, 3.62, 0, 13, 3.3, 0);
 				Consist.Car lounge = consist.cars().stream().filter(c -> c.kind() == Consist.Kind.LOUNGE).findFirst()
 					.orElseThrow();
