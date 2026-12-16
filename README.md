@@ -156,6 +156,7 @@ distances in the overworld.
 ./gradlew runServer     # dedicated server in run/server
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
+./gradlew runSelftest -PselftestAt=1412,-417   # tests the station nearest to that point instead of to spawn
 ./gradlew runSelftest -PselftestMode=crash    # ends like a crash: chunks saved, Create's graph not, and every second station
                                               # of a chunk left out of its records as version 0.1.0 did; run runSelftest
                                               # again on that world

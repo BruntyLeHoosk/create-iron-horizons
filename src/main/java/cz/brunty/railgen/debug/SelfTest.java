@@ -131,10 +131,21 @@ public final class SelfTest {
 			return;
 		}
 		NetworkPlan plan = Plans.get(level);
-		BlockPos spawn = level.getSharedSpawnPos();
-		say(source, "Self test: planning the network near spawn");
+		BlockPos spawn = around(level);
+		say(source, "Self test: planning the network near " + spawn.getX() + ", " + spawn.getZ());
 		active = new SelfTest(level, source, CompletableFuture.supplyAsync(() -> plan(plan, spawn),
 			Util.backgroundExecutor()), repair);
+	}
+
+	/** The spawn, or the point given as {@code -Drailgen.selftest.at=x,z}: the test takes the station nearest to it. */
+	private static BlockPos around(ServerLevel level) {
+		String at = System.getProperty("railgen.selftest.at");
+		if (at == null)
+			return level.getSharedSpawnPos();
+		String[] xz = at.split(",");
+		if (xz.length != 2)
+			throw new IllegalArgumentException("railgen.selftest.at is not x,z: " + at);
+		return new BlockPos(Integer.parseInt(xz[0].trim()), 0, Integer.parseInt(xz[1].trim()));
 	}
 
 	/** Runs off the server thread: planning a route samples the terrain generator a lot. */
