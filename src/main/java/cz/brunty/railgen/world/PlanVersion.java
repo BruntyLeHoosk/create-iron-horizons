@@ -13,8 +13,10 @@ import cz.brunty.railgen.runtime.GraphedChunks;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtException;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.ReportedNbtException;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -53,10 +55,17 @@ final class PlanVersion extends SavedData {
 	 */
 	static PlanRules of(ServerLevel level) {
 		DimensionDataStorage storage = level.getDataStorage();
-		PlanVersion record = storage.computeIfAbsent(new SavedData.Factory<>(() -> settle(level), PlanVersion::load), ID);
+		Path file = dataFolder(level).resolve(ID + ".dat");
+		PlanVersion record;
+		// read here, not by the storage: it would take a file it cannot read for a missing one and settle anew
+		if (Files.exists(file)) {
+			record = read(file);
+			storage.set(ID, record);
+		} else
+			record = storage.computeIfAbsent(new SavedData.Factory<>(() -> settle(level), PlanVersion::load), ID);
 		// on disk before the first chunk is generated: a world must never hold track without the version it follows
 		if (record.isDirty())
-			record.write(dataFolder(level).resolve(ID + ".dat"), level.registryAccess());
+			record.write(file, level.registryAccess());
 		PlanRules rules = PlanRules.of(record.version);
 		if (rules == null)
 			throw new IllegalStateException("The railway network of this world follows version " + record.version
@@ -83,6 +92,25 @@ final class PlanVersion extends SavedData {
 				+ " folder writable and start again.", e);
 		}
 		setDirty(false);
+	}
+
+	/** The record in the file, or the server stops: a world must never be planned anew over the track it holds. */
+	static PlanVersion read(Path file) {
+		try {
+			CompoundTag data = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()).getCompound("data");
+			if (data.contains("version", Tag.TAG_INT) && data.getInt("version") > 0)
+				return new PlanVersion(data.getInt("version"));
+		} catch (IOException | NbtException | ReportedNbtException e) {
+			throw unreadable(file, e);
+		}
+		throw unreadable(file, null);
+	}
+
+	private static IllegalStateException unreadable(Path file, Exception cause) {
+		return new IllegalStateException("Cannot read " + file + ", the record of the version of Create Railgen's"
+			+ " planning rules this world's railway network follows. Planned by other rules, new track would not meet"
+			+ " the track the world already has, so the server stops. Restore the file from a backup of the world and"
+			+ " start again.", cause);
 	}
 
 	/** The folder of the level's data storage. */
