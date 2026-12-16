@@ -1069,8 +1069,13 @@ abstract class Builder {
 	}
 
 	void barrel(int x, int y, int z, ResourceLocation loot) {
-		out.set(x, y, z, Blocks.BARREL.defaultBlockState().setValue(BarrelBlock.FACING, Direction.UP));
+		barrel(x, y, z);
 		lootTag(x, y, z, "minecraft:barrel", loot);
+	}
+
+	/** An empty barrel, for stock that is only for show. */
+	void barrel(int x, int y, int z) {
+		out.set(x, y, z, Blocks.BARREL.defaultBlockState().setValue(BarrelBlock.FACING, Direction.UP));
 	}
 
 	private void lootTag(int x, int y, int z, String type, ResourceLocation loot) {

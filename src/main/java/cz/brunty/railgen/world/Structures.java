@@ -401,7 +401,9 @@ public final class Structures extends Builder {
 		kiosk(hx + 17, z1 - 6, y, false);
 		for (int x = x0 + 8; x <= x1 - 8; x += 8)
 			if (Math.abs(x - hx) > 3) {
-				chest(x, y + 1, z1 - 1, Direction.NORTH, STATION_LOOT);
+				// only the two outermost bays keep a chest
+				if (Math.abs(x - hx) > 16)
+					chest(x, y + 1, z1 - 1, Direction.NORTH, STATION_LOOT);
 				pot(x + 2, y + 1, z1 - 1, x);
 			}
 		for (int x = x0 + 6; x <= x1 - 6; x += 8)
@@ -590,7 +592,7 @@ public final class Structures extends Builder {
 			put(x, y, z1 + 1, pave(x, y, z1 + 1));
 		steps(x0, x1, z1 + 2, z1 + 2, y);
 		for (int x = x0 + 2; x <= x1 - 2; x += 3) {
-			barrel(x, y + 1, z0 + 1, goods);
+			barrel(x, y + 1, z0 + 1);
 			put(x + 1, y + 1, z0 + 1, Blocks.HAY_BLOCK.defaultBlockState());
 			if ((x - x0) % 6 == 2)
 				put(x, y + 2, z0 + 1, Blocks.HAY_BLOCK.defaultBlockState());
@@ -627,7 +629,7 @@ public final class Structures extends Builder {
 			Blocks.MELON.defaultBlockState(), Materials.state("create:bound_cardboard_block", Blocks.BARREL),
 			Blocks.BARREL.defaultBlockState().setValue(BarrelBlock.FACING, Direction.UP));
 		for (int x = -25; x <= -7; x += 3) {
-			barrel(hx + x, y + 1, hz + s + 3, FREIGHT_LOOT);
+			barrel(hx + x, y + 1, hz + s + 3);
 			put(hx + x + 1, y + 1, hz + s + 3, pick(hx + x, y, hz, 86, produce));
 		}
 

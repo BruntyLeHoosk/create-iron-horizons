@@ -244,7 +244,7 @@ final class Trackside extends Builder {
 		chest(f.x(0, -(c - 1)), y, f.z(0, -(c - 1)), f.facing(), ABANDONED_LOOT);
 		if (ruin.large())
 			for (int u = -a + 2; u <= a - 2; u += 2)
-				barrel(f.x(u, -(c - 2)), y, f.z(u, -(c - 2)), ABANDONED_LOOT);
+				barrel(f.x(u, -(c - 2)), y, f.z(u, -(c - 2)));
 		else
 			// a beam that came down lies across the floor
 			for (int u = -1; u <= 1; u++)
