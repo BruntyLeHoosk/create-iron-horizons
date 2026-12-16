@@ -266,18 +266,26 @@ final class Tour {
 		}
 	}
 
-	/** Along the open line from over the track, a little before a lamp post, where posts and fences stand. */
+	/**
+	 * Along the open line from over the track, a little before a lamp post on straight track, where posts and
+	 * fences stand.
+	 */
 	private void furniture(PathModel path, int[] works, String name, List<Stop> stops) {
 		int found = 0;
 		for (int[] run : runs(works, GROUND)) {
 			double from = Math.ceil((path.sample(run[0])[8] + FURNITURE_VIEW) / FURNITURE_SPACING) * FURNITURE_SPACING;
-			if (from + FURNITURE_VIEW > path.sample(run[1])[8])
-				continue;
-			double[] c = path.sampleAt(from - FURNITURE_BEFORE);
-			double[] t = path.sampleAt(from + FURNITURE_VIEW);
-			stops.add(new Stop(c[3], look(name + "furniture-" + found, c[0], c[1] + 4, c[2], t[0], t[1] + 1, t[2])));
-			if (++found == MOST)
-				return;
+			for (; from + FURNITURE_VIEW <= path.sample(run[1])[8]; from += FURNITURE_SPACING) {
+				double[] post = path.sampleAt(from);
+				double heading = Math.max(Math.abs(post[4]), Math.abs(post[5]));
+				if (heading < 0.98 && heading > 0.72)
+					continue;
+				double[] c = path.sampleAt(from - FURNITURE_BEFORE);
+				double[] t = path.sampleAt(from + FURNITURE_VIEW);
+				stops.add(new Stop(c[3], look(name + "furniture-" + found, c[0], c[1] + 4, c[2], t[0], t[1] + 1, t[2])));
+				if (++found == MOST)
+					return;
+				break;
+			}
 		}
 	}
 
