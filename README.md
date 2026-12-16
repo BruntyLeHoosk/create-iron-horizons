@@ -59,11 +59,21 @@ station generated partly before an update and partly after it shows both looks w
 The mod runs Create trains of its own on the network nearest to the world spawn, each on a line of its own so they
 never meet:
 
-- **Regional trains** (2 by default): three cars in a colour of their own, with a driver's cab at each end, sliding
-  doors that open at the platforms, seats and lanterns, running along three stations in a row and back.
-- **The Colossus**: an express of black concrete and brass on large bogeys, a streamlined power car at each end with
-  brass buffers, a copper roof and lightning rods, and three to six tall coaches with two rows of windows, the middle
-  one an observation car under a glass roof. It calls at five stations in a row, there and back.
+- **Regional trains** (2 by default): three cars, 33 blocks nose to tail, each train in a livery of its own: a body
+  of concrete in its colour, a band below the windows and a roof that differ from train to train. A cab car at each
+  end has a dark windscreen under the brow of the roof, over head and tail lights, the middle car carries the pantograph. Sliding doors open
+  over a step at the platforms; inside are benches along the windows, a few seats and light rods, and from the first
+  bench you look over the driver's shoulder. They run along three stations in a row and back.
+- **The Colossus**: an express of blackstone and brass on large bogeys under a roof of copper shingles. A power car
+  at each end has a tall nose with a headlight over brass buffers, rounded off in copper, grilles and roof fans; a gangway
+  leads from its doors through the engine room and up into the cab. Between them run three to seven coaches with
+  benches, seats, a carpet and lanterns, the middle one an observation car glazed to the roof and under a roof of
+  glass. With three coaches it is 67 blocks long and fits every station; it takes more where the track beyond the
+  station runs straight on. It calls at five stations in a row, there and back.
+
+Trains are three blocks wide, so only the cells along their middle are free inside: walls are benches cut from
+stairs and windows of glass trapdoors, as thin as blocks allow. A train stops with its first bogey at the station's
+marker in the middle of the platform, so its leading cars stand at the platform and the rest beyond it.
 
 The mod generates the track of each line before it builds the train (a minute or two the first time), then builds
 the train at one of its stations and gives it a schedule. A Create station stops trains bound one way only, so every
@@ -171,7 +181,8 @@ distances in the overworld.
 ./gradlew runSelftest -PselftestMode=styles -PshowStyles=brick,slate -PshowKinds=halt,mega   # only these
 ./gradlew runSelftest -PselftestMode=styles -PshowKinds=halt -PshowNatural=true   # only stations whose own biome
                                               # chose their style, looked for further from spawn
-./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each has gone round its line and a crashed one is replaced, and exits
+./gradlew runTraintest  # dedicated server in run/traintest: draws the trains, waits until each carries every block
+                        # of its design and has gone round its line and a crashed one is replaced, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the
                         # self test wrote, saving run/screenshots/tour-*.png, then quits
