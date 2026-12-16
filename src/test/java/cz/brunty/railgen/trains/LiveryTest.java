@@ -27,7 +27,7 @@ class LiveryTest {
 		assertEquals(12, Livery.COUNT, "as many as trains.regional allows");
 		assertEquals(Livery.COUNT, mains.size());
 		assertEquals(Livery.COUNT, mapColors.size());
-		assertEquals(true, looks.size() >= 8, "bands and roofs vary: " + looks);
+		assertEquals(Livery.COUNT, looks.size(), "no two trains share a band and a roof: " + looks);
 	}
 
 	@Test
@@ -46,12 +46,8 @@ class LiveryTest {
 	}
 
 	@Test
-	void seatsStandOutFromTheBenchesTheyStandBetween() {
-		for (int number = 1; number <= Livery.COUNT; number++) {
-			Livery livery = Livery.of(number);
-			boolean dark = livery.band().contains("blackstone") || livery.band().contains("deepslate");
-			assertEquals(dark ? DyeColor.LIGHT_GRAY : DyeColor.GRAY, livery.seats(), livery.band());
-			assertNotEquals(livery.band(), livery.roof(), "the band and the roof of train " + number);
-		}
+	void theBandAndTheRoofOfATrainDiffer() {
+		for (int number = 1; number <= Livery.COUNT; number++)
+			assertNotEquals(Livery.of(number).band(), Livery.of(number).roof(), "train " + number);
 	}
 }

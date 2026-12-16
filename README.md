@@ -61,15 +61,18 @@ never meet:
 
 - **Regional trains** (2 by default): three cars, 33 blocks nose to tail, each train in a livery of its own: a body
   of concrete in its colour, a band below the windows and a roof that differ from train to train. A cab car at each
-  end has a dark windscreen under the brow of the roof, over head and tail lights, the middle car carries the pantograph. Sliding doors open
-  over a step at the platforms; inside are benches along the windows, a few seats and light rods, and from the first
-  bench you look over the driver's shoulder. They run along three stations in a row and back.
-- **The Colossus**: an express of blackstone and brass on large bogeys under a roof of copper shingles. A power car
-  at each end has a tall nose with a headlight over brass buffers, rounded off in copper, grilles and roof fans; a gangway
-  leads from its doors through the engine room and up into the cab. Between them run three to seven coaches with
-  benches, seats, a carpet and lanterns, the middle one an observation car glazed to the roof and under a roof of
-  glass. With three coaches it is 67 blocks long and fits every station; it takes more where the track beyond the
-  station runs straight on. It calls at five stations in a row, there and back.
+  end has a black mask with slim headlights and a tail light under a dark windscreen, copper buffers and a coupler
+  before the beam; the middle car carries the pantograph. Sliding doors open over a step at the platforms; inside
+  are benches along the windows, seats in the train's colour and light rods, and from the first bench you look over
+  the driver's shoulder. Girders run below the floor between the bogeys. They run along three stations in a row and
+  back.
+- **The Colossus**: an express of polished deepslate and brass on large bogeys under a roof of copper shingles. A
+  power car at each end has a long hood stepping down to the headlight between brass buffers, a horn, grilles,
+  panels and copper casings along the engine room and fans in the roof; a gangway leads from its doors through the
+  engine room and up into the cab. Between them run three to seven coaches with benches, seats, a carpet and
+  lanterns, the middle one an observation car glazed to the roof and under a roof of glass. With three coaches it
+  is 67 blocks long and fits every station; it takes more where the track beyond the station runs straight on. It
+  calls at five stations in a row, there and back.
 
 Trains are three blocks wide, so only the cells along their middle are free inside: walls are benches cut from
 stairs and windows of glass trapdoors, as thin as blocks allow. A train stops with its first bogey at the station's
