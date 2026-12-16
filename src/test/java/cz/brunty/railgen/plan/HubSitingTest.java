@@ -114,14 +114,41 @@ class HubSitingTest {
 	/** A river is narrower than the lattice: it shows only between the nodes. */
 	@Test
 	void aRiverBetweenTheLatticesNodesIsSeen() {
-		// 12 blocks wide, from north to south through the whole cell, missing every node on its way
-		Terrain terrain = new LakeTerrain(new int[] { 522, 0, 533, 1024 });
+		// 12 blocks wide, from north to south through the whole cell, missing every node on its way; the second also
+		// every point half way between two nodes
+		for (int west : new int[] { 522, 386 }) {
+			Terrain terrain = new LakeTerrain(new int[] { west, 0, west + 11, 1024 });
+			for (Hub.Kind kind : Hub.Kind.values()) {
+				int[] site = site(terrain, kind);
+				assertNotNull(site, kind + " station finds no site");
+				assertEquals(0, wetColumns(terrain, site, kind), kind + " station at " + site[0] + "," + site[2]
+					+ " stands in the river from " + west);
+			}
+		}
+	}
+
+	/** Rivers run any way: one from west to east is seen where it crosses the sides of the footprint. */
+	@Test
+	void aRiverAlongTheMainLineIsSeen() {
+		Terrain terrain = new LakeTerrain(new int[] { 0, 386, 1024, 393 });
 		for (Hub.Kind kind : Hub.Kind.values()) {
 			int[] site = site(terrain, kind);
 			assertNotNull(site, kind + " station finds no site");
 			assertEquals(0, wetColumns(terrain, site, kind), kind + " station at " + site[0] + "," + site[2]
 				+ " stands in the river");
 		}
+	}
+
+	@Test
+	void aCellWithARiverThroughEveryPlaceStillGetsItsStation() {
+		// rivers from north to south, 64 blocks apart and between the nodes: no footprint lies clear of them
+		int[][] rivers = new int[16][];
+		for (int i = 0; i < rivers.length; i++)
+			rivers[i] = new int[] { 3 + 64 * i, 0, 10 + 64 * i, 1024 };
+		Terrain terrain = new LakeTerrain(rivers);
+		int[] site = site(terrain, Hub.Kind.HALT);
+		assertNotNull(site, "a station over a river rather than none");
+		assertTrue(wetColumns(terrain, site, Hub.Kind.HALT) > 0);
 	}
 
 	@Test
