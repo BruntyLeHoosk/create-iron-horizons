@@ -12,8 +12,10 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import cz.brunty.railgen.runtime.GraphedChunks;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.level.storage.DimensionDataStorage;
 
@@ -74,5 +76,34 @@ class PlanVersionTest {
 		IllegalStateException e = assertThrows(IllegalStateException.class, () -> PlanVersion.read(file));
 		assertTrue(e.getMessage().contains(file.toString()), e.getMessage());
 		assertTrue(e.getMessage().contains("backup"), e.getMessage());
+	}
+
+	@Test
+	void aRecordWithABadChecksumStopsTheServer() throws IOException {
+		Path file = data.resolve(PlanVersion.ID + ".dat");
+		new PlanVersion(2).write(file, RegistryAccess.EMPTY);
+		byte[] bytes = Files.readAllBytes(file);
+		bytes[bytes.length - 8] ^= 1;
+		Files.write(file, bytes);
+		NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+		assertStops(file);
+	}
+
+	@Test
+	void theGraphedChunksRecordTellsTheVersionWhenItKeepsOne() throws IOException {
+		Path file = data.resolve(GraphedChunks.ID + ".dat");
+		CompoundTag kept = new CompoundTag();
+		kept.putInt(GraphedChunks.PLAN_VERSION, 2);
+		writeData(file, kept);
+		assertEquals(2, PlanVersion.versionInGraphedChunks(file));
+
+		writeData(file, new CompoundTag());
+		assertEquals(0, PlanVersion.versionInGraphedChunks(file), "a record of version 0.1.0 keeps none");
+	}
+
+	private static void writeData(Path file, CompoundTag data) throws IOException {
+		CompoundTag root = new CompoundTag();
+		root.put("data", data);
+		NbtIo.writeCompressed(root, file);
 	}
 }
