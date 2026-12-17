@@ -7,10 +7,14 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -308,6 +312,7 @@ public final class Survey {
 			+ (seed == level.getSeed() ? " (this world's)" : ""));
 		LOGGER.info("Survey: seed {}, sampling the terrain of {}x{} cells", seed, side, side);
 		int[][] lattice = lattice(terrain, scx, scz, report);
+		report.add("fingerprint of the terrain: " + fingerprint(lattice));
 		List<Planned> plans = new ArrayList<>();
 		for (PlanRules rules : versions) {
 			LOGGER.info("Survey: seed {}, planning by version {}", seed, rules.version());
@@ -386,6 +391,18 @@ public final class Survey {
 		if (sum[4] > 0)
 			throw new IllegalStateException(sum[4] + " columns have other heights when asked for both at once");
 		return nodes;
+	}
+
+	/**
+	 * A fingerprint of the lattice's heights. Two runs with equal ones were given the same terrain, whatever other
+	 * mods took part in making it.
+	 */
+	private static String fingerprint(int[][] lattice) throws NoSuchAlgorithmException {
+		ByteBuffer heights = ByteBuffer.allocate(2 * Integer.BYTES * lattice[0].length);
+		for (int[] kind : lattice)
+			for (int height : kind)
+				heights.putInt(height);
+		return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(heights.array()), 0, 8);
 	}
 
 	private Planned plan(long seed, PlanRules rules, Terrain raw, int scx, int scz) throws Exception {
