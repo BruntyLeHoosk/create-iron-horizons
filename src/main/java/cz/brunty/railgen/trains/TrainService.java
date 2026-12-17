@@ -389,6 +389,9 @@ public final class TrainService {
 		}
 
 		if (!j.ticketed) {
+			List<Long> chunks = new ArrayList<>(j.line.trackChunks());
+			chunks.addAll(j.line.stationChunks());
+			PlanAhead.along(level, chunks);
 			tickets(level, j.line);
 			j.ticketed = true;
 		}
