@@ -75,6 +75,11 @@ final class DevTour {
 	/** Ticks the current stop has waited for its train, and the stop the server last put the camera at a train for. */
 	private static int trainWait;
 	private static volatile int framed = -1;
+	/** What the server last made of a stop at a train, and of which stop. */
+	private static volatile TrainShots.Shot shot;
+	private static volatile int shotOf = -1;
+	/** Stops at a train that got no screenshot. */
+	private static int skipped;
 
 	private DevTour() {}
 
@@ -134,9 +139,12 @@ final class DevTour {
 	private static boolean atTrain(Minecraft mc, Stop at) {
 		if (framed == stop && !at.moving())
 			return true;
-		if (++trainWait > MAX_TRAIN_WAIT) {
-			LOGGER.warn("DevTour: train {} was never where {} wants it", at.train(), at.name());
-			timedOut++;
+		boolean hidden = TrainShots.Shot.HIDDEN == shot && shotOf == stop;
+		// a running train comes out from behind what hides it
+		if (hidden && !at.moving() || ++trainWait > MAX_TRAIN_WAIT) {
+			LOGGER.warn(hidden ? "DevTour: the world hides train {} from {} and from every camera near it; no screenshot"
+				: "DevTour: train {} was never where {} wants it; no screenshot", at.train(), at.name());
+			skipped++;
 			go(mc, stop + 1);
 			return false;
 		}
@@ -145,10 +153,15 @@ final class DevTour {
 		IntegratedServer server = mc.getSingleplayerServer();
 		server.execute(() -> {
 			ServerPlayer player = server.getPlayerList().getPlayer(id);
-			if (player != null && TrainShots.frame(server.overworld(), player, at.train(), at.view(), at.moving()))
+			if (player == null)
+				return;
+			TrainShots.Shot result = TrainShots.frame(server.overworld(), player, at.train(), at.view(), at.moving());
+			shot = result;
+			shotOf = asked;
+			if (result == TrainShots.Shot.FRAMED)
 				framed = asked;
 			else if (at.moving() && framed == asked)
-				// the train slowed down: the ride begins anew
+				// the train slowed down or went behind something: the ride begins anew
 				framed = -1;
 		});
 		if (framed != stop)
@@ -251,8 +264,9 @@ final class DevTour {
 		if (next >= stops.size() || stops.get(next).train() < 0)
 			server.execute(TrainShots::release);
 		if (next >= stops.size()) {
-			LOGGER.info("DevTour: done, {} screenshots in {}, {} of them before the world around was drawn",
-				stops.size(), mc.gameDirectory.toPath().resolve("screenshots").toAbsolutePath().normalize(), timedOut);
+			LOGGER.info("DevTour: done, {} screenshots in {}, {} of them before the world around was drawn; {} stops "
+				+ "got none", stops.size() - skipped, mc.gameDirectory.toPath().resolve("screenshots").toAbsolutePath()
+					.normalize(), timedOut, skipped);
 			return;
 		}
 		Stop s = stops.get(next);

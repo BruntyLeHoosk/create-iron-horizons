@@ -94,6 +94,18 @@ public final class TrainDesign {
 		return consist;
 	}
 
+	/** The blocks of the carriage that has the most: Create limits what one contraption may move. */
+	public int largestCarriage() {
+		return largestCarriage(parts.values(), carriages);
+	}
+
+	static int largestCarriage(Collection<Part> parts, List<Carriage> carriages) {
+		int largest = 0;
+		for (Carriage c : carriages)
+			largest = Math.max(largest, (int) parts.stream().filter(p -> p.a() >= c.from() && p.a() <= c.to()).count());
+		return largest;
+	}
+
 	/** Blocks along the track from the station's track block, which the train's first bogey stands just beyond. */
 	public int length() {
 		return consist.length();

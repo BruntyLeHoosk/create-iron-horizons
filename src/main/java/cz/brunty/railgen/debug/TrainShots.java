@@ -44,20 +44,26 @@ public final class TrainShots {
 
 	private TrainShots() {}
 
-	/**
-	 * Aims the player's camera at the mod's train {@code number} as {@code view} says; false while the train is not
-	 * where the stop wants it.
-	 */
-	public static boolean frame(ServerLevel level, ServerPlayer player, int number, double[] view, boolean moving) {
+	/** What became of a stop at a train. */
+	public enum Shot {
+		/** The train is not where the stop wants it yet. */
+		WAITING,
+		FRAMED,
+		/** The train is there, but the world hides it from the stop's camera and from every variation of it. */
+		HIDDEN
+	}
+
+	/** Aims the player's camera at the mod's train {@code number} as {@code view} says. */
+	public static Shot frame(ServerLevel level, ServerPlayer player, int number, double[] view, boolean moving) {
 		TrainRecords.Entry entry = TrainRecords.of(level).entries().stream().filter(e -> e.number() == number)
 			.findFirst().orElse(null);
 		if (held != null && (moving || entry == null || !held.equals(entry.train())))
 			release();
 		Train train = entry == null ? null : Create.RAILWAYS.trains.get(entry.train());
 		if (train == null || train.graph == null || train.derailed)
-			return false;
+			return Shot.WAITING;
 		if (moving ? Math.abs(train.speed) < RUNNING : train.getCurrentStation() == null || train.speed != 0)
-			return false;
+			return Shot.WAITING;
 		if (!moving) {
 			train.runtime.paused = true;
 			held = train.id;
@@ -65,18 +71,20 @@ public final class TrainShots {
 		Consist consist = consist(entry, train);
 		boolean fromRear = moving ? train.speed < 0 : rearAtStation(train);
 		double[] clear = clearView(level, train, consist, fromRear, view);
+		if (clear == null)
+			return Shot.HIDDEN;
 		Vec3 eye = at(train, consist, fromRear, clear[0], clear[1], clear[2]);
 		Vec3 look = at(train, consist, fromRear, clear[3], clear[4], clear[5]).subtract(eye);
 		float yaw = (float) Math.toDegrees(Math.atan2(-look.x, look.z));
 		float pitch = (float) Math.toDegrees(-Math.atan2(look.y, Math.hypot(look.x, look.z)));
 		player.teleportTo(level, eye.x, eye.y - player.getEyeHeight(), eye.z, yaw, pitch);
-		return true;
+		return Shot.FRAMED;
 	}
 
 	/**
 	 * The view itself if nothing of the world stands between its camera and the train, else the first of its
-	 * variations that sees the train: from the other side, from higher up, from nearer. A camera inside the train
-	 * stays where it is.
+	 * variations that sees the train: from the other side, from higher up, from nearer; null if none does. A camera
+	 * inside the train stays where it is.
 	 */
 	private static double[] clearView(ServerLevel level, Train train, Consist consist, boolean fromRear, double[] view) {
 		if (Math.abs(view[2]) < 1.5)
@@ -89,7 +97,7 @@ public final class TrainShots {
 					if (sees(level, train, consist, fromRear, v))
 						return v;
 				}
-		return view;
+		return null;
 	}
 
 	/** Whether the camera stands in the open and sees the train's side at its target and six blocks either way. */

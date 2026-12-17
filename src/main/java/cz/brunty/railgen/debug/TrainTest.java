@@ -67,6 +67,8 @@ public final class TrainTest {
 	/** The tick each train was first seen at a station, and the trains whose blocks have been counted. */
 	private final Map<UUID, Integer> built = new HashMap<>();
 	private final Set<UUID> counted = new HashSet<>();
+	/** The trains the world had before the test began, built perhaps by another version from another design. */
+	private final Set<UUID> older = new HashSet<>();
 	/** What is wrong with the designs or the trains built from them. */
 	private final List<String> problems = new ArrayList<>();
 	/** The train the test crashed once every train had gone round its line, and its number. */
@@ -100,6 +102,7 @@ public final class TrainTest {
 	}
 
 	private void start() {
+		TrainRecords.of(level).entries().forEach(e -> older.add(e.train()));
 		try {
 			Path dir = level.getServer().getServerDirectory().resolve("railgen-traintest");
 			Files.createDirectories(dir);
@@ -245,11 +248,15 @@ public final class TrainTest {
 		if (counted.contains(e.train()) || train.carriages.stream().anyMatch(c -> c.anyAvailableEntity() == null))
 			return;
 		counted.add(e.train());
+		String name = TrainService.name(e.number()).getString();
+		if (older.contains(e.train())) {
+			LOGGER.info("Train test: {} was built before this test began; its blocks are not counted", name);
+			return;
+		}
 		int carried = train.carriages.stream().mapToInt(c -> c.anyAvailableEntity().getContraption().getBlocks()
 			.size()).sum();
 		int designed = (e.colossus() ? TrainDesign.colossus(train.carriages.size() - 2) : TrainDesign.regional(e
 			.number())).parts().size();
-		String name = TrainService.name(e.number()).getString();
 		LOGGER.info("Train test: {} carries {} of the {} blocks of its design in {} carriages", name, carried,
 			designed, train.carriages.size());
 		if (carried != designed)

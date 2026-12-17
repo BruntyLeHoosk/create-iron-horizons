@@ -201,7 +201,15 @@ public final class TrainAssembler {
 		if (design.consist().bogeys() > maxBogeys())
 			return "the train has " + design.consist().bogeys() + " bogeys, more than Create's maxBogeyCount of "
 				+ maxBogeys();
+		if (design.largestCarriage() > maxBlocks())
+			return "a carriage of the train has " + design.largestCarriage() + " blocks, more than Create's "
+				+ "maxBlocksMoved of " + maxBlocks();
 		return null;
+	}
+
+	/** Create's limit on the blocks of one contraption, which a carriage is. */
+	static int maxBlocks() {
+		return AllConfigs.server().kinetics.maxBlocksMoved.get();
 	}
 
 	/** Create's limit on the blocks of track a train is assembled on. */
