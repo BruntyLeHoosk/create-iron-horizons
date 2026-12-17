@@ -186,21 +186,54 @@ class CrossingTest {
 	void anArchIsSymmetricWithItsCrownInTheMiddleOfTheSpan() {
 		Crossing round = only(bridge(100, 190, 25, 0));
 		assertEquals(18, round.pier(1) - round.pier(0), 1e-9);
-		assertEquals(0, round.soffit(108.5, 0));
-		assertEquals(0, round.soffit(109.5, 0));
-		assertEquals(7, round.soffit(102.5, 0), "as deep as half the clear span beside the pier");
+		assertEquals(7, round.rise(0), "as high as half the clear span");
+		assertEquals(0, round.soffit(108.5));
+		assertEquals(0, round.soffit(109.5));
+		assertEquals(7, round.soffit(102.5), "as deep as half the clear span beside the pier");
 		for (int k = 0; k < 9; k++)
-			assertEquals(round.soffit(108.5 - k, 0), round.soffit(109.5 + k, 0), "at " + k);
+			assertEquals(round.soffit(108.5 - k), round.soffit(109.5 + k), "at " + k);
 		for (int k = 1; k < 7; k++)
-			assertTrue(round.soffit(108.5 - k, 0) >= round.soffit(109.5 - k, 0), "falls towards the pier");
+			assertTrue(round.soffit(108.5 - k) >= round.soffit(109.5 - k), "falls towards the pier");
 
-		Crossing low = only(bridge(100, 120, 8, 3));
-		assertEquals(Kind.VIADUCT, low.kind);
-		assertEquals(10, low.pier(1) - low.pier(0), 1e-9);
-		assertEquals(0, low.soffit(104.5, 4));
-		assertEquals(4, low.soffit(101.5, 4));
-		for (int k = 0; k < 4; k++)
-			assertEquals(low.soffit(104.5 - k, 4), low.soffit(105.5 + k, 4), "at " + k);
+		Crossing slender = only(bridge(100, 124, 12, 0));
+		assertEquals(Kind.VIADUCT, slender.kind);
+		assertEquals(12, slender.pier(1) - slender.pier(0), 1e-9);
+		assertEquals(5, slender.rise(0));
+		assertEquals(0, slender.soffit(105.5));
+		assertEquals(5, slender.soffit(101.5));
+		for (int k = 0; k < 5; k++)
+			assertEquals(slender.soffit(105.5 - k), slender.soffit(106.5 + k), "at " + k);
+	}
+
+	@Test
+	void anArchRisesOnlyAsFarAsTheGroundOrTheWaterUnderItLeavesRoom() {
+		// the water lies six rows under the track up to arc 136, then four, then two
+		Crossing.Heights heights = Crossing.Heights.of(at -> 70, at -> at < 136 ? 64 : at < 154 ? 66 : 68, at -> 3);
+		Crossing crossing = Crossing.along(List.of(ground(0, 100, 0), bridge(100, 190, 20, 0), ground(190, 240, 0)),
+			heights, 1).get(1);
+		assertEquals(Kind.ARCHES, crossing.kind);
+		assertEquals(2, crossing.rise(0), "the springing stays a row above the water");
+		assertEquals(2, crossing.soffit(102.5));
+		assertEquals(0, crossing.soffit(108.5));
+		assertEquals(0, crossing.rise(2), "a level soffit where an arch would stand in the water");
+		assertEquals(0, crossing.soffit(138.5));
+		assertEquals(0, crossing.rise(4));
+		assertFalse(crossing.solid(181), "which stays open over water all the same");
+		for (int span = 0; span < crossing.spans(); span++)
+			for (double arc = crossing.pier(span) + 2.5; arc < crossing.pier(span + 1) - 2; arc++)
+				assertTrue(crossing.soffit(arc) <= crossing.rise(span), "at " + arc);
+		assertEquals(64, heights.surface(100, 130));
+		assertEquals(66, heights.surface(130, 140));
+	}
+
+	@Test
+	void aBridgeIsLevelWhereItsTrackKeepsToOneHeightAllTheWayAcross() {
+		List<Run> runs = List.of(ground(0, 100, 0), bridge(100, 190, 20, 3), ground(190, 240, 0));
+		assertTrue(Crossing.along(runs, Crossing.Heights.of(at -> 70, at -> 60, at -> 3), 1).get(1).level);
+		assertFalse(Crossing.along(runs, Crossing.Heights.of(at -> 70 + Math.max(0, at - 150) / 5, at -> 60, at -> 3), 1)
+			.get(1).level);
+		assertTrue(Crossing.along(runs, Crossing.Heights.of(at -> 70 + Math.max(0, at - 200) / 5, at -> 60, at -> 3), 1)
+			.get(1).level, "a climb beyond the bridge is not the bridge's");
 	}
 
 	@Test
