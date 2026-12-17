@@ -146,8 +146,9 @@ public final class Lines {
 	 * south east of the station, for trains heading east ({@link HubPlan}). So a train that came in heading east or
 	 * south runs on to the east and to the south, one that came in heading west or north to the west and to the
 	 * north. For the other corners it has to set back over the points it came in by, {@link Hub#branchOffset()} blocks
-	 * from the station. A regional train is shorter than that and stands clear of the points; the Colossus stands on
-	 * them, and Create plans no journey that begins by pulling clear of points first.
+	 * from the station. A regional train's bogeys reach less far ({@link Consist#REGIONAL_BOGEY_SPAN}) and stand
+	 * clear of the points; the Colossus stands on them, and Create plans no journey that begins by pulling clear of
+	 * points first.
 	 */
 	static boolean setsBack(Dir in, Dir out) {
 		return runsEast(in) != runsEast(out);
