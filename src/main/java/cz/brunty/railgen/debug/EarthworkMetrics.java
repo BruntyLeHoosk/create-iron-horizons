@@ -366,8 +366,13 @@ final class EarthworkMetrics {
 		return chunk != null;
 	}
 
+	/**
+	 * A block that blocks motion and is neither part of a tree nor bamboo: a stalk of a bamboo jungle that reaches up to
+	 * the deck beside a bridge is not part of the deck.
+	 */
 	private static boolean solid(BlockState state) {
-		return state.blocksMotion() && !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS);
+		return state.blocksMotion() && !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS)
+			&& !state.is(Blocks.BAMBOO);
 	}
 
 	/** Terrain the generator found, as opposed to anything it or another feature built. */
