@@ -2,7 +2,7 @@ package cz.brunty.railgen;
 
 import net.neoforged.neoforge.common.ModConfigSpec;
 
-/** The mod's settings: {@code config/create_railgen-common.toml}, also under Mods → Create Railgen → Config in game. */
+/** The mod's settings: {@code config/create_railgen-common.toml}, also under Mods → Create: Iron Horizons → Config in game. */
 public final class RailgenConfig {
 
 	public static final ModConfigSpec SPEC;
