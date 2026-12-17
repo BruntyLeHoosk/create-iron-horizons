@@ -113,12 +113,13 @@ final class ChunkWriter {
 	}
 
 	/**
-	 * What a tree, or a plant as tall as one, is made of: logs, leaves, vines, the roots of mangroves with the moss
-	 * on them, bamboo, huge mushrooms.
+	 * What a tree, or a plant as tall as one, is made of: logs, leaves, vines, a nest of bees in its crown, the roots
+	 * of mangroves with the moss on them, bamboo, huge mushrooms.
 	 */
 	static boolean isTree(BlockState state) {
 		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE)
-			|| state.is(Blocks.MANGROVE_ROOTS) || state.is(Blocks.MOSS_CARPET) || state.is(Blocks.BAMBOO)
+			|| state.is(Blocks.BEE_NEST) || state.is(Blocks.MANGROVE_ROOTS) || state.is(Blocks.MOSS_CARPET)
+			|| state.is(Blocks.BAMBOO)
 			|| state.is(Blocks.MUSHROOM_STEM) || state.is(Blocks.BROWN_MUSHROOM_BLOCK)
 			|| state.is(Blocks.RED_MUSHROOM_BLOCK);
 	}
