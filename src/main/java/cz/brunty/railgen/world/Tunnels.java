@@ -222,14 +222,15 @@ final class Tunnels {
 					: lining(i, x, yy, z, rib));
 		}
 		// the gauge of a higher track within reach is opened over the vault, as where a line leaves a station down a
-		// ramp, and closed above
+		// ramp, and closed with the lining above
 		int top = y + ROOF;
-		for (int yy = top + 1; yy <= b.gaugeTop(i); yy++) {
+		int reach = b.gaugeTop(i);
+		for (int yy = top + 1; yy <= reach || !b.clear(i, yy, yy, 0.5); yy++) {
 			b.out.set(x, yy, z, LineMaterials.AIR);
-			crown = top = yy;
+			crown = yy;
 		}
-		if (top > y + ROOF) {
-			top++;
+		if (crown >= top) {
+			top = crown + 1;
 			b.out.set(x, top, z, lining(i, x, top, z, rib));
 		}
 		if (d <= TrackBuilder.GAUGE)
