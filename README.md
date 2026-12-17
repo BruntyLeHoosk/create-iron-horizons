@@ -2,10 +2,6 @@
 
 ![Create: Iron Horizons](docs/images/hero.webp)
 
-*Formerly Create Railgen.*
-
-[![A red regional train crossing a tall arch viaduct above a pine forest. Click for the full video](docs/images/teaser.webp)](https://github.com/BruntyLeHoosk/create-railgen/releases/download/v0.4.1/iron-horizons-0.4.1-promo.mp4)
-
 https://github.com/user-attachments/assets/3624522d-1609-4d89-acab-ff5a1471ab93
 
 **Follow the rails home, or build a branch to your factory.** Iron Horizons lays a railway as you explore the Overworld. The tracks join Create’s train network as chunks load. Near spawn, scheduled trains shuttle between named stations.
