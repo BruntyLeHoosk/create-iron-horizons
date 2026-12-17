@@ -74,9 +74,9 @@ final class TrackBuilder {
 	static final double SLAB_LIFT = 0.65;
 
 	private static final int MARGIN = Grading.MARGIN;
-	private static final int GRID = 16 + 2 * MARGIN;
+	static final int GRID = 16 + 2 * MARGIN;
 	/** Steps from a column to the four beside it. */
-	private static final int[] BESIDE = { -1, 1, -GRID, GRID };
+	static final int[] BESIDE = { -1, 1, -GRID, GRID };
 	static final int NONE = Integer.MIN_VALUE;
 	static final double FAR = Double.MAX_VALUE;
 	private static final double CORRIDOR_SQUARED = Grading.CORRIDOR * Grading.CORRIDOR;
@@ -105,7 +105,7 @@ final class TrackBuilder {
 	private final double[][] pathDist;
 	private final double[][][] pathPoint;
 	final int[] trackY = new int[GRID * GRID];
-	private final double[] lift = new double[GRID * GRID];
+	final double[] lift = new double[GRID * GRID];
 	/** The arc length in the plan of the point of the centre line abreast of each column. */
 	final double[] arc = new double[GRID * GRID];
 	final double[] slice = new double[GRID * GRID];
@@ -492,6 +492,10 @@ final class TrackBuilder {
 	/** The masonry of the stretch of line a column belongs to. */
 	Stone stone(int i) {
 		return LineMaterials.stone(tones[i]);
+	}
+
+	LineMaterials.Dressing dressing(int i) {
+		return LineMaterials.dressing(tones[i]);
 	}
 
 	LineMaterials.Timber timber(int i) {

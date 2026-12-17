@@ -39,6 +39,7 @@ final class LineMaterials {
 	static final BlockState DECK = Palette.state("create:polished_cut_andesite", Blocks.POLISHED_ANDESITE);
 	static final BlockState DECK_SLAB = Palette.state("create:polished_cut_andesite_slab", Blocks.SMOOTH_STONE_SLAB);
 	static final BlockState DECK_EDGE = DECK_SLAB.setValue(SlabBlock.TYPE, SlabType.TOP);
+	static final BlockState DECK_WALL = Palette.state("create:polished_cut_andesite_wall", Blocks.ANDESITE_WALL);
 	static final BlockState BARS = Palette.state("create:andesite_bars", Blocks.IRON_BARS);
 	static final BlockState CASING = AllBlocks.ANDESITE_CASING.getDefaultState();
 	static final BlockState IRON = Palette.state("create:industrial_iron_block", Blocks.IRON_BLOCK);
@@ -67,7 +68,15 @@ final class LineMaterials {
 		}
 	}
 
+	/**
+	 * The dressed stone of the bridges of a masonry: their string courses, the rings of their arches and the caps of
+	 * their piers, lighter than the masonry or set off against it.
+	 */
+	record Dressing(BlockState block, BlockState stairs) {
+	}
+
 	private static final Stone[] STONE = new Stone[Tones.Masonry.values().length];
+	private static final Dressing[] DRESSING = new Dressing[Tones.Masonry.values().length];
 	private static final Timber[] TIMBER = new Timber[Tones.Wood.values().length];
 
 	static {
@@ -85,6 +94,14 @@ final class LineMaterials {
 				Blocks.RED_SANDSTONE_STAIRS.defaultBlockState(), Blocks.CHISELED_RED_SANDSTONE.defaultBlockState(),
 				Blocks.SMOOTH_RED_SANDSTONE.defaultBlockState());
 			default -> cut(masonry.name().toLowerCase(Locale.ROOT));
+			};
+		for (Tones.Masonry masonry : Tones.Masonry.values())
+			DRESSING[masonry.ordinal()] = switch (masonry) {
+			case SANDSTONE, MUD -> dressing("minecraft:smooth_sandstone");
+			case RED_SANDSTONE -> dressing("minecraft:smooth_red_sandstone");
+			case STONE_BRICK, BRICK, ANDESITE, GRANITE, CRIMSITE -> dressing("create:polished_cut_limestone");
+			case OCHRUM -> dressing("create:polished_cut_ochrum");
+			case MOSSY, DEEPSLATE, TUFF, DIORITE, VERIDIUM, CALCITE, LIMESTONE -> dressing("create:polished_cut_andesite");
 			};
 		for (Tones.Wood wood : Tones.Wood.values()) {
 			String name = "minecraft:" + wood.name().toLowerCase(Locale.ROOT);
@@ -131,6 +148,16 @@ final class LineMaterials {
 			Palette.state("create:cut_" + name + "_brick_stairs", Blocks.STONE_BRICK_STAIRS),
 			Palette.state("create:polished_cut_" + name, Blocks.CHISELED_STONE_BRICKS),
 			Palette.state("create:small_" + name + "_bricks", Blocks.CRACKED_STONE_BRICKS));
+	}
+
+	/** A family of smooth stone named like its stairs. */
+	private static Dressing dressing(String name) {
+		return new Dressing(Palette.state(name, Blocks.SMOOTH_STONE),
+			Palette.state(name + "_stairs", Blocks.STONE_BRICK_STAIRS));
+	}
+
+	static Dressing dressing(Tones tones) {
+		return DRESSING[tones.masonry().ordinal()];
 	}
 
 	static Stone stone(Tones tones) {

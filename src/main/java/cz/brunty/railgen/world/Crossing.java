@@ -19,9 +19,9 @@ final class Crossing {
 		SLAB(0, 0),
 		/** A low timber trestle on bents. */
 		TRESTLE(6, 0.5),
-		/** A masonry viaduct of low arches. */
-		VIADUCT(10, 1),
-		/** A tall masonry viaduct of round arches. */
+		/** A masonry viaduct of arches on slender piers. */
+		VIADUCT(12, 1),
+		/** A tall masonry viaduct of wide arches on heavy piers. */
 		ARCHES(18, 2),
 		/** A deck on steel girders carried by girder towers. */
 		GIRDER(16, 2),
@@ -65,6 +65,8 @@ final class Crossing {
 	 * span is built as a wall, since a slot is all that would show of it. Over water even a slot stays open.
 	 */
 	static final int OPENING = 2;
+	/** The springing of an arch is kept this far above the ground or the water under the middle of its span. */
+	static final int SPRINGING = 1;
 
 	final Kind kind;
 	final double from;
@@ -75,8 +77,12 @@ final class Crossing {
 	private final double[] solid;
 	/** The spans of a viaduct that are built as a wall, the ground under them being too high for an arch. */
 	private final boolean[] walled;
+	/** How far the arch of each span of a viaduct rises from its springing to its crown: 0 is a level soffit. */
+	private final int[] rise;
 	/** Whether the track keeps to one line along x or z all the way across. */
 	final boolean straight;
+	/** Whether the track keeps to one height all the way across. */
+	final boolean level;
 	/** Whether the bridge begins, or ends, where its path does: the next path may run on over a bridge of its own. */
 	final boolean joinedFrom;
 	final boolean joinedTo;
@@ -88,6 +94,7 @@ final class Crossing {
 		this.to = to;
 		this.solid = solid;
 		this.straight = straight;
+		this.level = heights.lowest(from, to) == heights.highest(from, to);
 		this.joinedFrom = joinedFrom;
 		this.joinedTo = joinedTo;
 		// a truss is made of whole panels, with a plain deck left at each end, and its piers stand under posts
@@ -100,12 +107,14 @@ final class Crossing {
 			piers[k] = first + (kind == Kind.TRUSS ? PANEL * Math.round(along / PANEL) : along);
 		}
 		walled = new boolean[spans];
+		rise = new int[spans];
 		if (kind == Kind.VIADUCT || kind == Kind.ARCHES)
 			for (int k = 0; k < spans; k++) {
 				double middle = (piers[k] + piers[k + 1]) / 2;
 				double third = (piers[k + 1] - piers[k]) / 6;
-				walled[k] = !heights.wet(piers[k], piers[k + 1])
-					&& heights.room(middle - third, middle + third) < crown(kind) + OPENING;
+				int room = heights.room(middle - third, middle + third);
+				walled[k] = !heights.wet(piers[k], piers[k + 1]) && room < crown(kind) + OPENING;
+				rise[k] = (int) Math.max(0, Math.min(halfClear(k), room - crown(kind) - SPRINGING));
 			}
 	}
 
@@ -204,6 +213,9 @@ final class Crossing {
 		/** Whether water lies under the track anywhere between two arc lengths. */
 		boolean wet(double from, double to);
 
+		/** The highest first air over the ground or the water between two arc lengths. */
+		int surface(double from, double to);
+
 		/**
 		 * From the height of the track, of the first air over the ground or the water, and the depth of the water, by
 		 * arc length.
@@ -217,6 +229,14 @@ final class Crossing {
 						if (water.applyAsDouble(Math.min(at, to)) > 0)
 							return true;
 					return false;
+				}
+
+				@Override
+				public int surface(double from, double to) {
+					double highest = Double.NEGATIVE_INFINITY;
+					for (double at = from; at < to + 1; at++)
+						highest = Math.max(highest, surface.applyAsDouble(Math.min(at, to)));
+					return (int) Math.floor(highest);
 				}
 
 				@Override
@@ -330,21 +350,34 @@ final class Crossing {
 		return arc >= piers[0] - slice / 2 && arc < piers[spans()] + slice / 2;
 	}
 
+	/** Half the clear width of a span, between the faces of its piers. */
+	private double halfClear(int span) {
+		return (piers[span + 1] - piers[span]) / 2 - kind.pier;
+	}
+
 	/**
-	 * How many blocks below its crown the underside of an arch lies at {@code arc}: a low arch rises {@code rise} over
-	 * the clear span between two piers, a round one ({@code rise} 0) as high as half that span. Beside a pier it is the
-	 * greatest depth, where the pier takes over.
+	 * How far the arch of a span rises: as high as half its clear width, a round arch, where the ground or the water
+	 * under the middle of the span leaves room for it, and less where it does not, so that the arch stays open from
+	 * pier to pier instead of standing in the ground or in the water.
 	 */
-	int soffit(double arc, int rise) {
+	int rise(int span) {
+		return rise[span];
+	}
+
+	/**
+	 * How many blocks below its crown the underside of an arch lies at {@code arc}: the arc of a circle that rises
+	 * {@link #rise} over the clear span between two piers. Beside a pier it is the greatest depth, where the pier
+	 * takes over.
+	 */
+	int soffit(double arc) {
 		int span = spanAt(arc);
-		double clear = piers[span + 1] - piers[span] - 2 * kind.pier;
+		int height = rise[span];
+		if (height == 0)
+			return 0;
+		double half = halfClear(span);
 		// a column is as deep as its side towards the pier, so the ring comes down steeply where it meets the pier
-		double c = Math.min(Math.abs(arc - (piers[span] + piers[span + 1]) / 2) + 0.5, clear / 2);
-		if (rise == 0) {
-			double radius = clear / 2;
-			return (int) Math.round(radius - Math.sqrt(radius * radius - c * c));
-		}
-		int depth = (int) Math.min(rise, Math.floor(clear / 2));
-		return (int) Math.round(depth * (1 - Math.cos(Math.PI * c / clear)));
+		double c = Math.min(Math.abs(arc - (piers[span] + piers[span + 1]) / 2) + 0.5, half);
+		double radius = (half * half + height * height) / (2.0 * height);
+		return (int) Math.round(radius - Math.sqrt(radius * radius - c * c));
 	}
 }
