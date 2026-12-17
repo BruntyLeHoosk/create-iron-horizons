@@ -80,19 +80,19 @@ The mod runs Create trains of its own on the network nearest to the world spawn,
 never meet:
 
 - **Regional trains** (2 by default): three cars, 33 blocks nose to tail, each train in a livery of its own: smooth
-  sides in its colour, and a band around the windows, a nose and a roof that differ from train to train. A cab car
-  at each end has a nose that slopes up from the headlights over the coupler to a dark windscreen leaning back under
-  the front of the roof; the middle car carries the pantograph. Sliding doors open over a step at the platforms;
-  inside are seats in the train's colour along the middle and light rods, and from the first seat you look over the
-  driver's shoulder. The machinery hangs below the floor between the bogeys. They run along three stations in a row
-  and back.
+  sides in its colour, and a band around the windows, an apron and a roof that differ from train to train. A cab car
+  at each end has a face in the train's colour between two headlights, over an apron around the coupler and under a
+  dark windscreen that leans back to the front of the roof; the middle car carries the pantograph. Sliding doors
+  open over a step at the platforms; inside are seats in the train's colour along the middle and light rods, and
+  from the first seat you look over the driver's shoulder. The machinery hangs below the floor between the bogeys.
+  They run along three stations in a row and back.
 - **The Colossus**: an express of black riveted plate outlined in brass, on large bogeys under a roof of copper
-  shingles. A power car at each end has a copper hood sloping up from the headlight between brass buffers to the
-  windscreen, brass grilles along the engine room and fans in the roof; a gangway leads from its doors through the
-  engine room and up into the cab. Between them run three to seven coaches with seats, a carpet and lanterns, the
-  middle one an observation car glazed to the roof and under a roof of glass. With three coaches it is 67 blocks
-  long and fits every station; it takes more where the track beyond the station runs straight on. It calls at five
-  stations in a row, there and back.
+  shingles. A power car at each end has a black nose with the headlight in its middle over brass buffers, a line of
+  brass and a short copper hood up to the windscreen, brass grilles along the engine room and fans in the roof; a
+  gangway leads from its doors through the engine room and up into the cab. Between them run three to seven coaches
+  with seats, a carpet and lanterns, the middle one an observation car glazed to the roof and under a roof of glass.
+  With three coaches it is 67 blocks long and fits every station; it takes more where the track beyond the station
+  runs straight on. It calls at five stations in a row, there and back.
 
 Trains are three blocks wide and nearly as wide inside: their walls are Create's copycat panels, which take the look
 of any block and so carry the colours, with windows of glass trapdoors flush with them. A train stops with its first

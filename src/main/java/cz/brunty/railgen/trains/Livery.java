@@ -4,8 +4,8 @@ import net.minecraft.world.item.DyeColor;
 
 /**
  * The colours of a regional train. Its body is concrete in {@code main} below the windows; {@code upper} is the
- * body above them and {@code pillar} stands between them, both the names of blocks. {@code face}, the nose below
- * the windscreen, and {@code roof} name a block that has stairs and slabs, as in {@code <name>_stairs}.
+ * body above them and {@code pillar} stands between them, both the names of blocks. {@code face}, the apron below
+ * the headlights, and {@code roof} name a block that has stairs and slabs, as in {@code <name>_stairs}.
  * {@code mapColor} is the train's colour on the railway map.
  */
 public record Livery(DyeColor main, int mapColor, String upper, String pillar, String face, String roof) {
