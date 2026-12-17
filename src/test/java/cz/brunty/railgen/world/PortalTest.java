@@ -137,6 +137,17 @@ class PortalTest {
 	}
 
 	@Test
+	void aMouthWithoutAFaceLeavesTheTubeRunningOn() {
+		double[] first = sample(100.5, 20.5, 1, 0);
+		double[] last = sample(119.5, 20.5, 1, 0);
+		Portal.Face[] faces = Portal.Face.of(first, last, 20);
+		assertEquals(0, Portal.depth(faces, 0.1, 20, 100, 20));
+		faces[0] = null;
+		assertEquals(Integer.MAX_VALUE, Portal.depth(faces, 0.1, 20, 100, 20));
+		assertEquals(-1, Portal.depth(faces, 19.9, 20, 120, 20), "the other mouth keeps its face");
+	}
+
+	@Test
 	void theFacesOfAShortTunnelStandNoFurtherInThanAQuarterOfIt() {
 		double half = Math.sqrt(0.5);
 		Portal.Face face = Portal.Face.of(sample(100.5, 100.5, half, half), true, 12);

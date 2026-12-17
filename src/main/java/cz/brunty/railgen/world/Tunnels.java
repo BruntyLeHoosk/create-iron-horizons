@@ -42,6 +42,8 @@ final class Tunnels {
 	/** How many blocks of track a niche is long, and how many rows it is high from the bottom of the track. */
 	static final int NICHE_LENGTH = 2;
 	static final int NICHE_HEIGHT = 3;
+	/** Two paths meet where an end of one lies this near an end of the other: the next blocks of track. */
+	private static final double JOIN = 1.5;
 
 	/** What a column of the tube holds in a row. */
 	enum Part {
@@ -52,7 +54,10 @@ final class Tunnels {
 	}
 
 	private final TrackBuilder b;
-	/** The faces of the mouths of each tunnel near the chunk, at its start and at its end. */
+	/**
+	 * The faces of the mouths of each tunnel near the chunk, at its start and at its end; none at an end where the
+	 * tube runs on into the next path.
+	 */
 	private final Map<PathModel.Stretch, Portal.Face[]> faces = new IdentityHashMap<>();
 
 	Tunnels(TrackBuilder b) {
@@ -67,9 +72,32 @@ final class Tunnels {
 	int depth(int i) {
 		PathModel.Stretch stretch = b.stretch[i];
 		PathModel path = b.path(i);
-		Portal.Face[] known = faces.computeIfAbsent(stretch,
-			s -> Portal.Face.of(path.sampleAt(s.from), path.sampleBefore(s.to), s.to - s.from));
+		Portal.Face[] known = faces.computeIfAbsent(stretch, s -> {
+			Portal.Face[] both = Portal.Face.of(path.sampleAt(s.from), path.sampleBefore(s.to), s.to - s.from);
+			if (s.index == 0 && joined(path, path.sample(0)))
+				both[0] = null;
+			if (path.stretchAt(path.length()) == s && joined(path, path.sample(path.sampleCount() - 1)))
+				both[1] = null;
+			return both;
+		});
 		return Portal.depth(known, b.arc[i] - stretch.from, stretch.to - stretch.from, b.x(i), b.z(i));
+	}
+
+	/**
+	 * Whether the tube runs on at an end of a path, {@code end}, into a tunnel of another path that ends there too, so
+	 * that no mouth opens there. Every chunk with a column in the face of that mouth is near the other path as well.
+	 */
+	private boolean joined(PathModel path, double[] end) {
+		for (PathModel other : b.paths)
+			if (other != path)
+				for (double[] its : new double[][] { other.sample(0), other.sample(other.sampleCount() - 1) }) {
+					double dx = its[0] - end[0];
+					double dy = its[1] - end[1];
+					double dz = its[2] - end[2];
+					if (dx * dx + dy * dy + dz * dz <= JOIN * JOIN && other.works(its) == Earthworks.Works.TUNNEL)
+						return true;
+				}
+		return false;
 	}
 
 	/**

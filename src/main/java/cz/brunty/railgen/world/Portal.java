@@ -25,15 +25,16 @@ final class Portal {
 	/**
 	 * How many columns a column of a tunnel {@code length} long, {@code along} blocks of track into it, lies behind
 	 * the faces of its mouths: the fewer of the columns behind each face within {@link #REACH} of it, 0 in a face and
-	 * negative in front of one; {@link Integer#MAX_VALUE} where no face is near and beyond the tunnel.
+	 * negative in front of one; {@link Integer#MAX_VALUE} where no face is near and beyond the tunnel. A mouth without
+	 * a face, where the tube runs on into the next path, has a null face.
 	 */
 	static int depth(Face[] faces, double along, double length, int x, int z) {
 		if (along < 0 || along >= length)
 			return Integer.MAX_VALUE;
 		int depth = Integer.MAX_VALUE;
-		if (along <= REACH)
+		if (faces[0] != null && along <= REACH)
 			depth = faces[0].depth(x, z);
-		if (length - along <= REACH)
+		if (faces[1] != null && length - along <= REACH)
 			depth = Math.min(depth, faces[1].depth(x, z));
 		return depth;
 	}
