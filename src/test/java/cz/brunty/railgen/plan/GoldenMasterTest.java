@@ -69,7 +69,7 @@ class GoldenMasterTest {
 	@Test
 	void versionThreePlansWhatItPlannedLast() {
 		assertPlans(PlanRules.V3,
-			"hubs 763963ab8779688d, track f151265218885a0c, trackside 5162212ae8e9cd9b",
+			"hubs 763963ab8779688d, track 097a0919da4d4ac1, trackside 5162212ae8e9cd9b",
 			"hubs 5c7e772eae2781ec, track 0bd3a617e039b72b, trackside 4fda926d91317980",
 			"hubs 134b58b7c910420a, track 0807dc7b53c7dcbd, trackside 031e959aa28f04e6",
 			"hubs a23063db187b05b6, track feb3ac9ba6f00885, trackside 147bec135734d8fa",

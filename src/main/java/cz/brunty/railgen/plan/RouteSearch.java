@@ -221,7 +221,8 @@ public final class RouteSearch {
 		// with care only a better way than the hasty one is worth finding
 		Result careful = search(start, startHeight, goal, goalHeight, region, villages, terrain, AROUND, CARE, hasty
 			.moves() != null ? hasty.cost() : Double.MAX_VALUE);
-		if (careful.moves() != null)
+		// a landing is costed back from the goal, a way found forward from the start: only the latter compares two ways
+		if (careful.moves() != null && (hasty.moves() == null || careful.cost() < hasty.cost()))
 			return careful.after(hasty);
 		if (hasty.moves() != null)
 			return hasty.after(careful);
