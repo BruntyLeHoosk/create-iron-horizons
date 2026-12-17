@@ -32,6 +32,7 @@ import com.simibubi.create.content.trains.track.TrackBlockEntity;
 
 import cz.brunty.railgen.CreateRailgen;
 import cz.brunty.railgen.plan.Dir;
+import cz.brunty.railgen.plan.Earthworks;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.HubPlan;
 import cz.brunty.railgen.plan.Layout;
@@ -80,6 +81,7 @@ public final class SelfTest {
 	/** The loading gauge: this far either side of a track's centre line, this high above the track. */
 	private static final double GAUGE_HALF_WIDTH = 2.5;
 	private static final int GAUGE_HEIGHT = 5;
+	private static final int TUNNEL_GAUGE_HEIGHT = 6;
 
 	private static final TicketType<ChunkPos> ISOLATED = TicketType.create("create_railgen_selftest",
 		Comparator.comparingLong(ChunkPos::toLong));
@@ -538,7 +540,7 @@ public final class SelfTest {
 			Hub[] ends = setup.routeEnds().get(i);
 			String name = ends[0].name() + " -> " + ends[1].name();
 			checkBlocks(level, route.layout(), name, problems);
-			checkGauge(level, route.layout(), name, gauge, problems);
+			checkGauge(level, route.layout(), name, true, gauge, problems);
 			checkEarthworks(route, name, problems);
 			try {
 				MapImages.write(level, route, ends, dir.resolve("route-" + i));
@@ -611,12 +613,18 @@ public final class SelfTest {
 	/**
 	 * Nothing a train could hit stands in the loading gauge above the track: no collision box comes nearer to the
 	 * centre line than the gauge's half width, so the corner of a post beside a diagonal counts, not only the centre
-	 * of its block. Each column is measured from the stretch of the line around its nearest point. Adds the gauge
-	 * columns checked and the blocks found grown into the gauge to {@code tally}: trees and cave decorations of
-	 * neighbouring chunks can grow into it after it was cleared, and the runtime clears them again, so such a block
-	 * is a problem only where no sweep of the runtime is still to come for it.
+	 * of its block. The gauge is five rows high, and six in a tunnel of a line between stations; a station builds
+	 * over its own tracks by the gauge of the open line. Each column is measured from the stretch of the line around
+	 * its nearest point. Adds the gauge columns checked and the blocks found grown into the gauge to {@code tally}:
+	 * trees and cave decorations of neighbouring chunks can grow into it after it was cleared, and the runtime clears
+	 * them again, so such a block is a problem only where no sweep of the runtime is still to come for it.
 	 */
 	static void checkGauge(ServerLevel level, Layout layout, String name, int[] tally, List<String> problems) {
+		checkGauge(level, layout, name, false, tally, problems);
+	}
+
+	private static void checkGauge(ServerLevel level, Layout layout, String name, boolean line, int[] tally,
+		List<String> problems) {
 		PathModel model = PathModel.of(layout);
 		// a block whose centre lies this far from the line can still reach into the gauge with a corner
 		double reach = GAUGE_HALF_WIDTH + Math.sqrt(0.5);
@@ -637,12 +645,15 @@ public final class SelfTest {
 			int y = (int) column.getValue()[1];
 			if (column.getValue()[0] <= GAUGE_HALF_WIDTH)
 				tally[0]++;
+			int near = (int) column.getValue()[2];
+			boolean tunnel = line && model.works(model.sample(near)) == Earthworks.Works.TUNNEL;
+			int height = tunnel ? TUNNEL_GAUGE_HEIGHT : GAUGE_HEIGHT;
 			// a block in the row of the track can stand up into the gauge, as the post of a wall does
-			for (int yy = y; yy <= y + GAUGE_HEIGHT; yy++) {
+			for (int yy = y; yy <= y + height; yy++) {
 				BlockPos pos = new BlockPos(x, yy, z);
 				BlockState state = level.getBlockState(pos);
 				if (state.getBlock() instanceof TrackBlock
-					|| !intrudes(model, (int) column.getValue()[2], y, pos, state.getCollisionShape(level, pos)))
+					|| !intrudes(model, near, y, height, pos, state.getCollisionShape(level, pos)))
 					continue;
 				if (RailRuntime.overgrowth(state) && sweepPending(level, pos))
 					tally[1]++;
@@ -673,10 +684,10 @@ public final class SelfTest {
 	 * {@code near}. The gauge ends square where the path ends: beyond a buffer stop, or where another path takes over.
 	 * The line between samples is a chord of a curve, so a box touching the gauge of the curve itself is let pass.
 	 */
-	private static boolean intrudes(PathModel model, int near, int y, BlockPos pos, VoxelShape shape) {
+	private static boolean intrudes(PathModel model, int near, int y, int height, BlockPos pos, VoxelShape shape) {
 		int last = model.sampleCount() - 1;
 		for (AABB box : shape.toAabbs()) {
-			if (pos.getY() + box.maxY <= y + 1 || pos.getY() + box.minY >= y + 1 + GAUGE_HEIGHT)
+			if (pos.getY() + box.maxY <= y + 1 || pos.getY() + box.minY >= y + 1 + height)
 				continue;
 			double x0 = pos.getX() + box.minX;
 			double z0 = pos.getZ() + box.minZ;

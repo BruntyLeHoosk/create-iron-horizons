@@ -517,7 +517,7 @@ final class TrackBuilder {
 	/**
 	 * A masonry deck under the ballast where a cave or ravine opens below the bed, with parapets and, where there
 	 * is ground to stand on, piers. On a diagonal the rim of a cave can part the two rows of a parapet, whose posts
-	 * would then not join, so only a line along an axis gets one.
+	 * would then not join, so the parapet is of whole blocks there, as on a bridge.
 	 */
 	private void underbridge(int i, int x, int y, int z, Stone stone, List<Integer> gauge) {
 		carry(i, x, y - 3, z, stone.block());
@@ -527,8 +527,12 @@ final class TrackBuilder {
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 		} else {
 			carry(i, x, y - 1, z, stone.block());
-			if (axisAlong(i) != null && railing(i, y + 1))
-				out.setConnected(x, y, z, stone.wall());
+			if (railing(i, y + 1)) {
+				if (axisAlong(i) != null)
+					out.setConnected(x, y, z, stone.wall());
+				else
+					carry(i, x, y, z, stone.block());
+			}
 		}
 		if (ground[i] != NONE && spanPosition(i, UNDERBRIDGE_SPAN) < 2)
 			for (int yy = y - 4; yy > ground[i]; yy--)
@@ -557,11 +561,13 @@ final class TrackBuilder {
 			if (natural <= level) {
 				fellBeside(i, x, z);
 				clearDrift(i, x, level, z);
-			} else if (capped && d <= TUNNEL_WALL)
-				// the wall of the gallery beside it, or of a cutting whose side stands too high to be opened
-				for (int yy = formation; yy <= formation + TUNNEL_CLEARANCE; yy++)
-					out.set(x, yy, z, stone);
-			else if (Grading.retained(d, natural - formation, rock))
+			} else if (capped && d <= TUNNEL_WALL) {
+				// the wall of the gallery beside it, or of a cutting whose side stands too high to be opened; it
+				// faces the ground it finds, so nothing stands under an overhang whose foot is open
+				for (int yy = formation; yy <= formation + TUNNEL_CLEARANCE + 1; yy++)
+					if (LineMaterials.ground(out.get(x, yy, z)))
+						out.set(x, yy, z, stone);
+			} else if (Grading.retained(d, natural - formation, rock))
 				// a wall that reaches the ground keeps the turf on top of it
 				for (int yy = soilCut; yy <= Math.min(formation + Grading.wallTop(d, natural - formation), natural - 1); yy++)
 					out.set(x, yy, z, stone);

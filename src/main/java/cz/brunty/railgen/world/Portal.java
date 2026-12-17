@@ -16,9 +16,12 @@ final class Portal {
 
 	private Portal() {}
 
-	/** Whether an arc length lies in the face of a tunnel that runs from {@code from} to {@code to}. */
+	/**
+	 * Whether an arc length lies in the face of a tunnel that runs from {@code from} to {@code to}. Columns beyond
+	 * the end of a path that ends in a tunnel lie outside the run, and so in no face.
+	 */
 	static boolean face(double arc, double from, double to, double slice) {
-		return arc < from + slice || arc >= to - slice;
+		return arc >= from && arc < from + slice || arc < to && arc >= to - slice;
 	}
 
 	/**

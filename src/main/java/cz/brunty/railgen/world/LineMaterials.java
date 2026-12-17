@@ -60,9 +60,10 @@ final class LineMaterials {
 	/** Timber of a stretch of line: a trestle and the fences along the line share it. */
 	record Timber(BlockState planks, BlockState slab, BlockState log, BlockState fence) {
 
-		/** The log lying along a horizontal axis, or standing for null. */
+		/** The log lying along a horizontal axis, or standing for null; masonry in its place lies every way alike. */
 		BlockState beam(Direction.Axis axis) {
-			return log.setValue(RotatedPillarBlock.AXIS, axis == null ? Direction.Axis.Y : axis);
+			return log.hasProperty(RotatedPillarBlock.AXIS)
+				? log.setValue(RotatedPillarBlock.AXIS, axis == null ? Direction.Axis.Y : axis) : log;
 		}
 	}
 
@@ -138,6 +139,11 @@ final class LineMaterials {
 
 	static Timber timber(Tones tones) {
 		return TIMBER[tones.wood().ordinal()];
+	}
+
+	/** Masonry in the place of timber, where timber would burn. */
+	static Timber fireproof(Stone stone) {
+		return new Timber(stone.block(), stone.slab(), stone.block(), stone.wall());
 	}
 
 	/** A Create girder along {@code axis}; one standing in water holds the water, so no dry hole is left around it. */

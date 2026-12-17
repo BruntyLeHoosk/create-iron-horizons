@@ -277,7 +277,7 @@ final class EarthworkMetrics {
 	}
 
 	private void girders(int x, int y, int z) {
-		for (int yy = y - 3; yy > level.getMinBuildHeight(); yy--) {
+		for (int yy = y - 2; yy > level.getMinBuildHeight(); yy--) {
 			BlockState state = level.getBlockState(at.set(x, yy, z));
 			if (!state.is(AllBlocks.METAL_GIRDER.get()))
 				return;

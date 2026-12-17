@@ -79,7 +79,7 @@ final class Bridges {
 			boolean bedded = d <= TrackBuilder.GAUGE && b.out.get(x, y - 2, z) == m.block();
 			b.carry(i, x, y - 1, z, bedded ? b.ballast(i) : d <= TrackBuilder.GAUGE ? m.block() : m.accent());
 		} else if (kind == Crossing.Kind.TRESTLE) {
-			Timber w = b.timber(i);
+			Timber w = timber(i);
 			Direction.Axis along = b.axisAlong(i);
 			b.carry(i, x, y - 1, z, d <= TrackBuilder.GAUGE || along == null ? w.planks() : w.beam(along));
 		} else
@@ -117,7 +117,7 @@ final class Bridges {
 			return;
 		}
 		BlockState rail = masonry ? b.stone(i).wall()
-			: crossing.kind == Crossing.Kind.TRESTLE ? b.timber(i).fence() : LineMaterials.BARS;
+			: crossing.kind == Crossing.Kind.TRESTLE ? timber(i).fence() : LineMaterials.BARS;
 		b.out.setConnected(x, y, z, rail);
 		if (lit && !masonry && b.clear(i, y + 1, y + 1, TrackBuilder.LANTERN))
 			b.out.set(x, y + 1, z, LineMaterials.LAMP_STANDING);
@@ -170,11 +170,11 @@ final class Bridges {
 
 	/**
 	 * A timber trestle: stringers under the deck's edges and, at every bent, a cap beam on two legs with fence ties
-	 * between them. Over lava the legs are masonry, which does not burn.
+	 * between them.
 	 */
 	private void trestle(int i, int x, int y, int z, Crossing crossing) {
 		double d = b.dist[i];
-		Timber w = b.timber(i);
+		Timber w = timber(i);
 		Direction.Axis along = b.axisAlong(i);
 		boolean bent = crossing.sliceAt(b.arc[i], 0, b.slice[i], false);
 		if (bent && d <= TrackBuilder.SIDE)
@@ -185,11 +185,21 @@ final class Bridges {
 			return;
 		if (d > TrackBuilder.GAUGE && d <= TrackBuilder.SIDE)
 			for (int yy = y - 3; yy > b.ground[i]; yy--)
-				b.carry(i, x, yy, z, b.lava[i] ? b.stone(i).block() : w.beam(null));
+				b.carry(i, x, yy, z, w.beam(null));
 		else if (d <= TrackBuilder.GAUGE)
 			for (int yy = y - 2 - BENT_TIE; yy > b.ground[i] + 1; yy -= BENT_TIE)
 				if (b.out.get(x, yy, z).isAir())
 					b.carryConnected(i, x, yy, z, w.fence());
+	}
+
+	/** The timber of column i; over lava the masonry takes its place, which does not burn. */
+	private Timber timber(int i) {
+		return b.lava[i] ? LineMaterials.fireproof(b.stone(i)) : b.timber(i);
+	}
+
+	/** A girder along {@code axis} under the deck, which holds the water it lies in. */
+	private BlockState beam(int x, int y, int z, Direction.Axis axis) {
+		return LineMaterials.girder(axis, b.out.get(x, y, z).getFluidState().isSourceOfType(Fluids.WATER));
 	}
 
 	/**
@@ -204,24 +214,23 @@ final class Bridges {
 		boolean edge = d > TrackBuilder.CORE && d <= TrackBuilder.GAUGE;
 		if (!crossing.straight) {
 			if (edge)
-				b.carryConnected(i, x, y - 2, z, along == null ? LineMaterials.IRON : LineMaterials.girder(along, false));
+				b.carryConnected(i, x, y - 2, z, along == null ? LineMaterials.IRON : beam(x, y - 2, z, along));
 			if (d <= TrackBuilder.SIDE && crossing.pierAt(a, PIER))
 				fill(i, x, d <= TrackBuilder.CORE ? y - 2 : y - 3, z, true);
 			return;
 		}
 		boolean bent = crossing.sliceAt(a, -TOWER, b.slice[i], false) || crossing.sliceAt(a, TOWER, b.slice[i], false);
 		if (edge)
-			b.carryConnected(i, x, y - 2, z, along == null ? LineMaterials.IRON : LineMaterials.girder(along, false));
+			b.carryConnected(i, x, y - 2, z, along == null ? LineMaterials.IRON : beam(x, y - 2, z, along));
 		else if (bent && d <= TrackBuilder.CORE)
 			b.carryConnected(i, x, y - 2, z,
-				along == null ? LineMaterials.IRON : LineMaterials.girder(TrackBuilder.across(along), false));
+				along == null ? LineMaterials.IRON : beam(x, y - 2, z, TrackBuilder.across(along)));
 		if (b.ground[i] == TrackBuilder.NONE)
 			return;
 		int foot = b.ground[i] + PLINTH;
 		if (bent && edge) {
 			for (int yy = y - 3; yy > foot; yy--)
-				b.carryConnected(i, x, yy, z, LineMaterials.girder(Direction.Axis.Y,
-					b.out.get(x, yy, z).getFluidState().isSourceOfType(Fluids.WATER)));
+				b.carryConnected(i, x, yy, z, beam(x, yy, z, Direction.Axis.Y));
 			for (int yy = Math.min(foot, y - 3); yy > b.ground[i]; yy--)
 				b.carry(i, x, yy, z, b.stone(i).block());
 		}
@@ -239,9 +248,9 @@ final class Bridges {
 		double a = b.arc[i];
 		Direction.Axis along = b.axisAlong(i);
 		if (d > TrackBuilder.CORE && d <= TrackBuilder.GAUGE)
-			b.carryConnected(i, x, y - 2, z, along == null ? LineMaterials.IRON : LineMaterials.girder(along, false));
+			b.carryConnected(i, x, y - 2, z, along == null ? LineMaterials.IRON : beam(x, y - 2, z, along));
 		else if (d <= TrackBuilder.CORE && along != null && crossing.post(a, b.slice[i]))
-			b.carryConnected(i, x, y - 2, z, LineMaterials.girder(TrackBuilder.across(along), false));
+			b.carryConnected(i, x, y - 2, z, beam(x, y - 2, z, TrackBuilder.across(along)));
 		if (d <= TrackBuilder.SIDE && crossing.pierAt(a, crossing.kind.pier))
 			fill(i, x, y - 3, z, true);
 	}

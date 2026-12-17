@@ -47,15 +47,16 @@ final class Tunnels {
 		boolean rib = Chainage.within(along, RIB) < slice;
 		int top;
 		if (d > TrackBuilder.SIDE) {
-			top = y + TrackBuilder.TUNNEL_CLEARANCE - 1;
+			top = y + TrackBuilder.TUNNEL_CLEARANCE;
 			for (int yy = y - 1; yy <= top; yy++)
 				b.out.set(x, yy, z, lining(i, x, yy, z, rib));
 			if (rib)
 				prop(i, x, y - 2, z);
 		} else {
-			// opened for every track that runs through the column, not only the nearest
-			int crown = Math.max(d <= TrackBuilder.GAUGE ? y + TrackBuilder.TUNNEL_CLEARANCE
-				: y + TrackBuilder.TUNNEL_CLEARANCE - 1, b.gaugeTop(i));
+			// opened for every track that runs through the column, not only the nearest; the vault comes a row
+			// lower only where a whole block stays out of the gauge
+			int crown = Math.max(Grading.clears(d, slice, 0.5) ? y + TrackBuilder.TUNNEL_CLEARANCE - 1
+				: y + TrackBuilder.TUNNEL_CLEARANCE, b.gaugeTop(i));
 			b.carry(i, x, y - 1, z, d <= TrackBuilder.CORE && ChunkWriter.isGround(b.out.get(x, y - 2, z))
 				? b.ballast(i) : m.block());
 			for (int yy = Math.min(y, b.gaugeFloor(i)); yy <= crown; yy++)

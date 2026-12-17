@@ -9,6 +9,14 @@ import org.junit.jupiter.api.Test;
 class PortalTest {
 
 	@Test
+	void columnsBeyondTheEndOfAPathThatEndsInATunnelAreInNoFace() {
+		assertFalse(Portal.face(92, 40, 90, 1));
+		assertFalse(Portal.face(90, 40, 90, 1));
+		assertFalse(Portal.face(-0.5, 0, 50, 1));
+		assertTrue(Portal.face(0.5, 0, 50, 1));
+	}
+
+	@Test
 	void theFaceIsTheOutermostSliceOfColumnsAtEachEnd() {
 		int face = 0;
 		for (int arc = 40; arc < 90; arc++)
