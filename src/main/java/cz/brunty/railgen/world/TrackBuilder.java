@@ -654,9 +654,15 @@ final class TrackBuilder {
 	}
 
 	/** What grows out of the ground under it and is no tree: grass, ferns, flowers and bushes. */
-	private static boolean plant(BlockState state) {
+	static boolean plant(BlockState state) {
 		return state.getBlock() instanceof BushBlock ? state.getFluidState().isEmpty()
 			: ChunkWriter.isVegetation(state) && !ChunkWriter.isTree(state);
+	}
+
+	/** Whether a place holds only air or what grows, so that a light member of a bridge can take it. */
+	boolean vacant(int x, int y, int z) {
+		BlockState state = out.get(x, y, z);
+		return state.isAir() || ChunkWriter.isTree(state) || plant(state);
 	}
 
 	/** Snow that lay on a column lies on its new top again. */

@@ -92,8 +92,10 @@ final class Furniture {
 		} else if (d > TrackBuilder.SIDE && d <= TrackBuilder.SIDE + slice && b.arc[i] >= ENDS
 			&& b.arc[i] <= path.length() - ENDS && fenced(b.arc[i], path.style())) {
 			int foot = foot(x, z, formation, 1, 1);
-			if (foot != TrackBuilder.NONE && b.out.get(x, foot, z).is(Blocks.GRASS_BLOCK))
+			if (foot != TrackBuilder.NONE && turf(b.out.get(x, foot, z))) {
 				b.out.setConnected(x, foot + 1, z, b.timber(i).fence());
+				b.clearPlants(x, foot + 1, z);
+			}
 		}
 	}
 
@@ -117,7 +119,13 @@ final class Furniture {
 	}
 
 	private static boolean free(BlockState state) {
-		return state.isAir() || state.getFluidState().isEmpty() && state.canBeReplaced() || state.is(Blocks.SNOW);
+		return state.isAir() || state.getFluidState().isEmpty() && state.canBeReplaced() || TrackBuilder.plant(state)
+			|| state.is(Blocks.SNOW);
+	}
+
+	/** Grass, or the bare soil that a felled tree leaves in it. */
+	private static boolean turf(BlockState state) {
+		return state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.DIRT);
 	}
 
 	private void post(int i, int x, int y, int z, Piece piece) {

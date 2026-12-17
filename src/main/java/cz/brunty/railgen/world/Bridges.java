@@ -143,7 +143,7 @@ final class Bridges {
 		for (int yy = y - 3; yy >= Math.max(bottom, b.ground[i] + 1); yy--)
 			b.carry(i, x, yy, z, yy == bottom ? b.stone(i).accent() : b.masonry(i, x, yy, z));
 		Direction.Axis along = b.axisAlong(i);
-		if (along == null || bottom - 1 <= b.ground[i] || !b.out.get(x, bottom - 1, z).isAir())
+		if (along == null || bottom - 1 <= b.ground[i] || !b.vacant(x, bottom - 1, z))
 			return;
 		boolean onwards = a >= (crossing.pier(span) + crossing.pier(span + 1)) / 2;
 		double beside = onwards ? a + 1 : a - 1;
@@ -188,7 +188,7 @@ final class Bridges {
 				b.carry(i, x, yy, z, w.beam(null));
 		else if (d <= TrackBuilder.GAUGE)
 			for (int yy = y - 2 - BENT_TIE; yy > b.ground[i] + 1; yy -= BENT_TIE)
-				if (b.out.get(x, yy, z).isAir())
+				if (b.vacant(x, yy, z))
 					b.carryConnected(i, x, yy, z, w.fence());
 	}
 
@@ -238,7 +238,7 @@ final class Bridges {
 			return;
 		BlockState tie = LineMaterials.girder(bent ? TrackBuilder.across(along) : along, false);
 		for (int yy = y - 2 - TOWER_TIE; yy > foot; yy -= TOWER_TIE)
-			if (b.out.get(x, yy, z).isAir())
+			if (b.vacant(x, yy, z))
 				b.carryConnected(i, x, yy, z, tie);
 	}
 
