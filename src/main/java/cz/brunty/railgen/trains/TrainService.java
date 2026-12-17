@@ -41,8 +41,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -58,7 +60,10 @@ public final class TrainService {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
 	private static final int INTERVAL = 20;
-	/** How long a line may take to generate before it is given up and another is picked. */
+	/**
+	 * How long a line may go without a new ticket, or stay unready once it has them all, before it is given up and
+	 * another is picked. A line that keeps getting tickets is on its way, however slowly the server generates it.
+	 */
 	private static final int PREPARE_TIMEOUT_TICKS = 20 * 60 * 10;
 	/** After running the trains failed, how long before trying again. */
 	private static final int RETRY_TICKS = 20 * 60 * 5;
@@ -82,6 +87,14 @@ public final class TrainService {
 	 * the disk: a tick of ten seconds.
 	 */
 	private static final int RELEASED_PER_INTERVAL = 8;
+
+	/**
+	 * How many chunks of a line are on their way at a time, see {@link TicketFeed}: about as many as the server
+	 * generates in a second, and while a player waits for chunks of their own, as many as the game has on their way
+	 * for that player.
+	 */
+	private static final int ON_THE_WAY = 32;
+	private static final int ON_THE_WAY_BESIDE_PLAYERS = 4;
 
 	private record LineTicket(long chunk, int radius) {}
 
@@ -116,7 +129,8 @@ public final class TrainService {
 		final Wanted wanted;
 		final CompletableFuture<Lines.Line> planning;
 		Lines.Line line;
-		boolean ticketed;
+		TicketFeed<LineTicket> tickets;
+		/** Ticks since the line last got a ticket. */
 		int ticks;
 		int settled;
 		/** Once built: the train, and the chunks under it kept ticking until Create has seen its drivers. */
@@ -127,6 +141,7 @@ public final class TrainService {
 		/** The entry of its schedule the train starts from: a call at the stop it is built at. */
 		int firstEntry;
 		int departing;
+		private TrainDesign smallest;
 
 		Job(int number, Wanted wanted, CompletableFuture<Lines.Line> planning) {
 			this.number = number;
@@ -137,6 +152,13 @@ public final class TrainService {
 		boolean colossus() {
 			return number == 0;
 		}
+
+		/** The smallest train the job can build, to hold against Create's limits. */
+		TrainDesign smallest() {
+			if (smallest == null)
+				smallest = colossus() ? TrainDesign.colossus(Consist.MIN_COACHES) : TrainDesign.regional(number);
+			return smallest;
+		}
 	}
 
 	private TrainService() {}
@@ -144,13 +166,19 @@ public final class TrainService {
 	public static void onLevelTick(LevelTickEvent.Post event) {
 		if (!(event.getLevel() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD)
 			return;
-		if (level.getGameTime() % INTERVAL != 0 || !RailgenConfig.SPEC.isLoaded())
+		boolean feeding = job != null && job.tickets != null && !job.tickets.done();
+		boolean due = level.getGameTime() % INTERVAL == 0;
+		if (!due && !feeding || !RailgenConfig.SPEC.isLoaded())
 			return;
 		NetworkPlan plan = Plans.get(level);
 		if (plan == null)
 			return;
 		try {
-			tick(level, plan);
+			// when due, the line is fed once the job has been looked at
+			if (due)
+				tick(level, plan);
+			else if (wanted(level, job))
+				feed(level, job);
 		} catch (RuntimeException e) {
 			LOGGER.error("Running the network's trains failed", e);
 			cancel(level);
@@ -215,8 +243,7 @@ public final class TrainService {
 			cancel(level);
 			return;
 		}
-		if (job != null && job.train == null && TrainAssembler.beyondLimits(job.colossus()
-			? TrainDesign.colossus(Consist.MIN_COACHES) : TrainDesign.regional(job.number)) != null) {
+		if (job != null && job.train == null && TrainAssembler.beyondLimits(job.smallest()) != null) {
 			// Create's config changed while the line was prepared; the next tick says why
 			cancel(level);
 			return;
@@ -388,10 +415,14 @@ public final class TrainService {
 			return;
 		}
 
-		if (!j.ticketed) {
-			tickets(level, j.line);
-			j.ticketed = true;
+		if (j.tickets == null) {
+			List<Long> chunks = new ArrayList<>(j.line.trackChunks());
+			chunks.addAll(j.line.stationChunks());
+			PlanAhead.along(level, chunks);
+			j.tickets = new TicketFeed<>(lineTickets(j.line));
 		}
+		if (!j.tickets.done())
+			feed(level, j);
 		j.ticks += INTERVAL;
 
 		Lines.Stop oneWay = oneWayStop(level, j.line);
@@ -408,8 +439,8 @@ public final class TrainService {
 		j.settled = stations != null && RailRuntime.idle(level) ? j.settled + INTERVAL : 0;
 		if (j.settled < SETTLE_TICKS) {
 			if (j.ticks > PREPARE_TIMEOUT_TICKS)
-				giveUp(level, "the track of " + names(j.line) + " was not ready after "
-					+ PREPARE_TIMEOUT_TICKS / 20 / 60 + " minutes");
+				giveUp(level, "the track of " + names(j.line) + " was not ready " + PREPARE_TIMEOUT_TICKS / 20 / 60
+					+ " minutes after its last chunks were asked for");
 			return;
 		}
 		try {
@@ -445,7 +476,7 @@ public final class TrainService {
 	private static boolean loaded(ServerLevel level, Lines.Line line) {
 		for (Set<Long> chunks : List.of(line.trackChunks(), line.stationChunks()))
 			for (long c : chunks)
-				if (level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c)) == null)
+				if (!here(level, c))
 					return false;
 		return true;
 	}
@@ -649,8 +680,8 @@ public final class TrainService {
 		Job j = job;
 		job = null;
 		abandoned = true;
-		if (j != null && j.line != null && j.ticketed)
-			releasing.addAll(lineTickets(j.line));
+		if (j != null && j.tickets != null)
+			releasing.addAll(j.tickets.given());
 		if (j != null)
 			for (long chunk : j.ahead)
 				releasing.add(new LineTicket(chunk, TRACK_TICKET));
@@ -673,9 +704,53 @@ public final class TrainService {
 		return tickets;
 	}
 
-	private static void tickets(ServerLevel level, Lines.Line line) {
-		for (LineTicket ticket : lineTickets(line))
+	/**
+	 * Whether the train being prepared is still to be built: what {@link #tick} cancels a job for, asked on the ticks
+	 * between so that a line gets no more tickets once the config, Create's limits or the last player leaving have
+	 * ended it.
+	 */
+	private static boolean wanted(ServerLevel level, Job j) {
+		boolean configured = RailgenConfig.TRAINS.get()
+			&& (j.colossus() ? RailgenConfig.COLOSSUS.get() : j.number <= RailgenConfig.REGIONAL_TRAINS.get());
+		return configured && TrainAssembler.beyondLimits(j.smallest()) == null && RailRuntime.ticksBlockEntities(level);
+	}
+
+	private static void feed(ServerLevel level, Job j) {
+		int most = playersWait(level) ? ON_THE_WAY_BESIDE_PLAYERS : ON_THE_WAY;
+		List<LineTicket> given = j.tickets.next(most, t -> missing(level, t), t -> PlanAhead.planned(level, t.chunk));
+		for (LineTicket ticket : given)
 			ticket(level, ticket.chunk, ticket.radius, true);
+		if (!given.isEmpty())
+			j.ticks = 0;
+	}
+
+	/**
+	 * Whether a chunk that a player is to see is not there yet. A spectator's view counts only if spectators generate
+	 * chunks: otherwise the game asks for none of the chunks they miss, and the line would wait for nothing.
+	 */
+	private static boolean playersWait(ServerLevel level) {
+		boolean spectators = level.getGameRules().getBoolean(GameRules.RULE_SPECTATORSGENERATECHUNKS);
+		boolean[] missing = new boolean[1];
+		for (ServerPlayer player : level.players())
+			if (spectators || !player.isSpectator())
+				player.getChunkTrackingView().forEach(pos -> missing[0] |= !here(level, pos.toLong()));
+		return missing[0];
+	}
+
+	/** How many of the chunks that a ticket loads are not there yet: its own and those within its radius. */
+	private static int missing(ServerLevel level, LineTicket ticket) {
+		int x = ChunkPos.getX(ticket.chunk);
+		int z = ChunkPos.getZ(ticket.chunk);
+		int missing = 0;
+		for (int dx = -ticket.radius; dx <= ticket.radius; dx++)
+			for (int dz = -ticket.radius; dz <= ticket.radius; dz++)
+				if (!here(level, ChunkPos.asLong(x + dx, z + dz)))
+					missing++;
+		return missing;
+	}
+
+	private static boolean here(ServerLevel level, long chunk) {
+		return level.getChunkSource().getChunkNow(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)) != null;
 	}
 
 	private static void letGo(ServerLevel level) {

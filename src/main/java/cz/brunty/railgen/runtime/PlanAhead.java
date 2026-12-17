@@ -1,10 +1,15 @@
 package cz.brunty.railgen.runtime;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -20,6 +25,7 @@ import cz.brunty.railgen.world.Plans;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -28,9 +34,10 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
 /**
  * Plans the network ahead of world generation, on most cores. Planning a route samples the terrain generator for a
  * second or so, and Minecraft runs the feature step of all chunks on a single "worldgen" thread: a route first planned
- * there holds up every chunk being generated. So the hubs and routes that chunks around each player may need, and those
- * around spawn when the world loads, are planned in the background, many at once. Generation then finds them ready, or
- * waits only for the one it needs while the others are planned beside it.
+ * there holds up every chunk being generated. So the hubs and routes that chunks around each player may need, those
+ * around spawn when the world loads and those along a line that is generated for a train are planned in the
+ * background, many at once. Generation then finds them ready, or waits only for the one it needs while the others are
+ * planned beside it; a line's chunks are not even asked for before theirs are {@link #planned}.
  */
 public final class PlanAhead {
 
@@ -46,8 +53,14 @@ public final class PlanAhead {
 	/** The most planning threads, however many cores there are. */
 	private static final int MAX_THREADS = 8;
 	private static final int THREADS = threads(Runtime.getRuntime().availableProcessors());
+	/**
+	 * The feature step runs this many chunks beyond a chunk that a line's ticket asks for: a station's ticket loads
+	 * two chunks around its own, and a loaded chunk needs the features of its neighbours.
+	 */
+	private static final int FEATURE_MARGIN = 3;
 
-	private static final Set<Long> requested = ConcurrentHashMap.newKeySet();
+	/** What was requested, done once it is planned or planning it failed. */
+	private static final Map<Want, CompletableFuture<Void>> requested = new HashMap<>();
 	private static ExecutorService pool;
 	private static NetworkPlan requestedFor;
 
@@ -82,37 +95,106 @@ public final class PlanAhead {
 		NetworkPlan plan = Plans.get(level);
 		if (plan == null)
 			return;
-		if (plan != requestedFor || requested.size() > MAX_REQUESTED) {
-			requested.clear();
-			requestedFor = plan;
-		}
 		int pcx = NetworkPlan.cellOf(at.getX());
 		int pcz = NetworkPlan.cellOf(at.getZ());
-		List<int[]> wanted = new ArrayList<>();
+		List<Want> wanted = new ArrayList<>();
 		// a chunk of cell (cx, cz) needs its hub and the routes keyed by (cx - 1, cz) east and (cx, cz - 1) south
 		for (int cx = pcx - 2; cx <= pcx + 1; cx++)
 			for (int cz = pcz - 2; cz <= pcz + 1; cz++) {
 				if (Math.abs(cx - pcx) <= 1 && Math.abs(cz - pcz) <= 1)
-					wanted.add(new int[] { cx, cz, 0 });
-				wanted.add(new int[] { cx, cz, 1 });
-				wanted.add(new int[] { cx, cz, 2 });
+					wanted.add(new Want(cx, cz, Want.HUB));
+				wanted.add(new Want(cx, cz, Want.EAST));
+				wanted.add(new Want(cx, cz, Want.SOUTH));
 			}
-		wanted.sort(Comparator.comparingInt(w -> Math.max(Math.abs(w[0] - pcx), Math.abs(w[1] - pcz)) * 3 + w[2]));
-		for (int[] w : wanted) {
-			long key = ((long) w[0] << 34) ^ (((long) w[1] & 0xFFFFFFFFL) << 2) ^ w[2];
-			if (!requested.add(key))
+		wanted.sort(Comparator.comparingInt(w -> Math.max(Math.abs(w.cx - pcx), Math.abs(w.cz - pcz)) * 3 + w.kind));
+		request(plan, wanted);
+	}
+
+	/**
+	 * Requests everything that generating the given chunks can need. The chunks of a train's line are generated far
+	 * from any player and from spawn, where nothing has asked for the routes that cross the line.
+	 */
+	public static synchronized void along(ServerLevel level, Collection<Long> chunks) {
+		NetworkPlan plan = Plans.get(level);
+		if (plan != null)
+			request(plan, wants(chunks));
+	}
+
+	/**
+	 * Whether everything is planned that generating a chunk of a line can need, with the chunks a ticket loads around
+	 * it; what is not requested yet is requested now. A chunk generated before that has the generation thread wait
+	 * for the planning thread that works on its route, or plan the route itself if none has begun.
+	 */
+	public static synchronized boolean planned(ServerLevel level, long chunk) {
+		NetworkPlan plan = Plans.get(level);
+		return plan == null || planned(plan, wants(List.of(chunk)));
+	}
+
+	static synchronized boolean planned(NetworkPlan plan, Collection<Want> wanted) {
+		request(plan, wanted);
+		for (Want w : wanted)
+			if (!requested.get(w).isDone())
+				return false;
+		return true;
+	}
+
+	/**
+	 * What generating {@code chunks} can ask the plan for: the hub plan of every cell that they or the chunks around
+	 * them lie in, and the four routes that meet at it.
+	 */
+	static Set<Want> wants(Collection<Long> chunks) {
+		Set<Want> wanted = new LinkedHashSet<>();
+		Set<Long> cells = new HashSet<>();
+		for (long chunk : chunks)
+			for (int dx = -FEATURE_MARGIN; dx <= FEATURE_MARGIN; dx += 2 * FEATURE_MARGIN)
+				for (int dz = -FEATURE_MARGIN; dz <= FEATURE_MARGIN; dz += 2 * FEATURE_MARGIN) {
+					int cx = NetworkPlan.cellOf((ChunkPos.getX(chunk) + dx << 4) + 7);
+					int cz = NetworkPlan.cellOf((ChunkPos.getZ(chunk) + dz << 4) + 7);
+					if (!cells.add(ChunkPos.asLong(cx, cz)))
+						continue;
+					wanted.add(new Want(cx, cz, Want.HUB));
+					wanted.add(new Want(cx - 1, cz, Want.EAST));
+					wanted.add(new Want(cx, cz, Want.EAST));
+					wanted.add(new Want(cx, cz - 1, Want.SOUTH));
+					wanted.add(new Want(cx, cz, Want.SOUTH));
+				}
+		return wanted;
+	}
+
+	private static void request(NetworkPlan plan, Collection<Want> wanted) {
+		if (plan != requestedFor || requested.size() > MAX_REQUESTED) {
+			requested.clear();
+			requestedFor = plan;
+		}
+		for (Want w : wanted) {
+			if (requested.containsKey(w))
 				continue;
+			CompletableFuture<Void> done = new CompletableFuture<>();
+			requested.put(w, done);
 			pool().execute(() -> {
 				try {
-					switch (w[2]) {
-					case 0 -> plan.hubPlan(w[0], w[1]);
-					case 1 -> plan.route(w[0], w[1], Dir.E);
-					default -> plan.route(w[0], w[1], Dir.S);
-					}
+					w.plan(plan);
 				} catch (RuntimeException e) {
-					LOGGER.error("Planning ahead failed for cell {},{}", w[0], w[1], e);
+					LOGGER.error("Planning ahead failed for cell {},{}", w.cx, w.cz, e);
+				} finally {
+					done.complete(null);
 				}
 			});
+		}
+	}
+
+	/** A cell's hub plan, or its route to the east or to the south. */
+	record Want(int cx, int cz, int kind) {
+		static final int HUB = 0;
+		static final int EAST = 1;
+		static final int SOUTH = 2;
+
+		void plan(NetworkPlan plan) {
+			switch (kind) {
+			case HUB -> plan.hubPlan(cx, cz);
+			case EAST -> plan.route(cx, cz, Dir.E);
+			default -> plan.route(cx, cz, Dir.S);
+			}
 		}
 	}
 
