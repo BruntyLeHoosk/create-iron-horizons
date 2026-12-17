@@ -44,6 +44,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -59,7 +60,10 @@ public final class TrainService {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
 	private static final int INTERVAL = 20;
-	/** How long a line may take to generate before it is given up and another is picked. */
+	/**
+	 * How long a line may go without a new ticket, or stay unready once it has them all, before it is given up and
+	 * another is picked. A line that keeps getting tickets is on its way, however slowly the server generates it.
+	 */
 	private static final int PREPARE_TIMEOUT_TICKS = 20 * 60 * 10;
 	/** After running the trains failed, how long before trying again. */
 	private static final int RETRY_TICKS = 20 * 60 * 5;
@@ -126,6 +130,7 @@ public final class TrainService {
 		final CompletableFuture<Lines.Line> planning;
 		Lines.Line line;
 		TicketFeed<LineTicket> tickets;
+		/** Ticks since the line last got a ticket. */
 		int ticks;
 		int settled;
 		/** Once built: the train, and the chunks under it kept ticking until Create has seen its drivers. */
@@ -425,8 +430,8 @@ public final class TrainService {
 		j.settled = stations != null && RailRuntime.idle(level) ? j.settled + INTERVAL : 0;
 		if (j.settled < SETTLE_TICKS) {
 			if (j.ticks > PREPARE_TIMEOUT_TICKS)
-				giveUp(level, "the track of " + names(j.line) + " was not ready after "
-					+ PREPARE_TIMEOUT_TICKS / 20 / 60 + " minutes");
+				giveUp(level, "the track of " + names(j.line) + " was not ready " + PREPARE_TIMEOUT_TICKS / 20 / 60
+					+ " minutes after its last chunks were asked for");
 			return;
 		}
 		try {
@@ -692,15 +697,23 @@ public final class TrainService {
 
 	private static void feed(ServerLevel level, Job j) {
 		int most = playersWait(level) ? ON_THE_WAY_BESIDE_PLAYERS : ON_THE_WAY;
-		for (LineTicket ticket : j.tickets.next(most, t -> here(level, t.chunk)))
+		List<LineTicket> given = j.tickets.next(most, t -> here(level, t.chunk));
+		for (LineTicket ticket : given)
 			ticket(level, ticket.chunk, ticket.radius, true);
+		if (!given.isEmpty())
+			j.ticks = 0;
 	}
 
-	/** Whether a chunk that a player is to see is not there yet. */
+	/**
+	 * Whether a chunk that a player is to see is not there yet. A spectator's view counts only if spectators generate
+	 * chunks: otherwise the game asks for none of the chunks they miss, and the line would wait for nothing.
+	 */
 	private static boolean playersWait(ServerLevel level) {
+		boolean spectators = level.getGameRules().getBoolean(GameRules.RULE_SPECTATORSGENERATECHUNKS);
 		boolean[] missing = new boolean[1];
 		for (ServerPlayer player : level.players())
-			player.getChunkTrackingView().forEach(pos -> missing[0] |= !here(level, pos.toLong()));
+			if (spectators || !player.isSpectator())
+				player.getChunkTrackingView().forEach(pos -> missing[0] |= !here(level, pos.toLong()));
 		return missing[0];
 	}
 
