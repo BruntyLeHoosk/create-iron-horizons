@@ -27,6 +27,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -652,8 +653,10 @@ final class TrackBuilder {
 			snow(i, x, level, z);
 	}
 
+	/** What grows out of the ground under it and is no tree: grass, ferns, flowers and bushes. */
 	private static boolean plant(BlockState state) {
-		return ChunkWriter.isVegetation(state) && !ChunkWriter.isTree(state);
+		return state.getBlock() instanceof BushBlock ? state.getFluidState().isEmpty()
+			: ChunkWriter.isVegetation(state) && !ChunkWriter.isTree(state);
 	}
 
 	/** Snow that lay on a column lies on its new top again. */
