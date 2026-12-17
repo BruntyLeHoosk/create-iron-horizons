@@ -65,9 +65,9 @@ class GoldenMasterTest {
 			"hubs 6d563a3ef2df331c, track f50b8b5d9c937298, trackside e68c9e759f5a8565");
 	}
 
-	/** In development: not released yet. */
+	/** Released with the mod's version 0.3.0. */
 	@Test
-	void versionThreePlansWhatItPlannedLast() {
+	void versionThreePlansWhatItPlannedWhenReleased() {
 		assertPlans(PlanRules.V3,
 			"hubs 763963ab8779688d, track 097a0919da4d4ac1, trackside 5162212ae8e9cd9b",
 			"hubs 5c7e772eae2781ec, track 0bd3a617e039b72b, trackside 4fda926d91317980",
