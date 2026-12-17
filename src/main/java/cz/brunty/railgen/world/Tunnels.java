@@ -42,6 +42,10 @@ final class Tunnels {
 	/** How many blocks of track a niche is long, and how many rows it is high from the bottom of the track. */
 	static final int NICHE_LENGTH = 2;
 	static final int NICHE_HEIGHT = 3;
+	/** Two paths meet where an end of one lies this near an end of the other: the next blocks of track. */
+	private static final double JOIN = 1.5;
+	/** A tangent with a part this large along x or z runs on that axis. */
+	private static final double AXIS = 0.98;
 
 	/** What a column of the tube holds in a row. */
 	enum Part {
@@ -52,7 +56,10 @@ final class Tunnels {
 	}
 
 	private final TrackBuilder b;
-	/** The faces of the mouths of each tunnel near the chunk, at its start and at its end. */
+	/**
+	 * The faces of the mouths of each tunnel near the chunk, at its start and at its end; none at an end where the
+	 * tube runs on into the next path.
+	 */
 	private final Map<PathModel.Stretch, Portal.Face[]> faces = new IdentityHashMap<>();
 
 	Tunnels(TrackBuilder b) {
@@ -60,23 +67,42 @@ final class Tunnels {
 	}
 
 	/**
-	 * How many columns a column of a tunnel lies behind the face of the mouth near it: 0 in the face, negative in
-	 * front of it, where the cutting runs on; {@link Integer#MAX_VALUE} where no mouth is near, and beyond the end of
-	 * a path that ends in the tunnel.
+	 * How many columns a column of a tunnel lies behind the faces of its mouths: 0 in a face, negative in front of
+	 * one, where the cutting runs on; {@link Integer#MAX_VALUE} where no mouth is near, and beyond the end of a path
+	 * that ends in the tunnel.
 	 */
 	int depth(int i) {
 		PathModel.Stretch stretch = b.stretch[i];
-		double arc = b.arc[i];
-		boolean start = arc - stretch.from <= stretch.to - arc;
-		double mouth = start ? stretch.from : stretch.to;
-		if (Math.abs(arc - mouth) > Portal.REACH || arc < stretch.from || arc >= stretch.to)
-			return Integer.MAX_VALUE;
-		Portal.Face[] known = faces.computeIfAbsent(stretch, s -> new Portal.Face[2]);
-		int end = start ? 0 : 1;
-		if (known[end] == null)
-			known[end] = Portal.Face.of(start ? b.path(i).sampleAt(mouth) : b.path(i).sampleBefore(mouth), start,
-				stretch.to - stretch.from);
-		return known[end].depth(b.x(i), b.z(i));
+		PathModel path = b.path(i);
+		Portal.Face[] known = faces.computeIfAbsent(stretch, s -> {
+			Portal.Face[] both = Portal.Face.of(path.sampleAt(s.from), path.sampleBefore(s.to), s.to - s.from);
+			if (s.index == 0 && joined(path, path.sample(0)))
+				both[0] = null;
+			if (path.stretchAt(path.length()) == s && joined(path, path.sample(path.sampleCount() - 1)))
+				both[1] = null;
+			return both;
+		});
+		return Portal.depth(known, b.arc[i] - stretch.from, stretch.to - stretch.from, b.x(i), b.z(i));
+	}
+
+	/**
+	 * Whether the tube runs on at an end of a path, {@code end}, into a tunnel of another path that ends there too, so
+	 * that no mouth opens there. Paths meet on an axis, where the face of the mouth lies across the end and every chunk
+	 * with a column in it is near the other path as well; elsewhere the face stays.
+	 */
+	private boolean joined(PathModel path, double[] end) {
+		if (Math.abs(end[4]) < AXIS && Math.abs(end[5]) < AXIS)
+			return false;
+		for (PathModel other : b.paths)
+			if (other != path)
+				for (double[] its : new double[][] { other.sample(0), other.sample(other.sampleCount() - 1) }) {
+					double dx = its[0] - end[0];
+					double dy = its[1] - end[1];
+					double dz = its[2] - end[2];
+					if (dx * dx + dy * dy + dz * dz <= JOIN * JOIN && other.works(its) == Earthworks.Works.TUNNEL)
+						return true;
+				}
+		return false;
 	}
 
 	/**
@@ -200,17 +226,28 @@ final class Tunnels {
 				b.out.set(x, yy, z, face && ring(d, slice, row) || niche && row == NICHE_HEIGHT ? m.accent()
 					: lining(i, x, yy, z, rib));
 		}
+		// the gauge of a higher track within reach is opened over the vault, as where a line leaves a station down a
+		// ramp, and closed with the lining above
+		int top = y + ROOF;
+		int reach = b.gaugeTop(i);
+		for (int yy = top + 1; yy <= reach || !b.clear(i, yy, yy, 0.5); yy++) {
+			b.out.set(x, yy, z, LineMaterials.AIR);
+			crown = yy;
+		}
+		if (crown >= top) {
+			top = crown + 1;
+			b.out.set(x, top, z, lining(i, x, top, z, rib));
+		}
 		if (d <= TrackBuilder.GAUGE)
 			gauge.add(RailChunkData.gaugeColumn(x - b.baseX, z - b.baseZ, y, crown - y));
 		if (crown == y + ROOF - 1 && d < 0.5 * slice && rib
 			&& b.clear(i, crown, crown, TrackBuilder.LANTERN))
 			b.out.set(x, crown, z, LineMaterials.LAMP);
-		int top = y + ROOF;
 		if (!face) {
 			b.clearPlants(x, top, z);
 			return;
 		}
-		int head = y + Portal.top(d);
+		int head = Math.max(y + Portal.top(d), top);
 		for (int yy = top + 1; yy <= head; yy++)
 			b.out.set(x, yy, z, yy == top + 1 && d < 0.5 * slice || yy == head ? m.accent() : b.masonry(i, x, yy, z));
 		if (d <= TrackBuilder.SIDE)
