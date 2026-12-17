@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.simibubi.create.Create;
 import com.simibubi.create.content.contraptions.AssemblyException;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
@@ -36,6 +39,7 @@ public final class TrainAssembler {
 	/** Placed without notifying neighbours, so a door half or a hanging lantern is not checked before its support. */
 	private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 	private static final Field LAST_EXCEPTION = lastExceptionField();
+	private static final Logger LOGGER = LoggerFactory.getLogger("create_railgen");
 
 	public static final class Failure extends Exception {
 		Failure(String message) {
@@ -154,8 +158,13 @@ public final class TrainAssembler {
 			String reason = lastException(sbe);
 			sbe.cancelAssembly();
 			for (Train train : Create.RAILWAYS.trains.values())
-				if (!before.contains(train.id))
+				if (!before.contains(train.id)) {
+					long left = placed.stream().filter(pos -> !level.getBlockState(pos).isAir()).count();
+					if (left > 0)
+						LOGGER.warn("Create left {} of the {} blocks of {} behind at {}; they are taken away", left,
+							placed.size(), name.getString(), station.name);
 					return train;
+				}
 			throw new Failure("Create did not assemble the train at " + station.name + ": " + reason);
 		} catch (RuntimeException e) {
 			throw new Failure("assembling the train at " + station.name + " crashed: " + e);
@@ -178,7 +187,7 @@ public final class TrainAssembler {
 		BlockPos track = sbe.edgePoint.getGlobalPosition();
 		Direction dir = sbe.getAssemblyDirection();
 		Set<Long> chunks = new HashSet<>();
-		for (int a = 0; a < design.length(); a++)
+		for (int a = design.consist().front(); a <= design.consist().end(); a++)
 			for (int s = -1; s <= 1; s++)
 				chunks.add(ChunkPos.asLong(at(track, dir, a, 0, s)));
 		return chunks;
@@ -187,12 +196,20 @@ public final class TrainAssembler {
 	/** Why Create's config does not let the design be assembled anywhere, or null if it does. */
 	public static String beyondLimits(TrainDesign design) {
 		if (design.length() > maxLength())
-			return "the train is " + design.length() + " blocks long, more than Create's maxAssemblyLength of "
-				+ maxLength();
-		if (2 * design.carriages().size() > maxBogeys())
-			return "the train has " + 2 * design.carriages().size() + " bogeys, more than Create's maxBogeyCount of "
+			return "the train takes " + design.length() + " blocks of track beyond the station, more than Create's "
+				+ "maxAssemblyLength of " + maxLength();
+		if (design.consist().bogeys() > maxBogeys())
+			return "the train has " + design.consist().bogeys() + " bogeys, more than Create's maxBogeyCount of "
 				+ maxBogeys();
+		if (design.largestCarriage() > maxBlocks())
+			return "a carriage of the train has " + design.largestCarriage() + " blocks, more than Create's "
+				+ "maxBlocksMoved of " + maxBlocks();
 		return null;
+	}
+
+	/** Create's limit on the blocks of one contraption, which a carriage is. */
+	static int maxBlocks() {
+		return AllConfigs.server().kinetics.maxBlocksMoved.get();
 	}
 
 	/** Create's limit on the blocks of track a train is assembled on. */

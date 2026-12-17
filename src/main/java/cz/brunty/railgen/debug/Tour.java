@@ -432,7 +432,7 @@ final class Tour {
 		return level.getChunk(bx >> 4, bz >> 4).getHeight(Heightmap.Types.WORLD_SURFACE, bx, bz) + 1;
 	}
 
-	private static String look(String name, double x, double y, double z, double tx, double ty, double tz) {
+	static String look(String name, double x, double y, double z, double tx, double ty, double tz) {
 		double dx = tx - x;
 		double dy = ty - y;
 		double dz = tz - z;

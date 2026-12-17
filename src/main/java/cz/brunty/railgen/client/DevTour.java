@@ -11,6 +11,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import cz.brunty.railgen.debug.TrainShots;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
@@ -20,6 +21,7 @@ import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
@@ -32,7 +34,7 @@ import net.minecraft.world.level.GameType;
  * that {@code -Drailgen.devTour} names (lines of {@code name x y z yaw pitch}, the camera's eye and angles, as the
  * self test writes them), waits until the world around has arrived and been drawn, saves
  * {@code screenshots/tour-<index>-<name>.png} and quits. Screens that would wait for a click at an unattended start
- * are confirmed.
+ * are confirmed. A tour of the trains has the stops and the parade of {@link TrainShots} instead.
  */
 final class DevTour {
 
@@ -52,15 +54,32 @@ final class DevTour {
 	private static final List<String> GO_ON = List.of("selectWorld.backupJoinSkipButton", "gui.continue", "gui.proceed",
 		"gui.yes");
 
-	private record Stop(String name, double x, double y, double z, float yaw, float pitch) {}
+	/** Ticks the camera rides beside a running train before its shot. */
+	private static final int RIDE = 60;
+	/** Longest wait for a train to stand at a station, or to be on its way. */
+	private static final int MAX_TRAIN_WAIT = 20 * 60 * 6;
+
+	/** {@code train}: the mod's train whose design {@code view} places the camera in, or -1 for a camera in the world. */
+	private record Stop(String name, double x, double y, double z, float yaw, float pitch, int train, double[] view,
+		boolean moving) {}
 
 	private static List<Stop> stops;
+	/** Where the tour wants the parade of the trains built, or null. */
+	private static BlockPos parade;
 	/** The stop being waited for; -1 while settling, {@code stops.size()} when done. */
 	private static int stop = -1;
 	private static int waited;
 	private static int quiet;
 	private static int starting;
 	private static int timedOut;
+	/** Ticks the current stop has waited for its train, and the stop the server last put the camera at a train for. */
+	private static int trainWait;
+	private static volatile int framed = -1;
+	/** What the server last made of a stop at a train, and of which stop. */
+	private static volatile TrainShots.Shot shot;
+	private static volatile int shotOf = -1;
+	/** Stops at a train that got no screenshot. */
+	private static int skipped;
 
 	private DevTour() {}
 
@@ -93,7 +112,14 @@ final class DevTour {
 				mc.stop();
 			return;
 		}
-		quiet = waited >= MIN_WAIT && drawn(mc) ? quiet + 1 : 0;
+		Stop at = stops.get(stop);
+		if (at.train() >= 0 && !atTrain(mc, at))
+			return;
+		if (at.moving())
+			// the world beside a running train never comes to rest
+			quiet = waited >= RIDE ? QUIET : 0;
+		else
+			quiet = waited >= MIN_WAIT && drawn(mc) ? quiet + 1 : 0;
 		if (quiet < QUIET && waited < MAX_WAIT)
 			return;
 		if (quiet < QUIET) {
@@ -104,6 +130,43 @@ final class DevTour {
 		Screenshot.grab(mc.gameDirectory, String.format(Locale.ROOT, "tour-%02d-%s.png", stop, stops.get(stop).name()),
 			mc.getMainRenderTarget(), message -> LOGGER.info("DevTour: {} after {} ticks", message.getString(), ticks));
 		go(mc, stop + 1);
+	}
+
+	/**
+	 * Has the server put the camera at the stop's train: once for a train standing at a station, every tick beside a
+	 * running one. False, and the stop's wait begins anew, until it has; a train that never comes is given up.
+	 */
+	private static boolean atTrain(Minecraft mc, Stop at) {
+		if (framed == stop && !at.moving())
+			return true;
+		boolean hidden = TrainShots.Shot.HIDDEN == shot && shotOf == stop;
+		// a running train comes out from behind what hides it
+		if (hidden && !at.moving() || ++trainWait > MAX_TRAIN_WAIT) {
+			LOGGER.warn(hidden ? "DevTour: the world hides train {} from {} and from every camera near it; no screenshot"
+				: "DevTour: train {} was never where {} wants it; no screenshot", at.train(), at.name());
+			skipped++;
+			go(mc, stop + 1);
+			return false;
+		}
+		int asked = stop;
+		UUID id = mc.player.getUUID();
+		IntegratedServer server = mc.getSingleplayerServer();
+		server.execute(() -> {
+			ServerPlayer player = server.getPlayerList().getPlayer(id);
+			if (player == null)
+				return;
+			TrainShots.Shot result = TrainShots.frame(server.overworld(), player, at.train(), at.view(), at.moving());
+			shot = result;
+			shotOf = asked;
+			if (result == TrainShots.Shot.FRAMED)
+				framed = asked;
+			else if (at.moving() && framed == asked)
+				// the train slowed down or went behind something: the ride begins anew
+				framed = -1;
+		});
+		if (framed != stop)
+			waited = 0;
+		return framed == stop;
 	}
 
 	private static void waitForWorld(Minecraft mc) {
@@ -166,6 +229,8 @@ final class DevTour {
 			ServerLevel level = server.overworld();
 			level.setDayTime(6000);
 			level.setWeatherParameters(1_000_000, 0, false, false);
+			if (parade != null)
+				TrainShots.parade(level, parade);
 		});
 		waited = 0;
 	}
@@ -176,8 +241,16 @@ final class DevTour {
 			if (line.isBlank())
 				continue;
 			String[] f = line.trim().split("\\s+");
-			stops.add(new Stop(f[0], Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3]),
-				Float.parseFloat(f[4]), Float.parseFloat(f[5])));
+			if (f[0].equals("!parade"))
+				parade = new BlockPos(Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]));
+			else if (f[1].startsWith("@")) {
+				double[] view = new double[6];
+				for (int i = 0; i < view.length; i++)
+					view[i] = Double.parseDouble(f[2 + i]);
+				stops.add(new Stop(f[0], 0, 0, 0, 0, 0, Integer.parseInt(f[1].substring(1)), view, f.length > 8));
+			} else
+				stops.add(new Stop(f[0], Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3]),
+					Float.parseFloat(f[4]), Float.parseFloat(f[5]), -1, null, false));
 		}
 		return stops;
 	}
@@ -186,15 +259,21 @@ final class DevTour {
 		stop = next;
 		waited = 0;
 		quiet = 0;
+		trainWait = 0;
+		IntegratedServer server = mc.getSingleplayerServer();
+		if (next >= stops.size() || stops.get(next).train() < 0)
+			server.execute(TrainShots::release);
 		if (next >= stops.size()) {
-			LOGGER.info("DevTour: done, {} screenshots in {}, {} of them before the world around was drawn",
-				stops.size(), mc.gameDirectory.toPath().resolve("screenshots").toAbsolutePath().normalize(), timedOut);
+			LOGGER.info("DevTour: done, {} screenshots in {}, {} of them before the world around was drawn; {} stops "
+				+ "got none", stops.size() - skipped, mc.gameDirectory.toPath().resolve("screenshots").toAbsolutePath()
+					.normalize(), timedOut, skipped);
 			return;
 		}
 		Stop s = stops.get(next);
+		if (s.train() >= 0)
+			return;
 		double feet = s.y() - mc.player.getEyeHeight();
 		UUID id = mc.player.getUUID();
-		IntegratedServer server = mc.getSingleplayerServer();
 		server.execute(() -> {
 			ServerPlayer player = server.getPlayerList().getPlayer(id);
 			if (player != null)
@@ -205,8 +284,8 @@ final class DevTour {
 	/** Whether the player stands at the stop, the chunks around have arrived and the renderer has compiled them. */
 	private static boolean drawn(Minecraft mc) {
 		Stop s = stops.get(stop);
-		if (Math.abs(mc.player.getX() - s.x()) > 0.5 || Math.abs(mc.player.getEyeY() - s.y()) > 0.5
-			|| Math.abs(mc.player.getZ() - s.z()) > 0.5 || !mc.levelRenderer.hasRenderedAllSections())
+		if (s.train() < 0 && (Math.abs(mc.player.getX() - s.x()) > 0.5 || Math.abs(mc.player.getEyeY() - s.y()) > 0.5
+			|| Math.abs(mc.player.getZ() - s.z()) > 0.5) || !mc.levelRenderer.hasRenderedAllSections())
 			return false;
 		ChunkPos at = mc.player.chunkPosition();
 		for (int dx = -NEAR; dx <= NEAR; dx++)
