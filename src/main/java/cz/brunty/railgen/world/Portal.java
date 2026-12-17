@@ -2,10 +2,11 @@ package cz.brunty.railgen.world;
 
 /**
  * The face of a tunnel mouth: a ring of the accent round the vaulted opening with a keystone over its crown, a
- * headwall over it with a course of the accent under its coping, between two pilasters, and wing walls that step down into the sides of the cutting. The face is a
- * flat wall along a block axis, square to the track on an axis and skewed on a diagonal or a curve, set just inside
- * where the plan lets the tunnel begin; the columns of the tunnel in front of it are open cutting. It is taken from
- * the plan alone, so a mouth on a chunk border is built whole from both sides.
+ * headwall over it with a course of the accent under its coping, between two pilasters, and wing walls that step
+ * down into the sides of the cutting. The face is a flat wall along a block axis, square to the track on an axis and
+ * skewed on a diagonal or a curve, set just inside where the plan lets the tunnel begin; the columns of the tunnel in
+ * front of it are open cutting. It is taken from the plan alone, so a mouth on a chunk border is built whole from
+ * both sides.
  */
 final class Portal {
 
@@ -16,10 +17,10 @@ final class Portal {
 	/** The wing walls end here. */
 	static final double WING = Grading.CORRIDOR;
 
-	private Portal() {}
-
 	/** Columns of a tunnel this far along the track from a mouth can lie in its face or in front of it. */
 	static final double REACH = 2 * WING;
+
+	private Portal() {}
 
 	/**
 	 * The face of one mouth: the columns whose coordinate along x, or along z, is {@code at}. Into the tunnel that
@@ -28,22 +29,24 @@ final class Portal {
 	record Face(boolean alongX, int at, int inward) {
 
 		/**
-		 * The face of a mouth at the point {@code mouth} of the centre line, as a path's sample gives it, of a tunnel
-		 * {@code length} long that lies ahead along the path's direction or behind it. The face runs square to the
-		 * larger part of the track's direction, as far into the tunnel as the pilasters need to stand wholly in it,
-		 * but on the centre line no further than a quarter of the tunnel, so the faces of a short one never cross.
+		 * The face of a mouth whose nearest point of the centre line in the tunnel is {@code sample}, of a tunnel
+		 * {@code length} long that lies ahead along the path's direction or behind it. A column takes its arc from
+		 * the point nearest to it, so every column whose centre lies at that point or further in belongs to the
+		 * tunnel. The face runs square to the larger part of the track's direction, as far into the tunnel as the
+		 * pilasters need to stand wholly in it, but on the centre line no further than a quarter of the tunnel, so the
+		 * faces of a short one never cross.
 		 */
-		static Face of(double[] mouth, boolean ahead, double length) {
-			double tx = ahead ? mouth[4] : -mouth[4];
-			double tz = ahead ? mouth[5] : -mouth[5];
+		static Face of(double[] sample, boolean ahead, double length) {
+			double tx = ahead ? sample[4] : -sample[4];
+			double tz = ahead ? sample[5] : -sample[5];
 			boolean alongX = Math.abs(tx) >= Math.abs(tz);
 			int inward = (alongX ? tx : tz) >= 0 ? 1 : -1;
 			// how far the face stands in from the mouth, along its axis, where it crosses the centre line
 			double lead = Math.min(PILASTER * Math.min(Math.abs(tx), Math.abs(tz)),
 				length / 4 * Math.max(Math.abs(tx), Math.abs(tz)));
-			double at = alongX ? mouth[0] : mouth[2];
-			return new Face(alongX, inward > 0 ? (int) Math.ceil(at + lead - 0.5) : (int) Math.floor(at - lead - 0.5),
-				inward);
+			int axis = alongX ? 0 : 2;
+			int first = (int) Math.ceil(sample[axis] * inward + lead - 0.5);
+			return new Face(alongX, inward > 0 ? first : -first - 1, inward);
 		}
 
 		/** How many columns into the tunnel the column at (x, z) lies behind the face: 0 in it, negative in front. */

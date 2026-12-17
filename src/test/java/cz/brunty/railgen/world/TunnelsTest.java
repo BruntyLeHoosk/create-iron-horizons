@@ -73,6 +73,25 @@ class TunnelsTest {
 	}
 
 	@Test
+	void onEveryHeadingEachColumnBesideANicheBeyondTheLiningClosesIt() {
+		for (double angle = 0; angle < Math.PI / 2; angle += 0.01) {
+			double tx = Math.cos(angle);
+			double tz = Math.sin(angle);
+			double slice = tx + tz;
+			for (int x = -8; x <= 8; x++)
+				for (int z = -8; z <= 8; z++) {
+					if (!Tunnels.niche(Math.abs((x + 0.5) * tz - (z + 0.5) * tx), slice))
+						continue;
+					for (int[] step : new int[][] { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) {
+						double d = Math.abs((x + step[0] + 0.5) * tz - (z + step[1] + 0.5) * tx);
+						if (d > TrackBuilder.TUNNEL_WALL)
+							assertTrue(Tunnels.behindNiche(d, slice), "at " + angle + " the column at " + d + " is open");
+					}
+				}
+		}
+	}
+
+	@Test
 	void nichesAlternateSidesAndKeepAwayFromTheMouths() {
 		double length = 200;
 		assertFalse(Tunnels.nicheAt(5, length, 1, true));

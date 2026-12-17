@@ -17,11 +17,10 @@ import net.minecraft.world.level.block.state.properties.StairsShape;
  * Builds the tunnels of a chunk, column by column: a vault lined with the masonry of the stretch, upright walls that
  * close in on stairs to a crown over the track, with a rib of its accent every few blocks and a lantern under the
  * crown at each rib, a ballast floor with a walk of slabs along each wall, a refuge niche now and then in alternate
- * walls, and a {@link Portal} at each mouth. Every column takes
- * its part of the vault from its distance to the centre line alone, so a tunnel on a diagonal or a curve has the
- * same section as one on an axis. The lining is closed all round, so the tube stays whole where it crosses a cave,
- * and under its ribs the walls are carried down to the floor of a cave below. The same lining roofs the galleries of
- * the open line.
+ * walls, and a {@link Portal} at each mouth. Every column takes its part of the vault from its distance to the
+ * centre line alone, so a tunnel on a diagonal or a curve has the same section as one on an axis. The lining is
+ * closed all round, so the tube stays whole where it crosses a cave, and under its ribs the walls are carried down to
+ * the floor of a cave below. The same lining roofs the galleries of the open line.
  */
 final class Tunnels {
 
@@ -62,19 +61,21 @@ final class Tunnels {
 
 	/**
 	 * How many columns a column of a tunnel lies behind the face of the mouth near it: 0 in the face, negative in
-	 * front of it, where the cutting runs on; {@link Integer#MAX_VALUE} where no mouth is near.
+	 * front of it, where the cutting runs on; {@link Integer#MAX_VALUE} where no mouth is near, and beyond the end of
+	 * a path that ends in the tunnel.
 	 */
 	int depth(int i) {
 		PathModel.Stretch stretch = b.stretch[i];
 		double arc = b.arc[i];
 		boolean start = arc - stretch.from <= stretch.to - arc;
 		double mouth = start ? stretch.from : stretch.to;
-		if (Math.abs(arc - mouth) > Portal.REACH)
+		if (Math.abs(arc - mouth) > Portal.REACH || arc < stretch.from || arc >= stretch.to)
 			return Integer.MAX_VALUE;
 		Portal.Face[] known = faces.computeIfAbsent(stretch, s -> new Portal.Face[2]);
 		int end = start ? 0 : 1;
 		if (known[end] == null)
-			known[end] = Portal.Face.of(b.path(i).sampleAt(mouth), start, stretch.to - stretch.from);
+			known[end] = Portal.Face.of(start ? b.path(i).sampleAt(mouth) : b.path(i).sampleBefore(mouth), start,
+				stretch.to - stretch.from);
 		return known[end].depth(b.x(i), b.z(i));
 	}
 
@@ -109,9 +110,12 @@ final class Tunnels {
 		return d > Grading.CESS && d - 1 / slice <= Grading.CESS;
 	}
 
-	/** Whether a column stands behind a niche and closes it. */
+	/**
+	 * Whether a column beyond the lining can border a niche's column, a block or less from it, so that it closes the
+	 * niche where it lies beside one, also on a curve.
+	 */
 	static boolean behindNiche(double d, double slice) {
-		return d > TrackBuilder.TUNNEL_WALL && niche(d - 1 / slice, slice);
+		return d > TrackBuilder.TUNNEL_WALL && d - 1 <= Grading.CESS + 1 / slice;
 	}
 
 	/**
@@ -151,11 +155,13 @@ final class Tunnels {
 		boolean tunnel = stretch.works == Earthworks.Works.TUNNEL;
 		boolean face = tunnel && depth(i) == 0;
 		double along = b.arc[i] - stretch.from;
-		boolean niche = tunnel && !face && nicheAt(along, stretch.to - stretch.from, slice, left(i));
+		double length = stretch.to - stretch.from;
+		boolean niche = tunnel && !face && nicheAt(along, length, slice, left(i));
 		if (d > TrackBuilder.TUNNEL_WALL) {
 			if (face && d <= Portal.WING)
 				beside(i);
-			else if (niche && behindNiche(d, slice))
+			else if (tunnel && !face && behindNiche(d, slice)
+				&& (niche || nicheAt(along - 1, length, slice, left(i)) || nicheAt(along + 1, length, slice, left(i))))
 				closeNiche(i);
 			return;
 		}

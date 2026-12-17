@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 class PortalTest {
 
-	private static double[] mouth(double x, double z, double tx, double tz) {
+	private static double[] sample(double x, double z, double tx, double tz) {
 		double[] s = new double[9];
 		s[0] = x;
 		s[2] = z;
@@ -18,22 +18,21 @@ class PortalTest {
 	}
 
 	@Test
-	void onAnAxisTheFaceIsTheFirstSliceOfTheTunnel() {
-		Portal.Face east = Portal.Face.of(mouth(100.5, 20.5, 1, 0), true, 50);
+	void onAnAxisTheFaceIsTheFirstColumnAtTheSampleInTheTunnelOrBeyondIt() {
+		Portal.Face east = Portal.Face.of(sample(100.5, 20.5, 1, 0), true, 50);
 		assertEquals(0, east.depth(100, 20));
 		assertEquals(-1, east.depth(99, 25), "in front of the face the cutting runs on");
 		assertEquals(1, east.depth(101, 16));
-		Portal.Face end = Portal.Face.of(mouth(100.5, 20.5, 1, 0), false, 50);
-		assertEquals(0, end.depth(100, 20), "the last slice before the end");
-		assertEquals(-1, end.depth(101, 20));
-		assertEquals(0, Portal.Face.of(mouth(100.3, 20.5, 1, 0), true, 50).depth(100, 20));
-		assertEquals(0, Portal.Face.of(mouth(20.5, -7.2, 0, -1), true, 50).depth(20, -8));
+		assertEquals(0, Portal.Face.of(sample(100, 20.5, 1, 0), true, 50).depth(100, 20));
+		assertEquals(0, Portal.Face.of(sample(100, 20.5, 1, 0), false, 50).depth(99, 20), "from an end, inwards is back");
+		assertEquals(0, Portal.Face.of(sample(100.5, 20.5, -1, 0), true, 50).depth(100, 20));
+		assertEquals(0, Portal.Face.of(sample(20.5, -7.2, 0, -1), true, 50).depth(20, -8));
 	}
 
 	@Test
 	void onADiagonalTheFaceIsAFlatSkewWallWhosePilastersStandInTheTunnel() {
 		double half = Math.sqrt(0.5);
-		double[] at = mouth(100.5, 100.5, half, half);
+		double[] at = sample(100.5, 100.5, half, half);
 		Portal.Face face = Portal.Face.of(at, true, 80);
 		for (double w = -Portal.PILASTER; w <= Portal.PILASTER; w += 0.25) {
 			// the point of the face that lies w beside the centre line is no nearer the open line than the mouth
@@ -59,7 +58,7 @@ class PortalTest {
 	@Test
 	void theFacesOfAShortTunnelStandNoFurtherInThanAQuarterOfIt() {
 		double half = Math.sqrt(0.5);
-		Portal.Face face = Portal.Face.of(mouth(100.5, 100.5, half, half), true, 12);
+		Portal.Face face = Portal.Face.of(sample(100.5, 100.5, half, half), true, 12);
 		assertTrue(face.depth(103, 103) >= 0, "three blocks in, on the centre line, lies behind the face");
 	}
 

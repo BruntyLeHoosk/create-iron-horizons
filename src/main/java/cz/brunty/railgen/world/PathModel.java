@@ -276,8 +276,18 @@ public final class PathModel {
 		return stretchAt(sample[8]).works;
 	}
 
+	/** The last point of the centre line before an arc length of the plan, or the first point if none is. */
+	double[] sampleBefore(double arc) {
+		return samples.get(Math.max(0, indexAt(arc) - 1));
+	}
+
 	/** The point of the centre line nearest to an arc length of the plan. */
 	public double[] sampleAt(double arc) {
+		return samples.get(indexAt(arc));
+	}
+
+	/** The first point of the centre line at an arc length of the plan or beyond it, or the last point. */
+	private int indexAt(double arc) {
 		int lo = 0;
 		int hi = samples.size() - 1;
 		while (lo < hi) {
@@ -287,7 +297,7 @@ public final class PathModel {
 			else
 				hi = mid;
 		}
-		return samples.get(lo);
+		return lo;
 	}
 
 	private void addSample(Vec3 p, double arc) {
