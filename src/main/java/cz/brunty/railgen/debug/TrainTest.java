@@ -1,6 +1,7 @@
 package cz.brunty.railgen.debug;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -22,6 +23,8 @@ import com.simibubi.create.content.trains.entity.Train;
 
 import cz.brunty.railgen.RailgenConfig;
 import cz.brunty.railgen.runtime.RailRuntime;
+import cz.brunty.railgen.trains.Consist;
+import cz.brunty.railgen.trains.Livery;
 import cz.brunty.railgen.trains.TrainAssembler;
 import cz.brunty.railgen.trains.TrainDesign;
 import cz.brunty.railgen.trains.TrainRecords;
@@ -39,10 +42,11 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
  * A development check of the trains, for a server started with {@code -Drailgen.traintest}: it draws the train
- * designs into {@code railgen-traintest/}, sees that no train is prepared while nobody is online, then keeps the level
- * awake and waits until the trains of the config run and each has gone round its whole schedule back to where it was
- * built, then crashes one and waits until the train that takes its place has called at a second stop, and stops the
- * server with PASS or FAIL in the log.
+ * designs into {@code railgen-traintest/} and sees that Create would gather every block of them, sees that no train is
+ * prepared while nobody is online, then keeps the level awake and waits until the trains of the config run, each
+ * carries every block of its design and has gone round its whole schedule back to where it was built, then crashes
+ * one and waits until the train that takes its place has called at a second stop, writes the camera stops of
+ * {@link TrainShots} into {@code railgen-traintest/tour.txt} and stops the server with PASS or FAIL in the log.
  */
 public final class TrainTest {
 
@@ -60,6 +64,13 @@ public final class TrainTest {
 	private final Map<UUID, List<String>> calls = new HashMap<>();
 	/** The trains that have been round their line once; they need not be back at the start at the same time. */
 	private final Set<UUID> roundTrips = new HashSet<>();
+	/** The tick each train was first seen at a station, and the trains whose blocks have been counted. */
+	private final Map<UUID, Integer> built = new HashMap<>();
+	private final Set<UUID> counted = new HashSet<>();
+	/** The trains the world had before the test began, built perhaps by another version from another design. */
+	private final Set<UUID> older = new HashSet<>();
+	/** What is wrong with the designs or the trains built from them. */
+	private final List<String> problems = new ArrayList<>();
 	/** The train the test crashed once every train had gone round its line, and its number. */
 	private UUID crashed;
 	private int crashedNumber;
@@ -91,15 +102,28 @@ public final class TrainTest {
 	}
 
 	private void start() {
+		TrainRecords.of(level).entries().forEach(e -> older.add(e.train()));
 		try {
 			Path dir = level.getServer().getServerDirectory().resolve("railgen-traintest");
 			Files.createDirectories(dir);
 			draw(TrainDesign.regional(1), dir.resolve("regional.png"));
-			draw(TrainDesign.colossus(TrainDesign.MAX_COACHES), dir.resolve("colossus.png"));
+			draw(TrainDesign.colossus(Consist.MIN_COACHES), dir.resolve("colossus.png"));
+			draw(TrainDesign.colossus(Consist.MAX_COACHES), dir.resolve("colossus-longest.png"));
 		} catch (Exception e) {
 			LOGGER.error("Train test: could not draw the trains", e);
 		}
+		for (int number = 1; number <= Livery.COUNT; number++)
+			checkJoined("regional train " + number, TrainDesign.regional(number));
+		for (int coaches = Consist.MIN_COACHES; coaches <= Consist.MAX_COACHES; coaches++)
+			checkJoined("the Colossus with " + coaches + " coaches", TrainDesign.colossus(coaches));
 		watchdog = new TickWatchdog(level.getServer());
+	}
+
+	private void checkJoined(String name, TrainDesign design) {
+		List<TrainDesign.Part> loose = design.loose();
+		if (!loose.isEmpty())
+			problems.add(loose.size() + " blocks of " + name + " are not joined to a bogey of their carriage, the "
+				+ "first " + loose.getFirst());
 	}
 
 	/** Builds the design high above the spawn, draws it and takes it away again. */
@@ -113,10 +137,13 @@ public final class TrainTest {
 				level.setBlock(pos, p.state(), FLAGS);
 				placed.add(pos);
 			}
-			BufferedImage img = Isometric.render(level, base.getX(), base.getY() + 1, base.getZ() - 1,
-				base.getX() + design.length(), base.getY() + TrainDesign.HEIGHT, base.getZ() + 1, pos -> true);
+			Consist consist = design.consist();
+			BufferedImage img = Isometric.render(level, base.getX() + consist.front(), base.getY() + 1,
+				base.getZ() - 1, base.getX() + consist.end(), base.getY() + TrainDesign.HEIGHT, base.getZ() + 1,
+				pos -> true);
 			ImageIO.write(img, "png", file.toFile());
-			LOGGER.info("Train test: drew {} blocks of {} long into {}", placed.size(), design.length(), file);
+			LOGGER.info("Train test: drew {} blocks of {} long on {} bogeys into {}", placed.size(), consist.overall(),
+				consist.bogeys(), file);
 		} finally {
 			for (BlockPos pos : placed)
 				level.setBlock(pos, Blocks.AIR.defaultBlockState(), FLAGS);
@@ -153,14 +180,19 @@ public final class TrainTest {
 		List<TrainRecords.Entry> entries = TrainRecords.of(level).entries();
 		for (TrainRecords.Entry e : entries) {
 			Train train = Create.RAILWAYS.trains.get(e.train());
-			if (train == null || train.getCurrentStation() == null)
+			if (train == null)
 				continue;
+			count(e, train);
+			if (train.getCurrentStation() == null)
+				continue;
+			built.putIfAbsent(e.train(), ticks);
 			List<String> list = calls.computeIfAbsent(e.train(), id -> new ArrayList<>());
 			String at = train.getCurrentStation().name;
 			if (list.isEmpty() || !list.getLast().equals(at))
 				list.add(at);
-			if (roundTrip(e))
-				roundTrips.add(e.train());
+			if (roundTrip(e) && roundTrips.add(e.train()))
+				LOGGER.info("Train test: {} went round its line of {} stops in {} s", TrainService.name(e.number())
+					.getString(), e.stops().size(), (ticks - built.get(e.train())) / 20);
 		}
 		if (ticks % REPORT_TICKS == 0) {
 			for (Component line : TrainService.status(level))
@@ -189,11 +221,17 @@ public final class TrainTest {
 			for (TrainRecords.Entry e : entries)
 				LOGGER.info("Train test: {} called at {}", TrainService.name(e.number()).getString(),
 					calls.getOrDefault(e.train(), List.of()));
+			for (TrainRecords.Entry e : entries)
+				if (!counted.contains(e.train()))
+					problems.add("the blocks of " + TrainService.name(e.number()).getString() + " were never counted");
+			writeTour();
 			long longestTick = watchdog.stop();
 			boolean stalled = longestTick > TickWatchdog.LIMIT_MILLIS;
 			if (!done)
 				LOGGER.info("RAILGEN TRAINTEST FAIL: timed out after {} s, longest tick {} ms", ticks / 20,
 					longestTick);
+			else if (!problems.isEmpty())
+				LOGGER.info("RAILGEN TRAINTEST FAIL: {}", String.join("; ", problems));
 			else if (stalled)
 				LOGGER.info("RAILGEN TRAINTEST FAIL: a server tick took {} ms, more than the {} ms allowed",
 					longestTick, TickWatchdog.LIMIT_MILLIS);
@@ -201,7 +239,38 @@ public final class TrainTest {
 				LOGGER.info("RAILGEN TRAINTEST PASS after {} s, longest tick {} ms", ticks / 20, longestTick);
 			active = null;
 			release();
-			SelfTest.finish(level, done && !stalled);
+			SelfTest.finish(level, done && !stalled && problems.isEmpty());
+		}
+	}
+
+	/** Once Create has made a train's carriages entities: whether they carry every block of the design. */
+	private void count(TrainRecords.Entry e, Train train) {
+		if (counted.contains(e.train()) || train.carriages.stream().anyMatch(c -> c.anyAvailableEntity() == null))
+			return;
+		counted.add(e.train());
+		String name = TrainService.name(e.number()).getString();
+		if (older.contains(e.train())) {
+			LOGGER.info("Train test: {} was built before this test began; its blocks are not counted", name);
+			return;
+		}
+		int carried = train.carriages.stream().mapToInt(c -> c.anyAvailableEntity().getContraption().getBlocks()
+			.size()).sum();
+		int designed = (e.colossus() ? TrainDesign.colossus(train.carriages.size() - 2) : TrainDesign.regional(e
+			.number())).parts().size();
+		LOGGER.info("Train test: {} carries {} of the {} blocks of its design in {} carriages", name, carried,
+			designed, train.carriages.size());
+		if (carried != designed)
+			problems.add(name + " carries " + carried + " of the " + designed + " blocks of its design");
+		if (!e.colossus() && train.carriages.size() != Consist.regional().cars().size())
+			problems.add(name + " has " + train.carriages.size() + " carriages");
+	}
+
+	private void writeTour() {
+		Path file = level.getServer().getServerDirectory().resolve("railgen-traintest").resolve("tour.txt");
+		try {
+			Files.write(file, TrainShots.tour(level, level.getSharedSpawnPos()));
+		} catch (IOException | RuntimeException e) {
+			LOGGER.error("Train test: cannot write the tour", e);
 		}
 	}
 

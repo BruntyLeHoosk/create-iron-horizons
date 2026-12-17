@@ -26,8 +26,10 @@ tasks.withType(AbstractArchiveTask).configureEach {
     reproducibleFileOrder = true
 }
 
-// camera stops of the screenshot tour; another tour with -PtourFile=<path>
+// camera stops of the screenshot tour; another tour with -PtourFile=<path>, of another world with -PtourWorld=<path>:
+// the train test's with -PtourFile=run/traintest/railgen-traintest/tour.txt -PtourWorld=run/traintest/world
 var tourFile = project.file(project.findProperty('tourFile') ?: 'run/selftest/railgen-selftest/tour.txt')
+var tourWorld = project.file(project.findProperty('tourWorld') ?: 'run/selftest/world')
 
 neoForge {
     version = neo_version
@@ -204,7 +206,7 @@ tasks.named('build') {
 var copyTourWorld = tasks.register('copyTourWorld', Sync) {
     group = 'railgen'
     description = 'Copies the self test world into run/saves/railgen-tour and deletes the screenshots of the last tour.'
-    from 'run/selftest/world'
+    from tourWorld
     into 'run/saves/railgen-tour'
     exclude 'session.lock'
     outputs.upToDateWhen { false }

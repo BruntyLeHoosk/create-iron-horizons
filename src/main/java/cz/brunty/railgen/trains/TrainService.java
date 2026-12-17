@@ -216,7 +216,7 @@ public final class TrainService {
 			return;
 		}
 		if (job != null && job.train == null && TrainAssembler.beyondLimits(job.colossus()
-			? TrainDesign.colossus(TrainDesign.MIN_COACHES) : TrainDesign.regional(job.number)) != null) {
+			? TrainDesign.colossus(Consist.MIN_COACHES) : TrainDesign.regional(job.number)) != null) {
 			// Create's config changed while the line was prepared; the next tick says why
 			cancel(level);
 			return;
@@ -241,7 +241,7 @@ public final class TrainService {
 				return;
 			int number = needed(records, regional, colossus);
 			String colossusLimit = number == 0
-				? TrainAssembler.beyondLimits(TrainDesign.colossus(TrainDesign.MIN_COACHES)) : null;
+				? TrainAssembler.beyondLimits(TrainDesign.colossus(Consist.MIN_COACHES)) : null;
 			if (colossusLimit != null)
 				number = needed(records, regional, false);
 			String regionalLimit = number > 0 ? TrainAssembler.beyondLimits(TrainDesign.regional(number)) : null;
@@ -534,11 +534,11 @@ public final class TrainService {
 				j.firstEntry = way > 0 || at == last ? at : 2 * last - at;
 			}
 		}
-		int coaches = TrainDesign.colossusCoaches(bestStraight + 1, TrainAssembler.maxBogeys());
+		int coaches = Consist.colossusCoaches(bestStraight, TrainAssembler.maxBogeys());
 		if (coaches == 0)
 			throw new TrainAssembler.Failure("no station of " + names(j.line) + " that the Colossus can set off from "
-				+ "has the " + (TrainDesign.colossusLength(TrainDesign.MIN_COACHES) - 1) + " blocks of straight track "
-				+ "it needs; the most straight track is " + bestStraight);
+				+ "has the " + Consist.colossus(Consist.MIN_COACHES).end() + " blocks of straight track it needs; "
+				+ "the most straight track is " + bestStraight);
 		TrainDesign design = TrainDesign.colossus(coaches);
 		j.trainChunks = TrainAssembler.chunksUnder(best, design);
 		return TrainAssembler.assemble(level, best, design, name(0), 15);
