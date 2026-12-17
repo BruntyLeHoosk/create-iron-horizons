@@ -146,6 +146,14 @@ neoForge {
     }
 }
 
+// -Pc2me puts C2ME into the game of every run, to try the mod beside it. It is no dependency of the mod: it is in
+// neither the jar nor the mod's metadata, and the unit tests run without it.
+var c2me = project.hasProperty('c2me')
+configurations {
+    localRuntime
+    runtimeClasspath.extendsFrom localRuntime
+}
+
 // Create, Ponder, Flywheel and Registrate come only from their own repositories, never from another one
 repositories {
     mavenCentral()
@@ -161,6 +169,11 @@ repositories {
         forRepository { maven { url = 'https://maven.ithundxr.dev/snapshots' } }
         filter { includeGroup 'com.tterrag.registrate' }
     }
+    if (c2me)
+        exclusiveContent {
+            forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+            filter { includeGroup 'maven.modrinth' }
+        }
 }
 
 dependencies {
@@ -169,6 +182,8 @@ dependencies {
     implementation("com.tterrag.registrate:Registrate:${registrate_version}") { transitive = false }
     compileOnly("dev.engine-room.flywheel:flywheel-neoforge-api-${minecraft_version}:${flywheel_version}")
     runtimeOnly("dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}")
+    if (c2me)
+        localRuntime("maven.modrinth:c2me-neoforge:${c2me_version}")
 
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
