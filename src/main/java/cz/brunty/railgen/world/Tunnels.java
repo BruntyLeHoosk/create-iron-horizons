@@ -44,6 +44,8 @@ final class Tunnels {
 	static final int NICHE_HEIGHT = 3;
 	/** Two paths meet where an end of one lies this near an end of the other: the next blocks of track. */
 	private static final double JOIN = 1.5;
+	/** A tangent with a part this large along x or z runs on that axis. */
+	private static final double AXIS = 0.98;
 
 	/** What a column of the tube holds in a row. */
 	enum Part {
@@ -85,9 +87,12 @@ final class Tunnels {
 
 	/**
 	 * Whether the tube runs on at an end of a path, {@code end}, into a tunnel of another path that ends there too, so
-	 * that no mouth opens there. Every chunk with a column in the face of that mouth is near the other path as well.
+	 * that no mouth opens there. Paths meet on an axis, where the face of the mouth lies across the end and every chunk
+	 * with a column in it is near the other path as well; elsewhere the face stays.
 	 */
 	private boolean joined(PathModel path, double[] end) {
+		if (Math.abs(end[4]) < AXIS && Math.abs(end[5]) < AXIS)
+			return false;
 		for (PathModel other : b.paths)
 			if (other != path)
 				for (double[] its : new double[][] { other.sample(0), other.sample(other.sampleCount() - 1) }) {
