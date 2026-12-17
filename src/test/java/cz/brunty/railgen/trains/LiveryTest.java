@@ -1,7 +1,7 @@
 package cz.brunty.railgen.trains;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 import java.util.HashSet;
@@ -22,12 +22,13 @@ class LiveryTest {
 			Livery livery = Livery.of(number);
 			mains.add(livery.main());
 			mapColors.add(livery.mapColor());
-			looks.add(livery.band() + " under " + livery.roof());
+			looks.add(livery.upper() + " over " + livery.pillar() + " behind " + livery.face() + " under " + livery
+				.roof());
 		}
 		assertEquals(12, Livery.COUNT, "as many as trains.regional allows");
 		assertEquals(Livery.COUNT, mains.size());
 		assertEquals(Livery.COUNT, mapColors.size());
-		assertEquals(Livery.COUNT, looks.size(), "no two trains share a band and a roof: " + looks);
+		assertEquals(Livery.COUNT, looks.size(), "no two trains differ in their main colour only: " + looks);
 	}
 
 	@Test
@@ -46,8 +47,11 @@ class LiveryTest {
 	}
 
 	@Test
-	void theBandAndTheRoofOfATrainDiffer() {
-		for (int number = 1; number <= Livery.COUNT; number++)
-			assertNotEquals(Livery.of(number).band(), Livery.of(number).roof(), "train " + number);
+	void theWindowsOfATrainStandInABandThatIsNotAllOfItsMainColour() {
+		for (int number = 1; number <= Livery.COUNT; number++) {
+			Livery livery = Livery.of(number);
+			String main = livery.main().getName() + "_concrete";
+			assertFalse(main.equals(livery.pillar()), "train " + number + " has pillars of its main colour");
+		}
 	}
 }

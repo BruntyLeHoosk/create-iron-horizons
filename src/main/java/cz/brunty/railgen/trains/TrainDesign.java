@@ -13,7 +13,8 @@ import java.util.function.IntFunction;
 
 import com.simibubi.create.AllBlocks;
 import com.simibubi.create.content.contraptions.actors.trainControls.ControlsBlock;
-import com.simibubi.create.content.decoration.girder.GirderBlock;
+import com.simibubi.create.content.decoration.copycat.CopycatPanelBlock;
+import com.simibubi.create.content.decoration.copycat.CopycatStepBlock;
 import com.simibubi.create.content.kinetics.fan.EncasedFanBlock;
 import com.simibubi.create.content.processing.burner.BlazeBurnerBlock;
 import com.simibubi.create.content.trains.bogey.AbstractBogeyBlock;
@@ -24,7 +25,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.LightningRodBlock;
@@ -35,9 +35,10 @@ import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.block.state.properties.StairsShape;
 
 /**
  * The blocks of a train as it stands in front of a station before Create assembles it. Positions are relative to the
@@ -45,32 +46,28 @@ import net.minecraft.world.level.block.state.properties.SlabType;
  * train's rear), {@code h} above the track (the bogeys stand at 1) and {@code s} across it, positive to the right of
  * the assembly direction. States are for a train assembled eastwards; {@link TrainAssembler} turns them.
  *
- * <p>Every train keeps to the loading gauge the generator clears: three blocks wide and five high. Only the cells
- * along its middle are free inside, so its side walls are as thin as they can be where passengers are: benches cut
- * from stairs, with their backs outwards, and windows of glass trapdoors flush with the sliding doors. Floors are
- * level with the doors, a step above the platforms. A train has a driver's cab at both ends, a lit blaze burner
- * behind the controls for a conductor, so it runs its schedule both ways. Carriages stand end to end; their last
- * blocks are black gangways, which hide how the ends cut into each other on a curve.
+ * <p>Every train keeps to the loading gauge the generator clears: three blocks wide and five high. So that it is
+ * nearly as wide inside, its side walls are thin where passengers are: copycat panels of Create's, which take the
+ * look of any block and so carry the train's colours, with windows of glass trapdoors flush with them and with the
+ * sliding doors. Floors are level with the doors, a step above the platforms. A train has a driver's cab at both
+ * ends, a lit blaze burner behind the controls for a conductor, so it runs its schedule both ways. Carriages stand
+ * end to end; their last blocks are black gangways, which hide how the ends cut into each other on a curve.
  */
 public final class TrainDesign {
 
 	/** The highest {@code h}: the generator keeps five blocks above the track clear. */
 	public static final int HEIGHT = 5;
 
-	public record Part(int a, int h, int s, BlockState state) {}
+	/** {@code material}: what a copycat block of Create's looks like, else null. */
+	public record Part(int a, int h, int s, BlockState state, BlockState material) {}
 
 	/** A carriage's blocks run from {@code from} to {@code to} along the track. */
 	public record Carriage(int from, int to) {}
 
 	public static final int COLOSSUS_COLOR = 0xF2CC60;
 
-	/**
-	 * What the cars of a train are built of, apart from their windows: {@code under} hangs below the floor between
-	 * the bogeys, the benches are the wall below the windows, {@code post} stands between windows and {@code upper}
-	 * runs above them.
-	 */
-	private record Style(BlockState floor, BlockState under, Block bench, BlockState post, BlockState upper,
-		BlockState roof, Block roofStairs, BlockState light) {}
+	/** What the cars of the Colossus are built of: {@code body} is its walls, thin where passengers are. */
+	private record Style(BlockState floor, BlockState body, BlockState roof, Block roofStairs, BlockState light) {}
 
 	private final Map<Long, Part> parts = new LinkedHashMap<>();
 	private final List<Carriage> carriages = new ArrayList<>();
@@ -158,113 +155,169 @@ public final class TrainDesign {
 	// ---- regional trains -------------------------------------------------------------------------------------------
 
 	/**
-	 * Three cars in the livery of its number: a cab car at each end and a car between under the pantograph. The
-	 * face is a black mask with slim headlights and a tail light under a dark windscreen and the rounded edge of the
-	 * roof, with buffers and the coupler before a dark beam below it. Each car has
-	 * sliding doors over a step on both sides, benches along the windows, a seat or two in the train's colour and
-	 * light rods under the roof; girders run below the floor between the bogeys.
+	 * Three cars in the livery of its number: a cab car at each end and a car between under the pantograph. Their
+	 * sides are thin panels in the livery's colours, the windows in a band of their own that runs on beside the
+	 * doors. The nose slopes up from the headlights over the coupler to a dark windscreen, which leans back under
+	 * the front of the roof. Each car has sliding doors over a step on both sides, seats in the train's colour along
+	 * its middle and light rods under the roof; its machinery hangs below the floor between the bogeys, behind
+	 * skirts.
 	 */
 	public static TrainDesign regional(int number) {
 		Livery livery = Livery.of(number);
 		TrainDesign d = new TrainDesign(Consist.regional(), livery.mapColor());
-		BlockState body = block(livery.main().getName() + "_concrete").defaultBlockState();
-		Style style = new Style(topSlab(Blocks.POLISHED_DEEPSLATE_SLAB), AllBlocks.METAL_GIRDER.getDefaultState()
-			.setValue(GirderBlock.X, true), block(livery.band() + "_stairs"), body, body, block(livery.roof())
-				.defaultBlockState(), block(livery.roof() + "_stairs"), Blocks.END_ROD.defaultBlockState().setValue(
-					RodBlock.FACING, Direction.DOWN));
-		BlockState seat = AllBlocks.SEATS.get(livery.main()).getDefaultState();
+		Coat coat = new Coat(topSlab(create("polished_cut_deepslate_slab")), block(livery.main().getName() + "_concrete")
+			.defaultBlockState(), block(livery.pillar()).defaultBlockState(), block(livery.upper()).defaultBlockState(),
+			block(livery.face()), block(livery.roof()), AllBlocks.SEATS.get(livery.main()).getDefaultState());
 		for (Consist.Car car : d.consist.cars())
 			if (car.kind() == Consist.Kind.CAB)
-				d.cabCar(car, style, block(livery.band()).defaultBlockState(), seat);
+				d.cabCar(car, coat);
 			else
-				d.middleCar(car, style, seat, block(livery.roof() + "_slab"));
+				d.middleCar(car, coat);
 		return d;
 	}
 
-	private void cabCar(Consist.Car at, Style st, BlockState band, BlockState seat) {
-		Car c = new Car(at);
-		BlockState casing = AllBlocks.RAILWAY_CASING.getDefaultState();
-		Direction ahead = c.inwards().getOpposite();
-		// the face: buffers and the coupler before a dark beam, a black mask with slim headlights and a tail light
-		// between them, a dark windscreen, and the roof rounded off above it
-		c.row(1, 1, casing);
-		c.put(0, 1, 0, coupler());
-		c.sides(0, 1, buffer(ahead));
-		c.row(1, 2, Blocks.BLACK_CONCRETE.defaultBlockState());
-		c.sides(0, 2, Blocks.BIRCH_BUTTON.defaultBlockState().setValue(ButtonBlock.FACE, AttachFace.WALL).setValue(
-			ButtonBlock.FACING, ahead));
-		c.put(0, 2, 0, tailLight(ahead));
-		c.row(1, 3, Blocks.TINTED_GLASS.defaultBlockState());
-		c.row(1, 4, st.upper());
-		c.row(1, 5, stairs(st.roofStairs(), c.inwards()));
-		// the cab: the driver behind the controls, between side windows, and a seat behind the driver
-		c.put(2, 1, 0, casing);
-		cab(c.a(2), 2, at.flipped());
-		c.put(4, 1, 0, st.floor());
-		c.put(4, 2, 0, seat);
-		for (int o = 2; o <= 4; o++) {
-			boolean glazed = o < 4;
-			c.sides(o, 2, band);
-			c.sides(o, 3, s -> glazed ? window(s) : st.post());
-			c.sides(o, 4, st.upper());
-			roof(c, o, st, st.roof());
+	/**
+	 * The colours of a regional train: the walls below the windows, between them and above them, the nose and the
+	 * roof, which both have stairs and slabs of their own.
+	 */
+	private record Coat(BlockState floor, BlockState lower, BlockState pillar, BlockState upper, Block face, Block roof,
+		BlockState seat) {
+
+		BlockState eaves() {
+			return shaped(roof, "_slab").defaultBlockState();
 		}
+
+		BlockState ridge() {
+			return roof.defaultBlockState();
+		}
+
+		BlockState skirt() {
+			return create("polished_cut_deepslate").defaultBlockState();
+		}
+	}
+
+	private void cabCar(Consist.Car at, Coat coat) {
+		Car c = new Car(at);
+		BlockState iron = AllBlocks.INDUSTRIAL_IRON_BLOCK.getDefaultState();
+		BlockState glass = Blocks.BLACK_STAINED_GLASS.defaultBlockState();
+		// the nose: the coupler between headlights over the red ends of a beam, a bonnet that slopes up to a dark
+		// windscreen which leans back in two steps, and the front of the roof above it
+		c.put(1, 1, 0, iron);
+		c.sides(1, 1, Blocks.RED_CONCRETE.defaultBlockState());
+		c.put(0, 1, 0, coupler());
+		for (int s = -1; s <= 1; s += 2)
+			c.copy(0, 1, s, step(c.inwards(), Half.TOP), Blocks.OCHRE_FROGLIGHT.defaultBlockState());
+		c.row(0, 2, stairs(shaped(coat.face(), "_stairs"), c.inwards()));
+		c.row(1, 2, coat.face().defaultBlockState());
+		c.row(1, 3, glass);
+		c.row(2, 1, coat.floor());
+		c.clad(2, 2, coat.lower());
+		c.sides(2, 3, glass);
+		c.row(2, 4, glass);
+		c.sides(2, 5, coat.eaves());
+		c.put(2, 5, 0, stairs(shaped(coat.roof(), "_stairs"), c.inwards()));
+		// the cab: the driver behind the controls, between side windows
+		for (int o = 3; o <= 4; o++) {
+			bay(c, o, coat, o < 4);
+			lid(c, o, coat, coat.ridge());
+		}
+		cab(c.a(2), 2, at.flipped());
 		for (int o = 5; o <= 10; o++) {
 			if (o == 7)
-				doorway(c, o, st);
+				doorway(c, o, coat);
 			else
-				saloon(c, o, st, o < 7, s -> window(s), s -> st.upper());
-			roof(c, o, st, o == 6 ? fan() : st.roof());
+				bay(c, o, coat, o != 6 && o != 8);
+			lid(c, o, coat, o == 6 ? fan() : coat.ridge());
 		}
-		gangway(c, 11, st);
-		c.put(5, 4, 0, st.light());
-		c.put(9, 4, 0, st.light());
+		gangway(c, 11, coat.floor());
+		lid(c, 11, coat, coat.ridge());
+		for (int o : new int[] { 5, 6, 9, 10 })
+			c.put(o, 2, 0, coat.seat());
+		for (int o = 5; o <= 8; o++)
+			c.put(o, 1, 0, iron);
+		skirt(c, 5, coat);
+		skirt(c, 6, coat);
+		c.put(5, 4, 0, light());
+		c.put(9, 4, 0, light());
 		bogey(c.a(3), false);
 		bogey(c.a(9), false);
 	}
 
-	private void middleCar(Consist.Car at, Style st, BlockState seat, Block roofSlab) {
+	private void middleCar(Consist.Car at, Coat coat) {
 		Car c = new Car(at);
-		gangway(c, 0, st);
-		gangway(c, 8, st);
-		for (int o = 1; o <= 7; o++) {
+		gangway(c, 0, coat.floor());
+		gangway(c, 8, coat.floor());
+		for (int o = 0; o <= 8; o++) {
 			if (o == 4)
-				doorway(c, o, st);
-			else
-				saloon(c, o, st, o == 3 || o == 5, s -> window(s), s -> st.upper());
-			// the pantograph stands over the doors in a well between the shoulders of the roof
+				doorway(c, o, coat);
+			else if (o > 0 && o < 8)
+				bay(c, o, coat, o != 3 && o != 5);
+			// the pantograph stands over the doors in a well in the roof
 			if (o < 3 || o > 5) {
-				roof(c, o, st, st.roof());
+				lid(c, o, coat, coat.ridge());
 				continue;
 			}
-			roof(c, o, st, o == 4 ? Blocks.LIGHTNING_ROD.defaultBlockState().setValue(LightningRodBlock.FACING,
+			lid(c, o, coat, o == 4 ? Blocks.LIGHTNING_ROD.defaultBlockState().setValue(LightningRodBlock.FACING,
 				Direction.NORTH) : AllBlocks.ANDESITE_BARS.getDefaultState());
-			c.put(o, 4, 0, topSlab(roofSlab));
+			c.put(o, 4, 0, topSlab(shaped(coat.roof(), "_slab")));
 		}
-		for (int o : new int[] { 2, 6 }) {
-			c.put(o, 2, 0, seat);
-			c.put(o, 4, 0, st.light());
-		}
+		for (int o : new int[] { 1, 2, 6, 7 })
+			c.put(o, 2, 0, coat.seat());
+		for (int o = 3; o <= 5; o++)
+			c.put(o, 1, 0, AllBlocks.INDUSTRIAL_IRON_BLOCK.getDefaultState());
+		skirt(c, 3, coat);
+		skirt(c, 5, coat);
+		c.put(2, 4, 0, light());
+		c.put(6, 4, 0, light());
 		bogey(c.a(1), false);
 		bogey(c.a(7), false);
+	}
+
+	/** The roof over a block of a regional car: thin at its edges, and {@code ridge} along the middle. */
+	private void lid(Car c, int o, Coat coat, BlockState ridge) {
+		c.sides(o, 5, coat.eaves());
+		c.put(o, 5, 0, ridge);
+	}
+
+	/**
+	 * A block of a regional car: the floor from wall to wall and thin walls, with windows or, where it is not
+	 * {@code glazed}, a pillar between them.
+	 */
+	private void bay(Car c, int o, Coat coat, boolean glazed) {
+		c.row(o, 1, coat.floor());
+		c.clad(o, 2, coat.lower());
+		if (glazed)
+			c.sides(o, 3, s -> window(s));
+		else
+			c.clad(o, 3, coat.pillar());
+		c.clad(o, 4, coat.upper());
+	}
+
+	/** The floor at both walls as deep as the machinery that hangs under it. */
+	private void skirt(Car c, int o, Coat coat) {
+		c.sides(o, 1, coat.skirt());
+	}
+
+	private void doorway(Car c, int o, Coat coat) {
+		doors(c, o, coat.floor());
+		c.clad(o, 4, coat.upper());
 	}
 
 	// ---- the Colossus ----------------------------------------------------------------------------------------------
 
 	/**
-	 * The Colossus: an express of polished deepslate and brass on large bogeys under a roof of copper shingles. A
-	 * power car at each end: a long hood that steps down to the headlight between brass buffers, a dark windscreen,
-	 * a cab high over the hood, and behind it an engine room with grilles, panels and roof fans that a gangway leads
-	 * through from the doors at its end. Between them coaches with doors in the middle, benches, seats, a carpet and
-	 * lanterns; the middle one is the observation car, glazed to the roof and under a roof of glass.
+	 * The Colossus: an express of black riveted plate, which Create outlines in brass, on large bogeys under a roof
+	 * of copper shingles. A power car at each end: a copper hood that slopes up from the headlight between brass
+	 * buffers to a dark windscreen, a cab high over it, and behind it an engine room with brass grilles and roof
+	 * fans that a gangway leads through from the doors at its end. Between them coaches with doors in the middle,
+	 * seats, a carpet and lanterns; the middle one is the observation car, glazed to the roof and under a roof of
+	 * glass.
 	 */
 	public static TrainDesign colossus(int coaches) {
 		TrainDesign d = new TrainDesign(Consist.colossus(coaches), COLOSSUS_COLOR);
-		Style style = new Style(topSlab(Blocks.DARK_OAK_SLAB), AllBlocks.RAILWAY_CASING.getDefaultState(),
-			Blocks.POLISHED_DEEPSLATE_STAIRS, Blocks.POLISHED_DEEPSLATE.defaultBlockState(), AllBlocks.BRASS_CASING
-				.getDefaultState(), create("waxed_copper_shingles").defaultBlockState(), create(
-					"waxed_copper_shingle_stairs"), Blocks.LANTERN.defaultBlockState().setValue(LanternBlock.HANGING,
-						true));
+		Style style = new Style(topSlab(Blocks.DARK_OAK_SLAB), AllBlocks.RAILWAY_CASING.getDefaultState(), create(
+			"waxed_copper_shingles").defaultBlockState(), create("waxed_copper_shingle_stairs"), Blocks.LANTERN
+				.defaultBlockState().setValue(LanternBlock.HANGING, true));
 		int coach = 0;
 		for (Consist.Car car : d.consist.cars())
 			switch (car.kind()) {
@@ -277,29 +330,29 @@ public final class TrainDesign {
 
 	private void powerCar(Consist.Car at, Style st) {
 		Car c = new Car(at);
-		BlockState body = st.post();
+		BlockState body = st.body();
 		BlockState iron = AllBlocks.INDUSTRIAL_IRON_BLOCK.getDefaultState();
-		BlockState rise = stairs(st.bench(), c.inwards());
+		BlockState rise = stairs(Blocks.WAXED_CUT_COPPER_STAIRS, c.inwards());
 		Direction ahead = c.inwards().getOpposite();
 		// the nose: the coupler before a beam between brass buffers with a tail light each, the headlight behind
-		// glass between fairings, and a hood that rises in half steps to the windscreen, with a horn on it
-		c.put(1, 1, 0, AllBlocks.RAILWAY_CASING.getDefaultState());
+		// glass between fairings, and a hood that slopes up to the windscreen
+		c.put(1, 1, 0, body);
 		c.sides(1, 1, AllBlocks.BRASS_BLOCK.getDefaultState());
 		c.put(0, 1, 0, coupler());
 		c.sides(0, 1, tailLight(ahead));
-		c.sides(1, 2, rise);
+		c.sides(1, 2, s -> rounded(rise, s, at.flipped()));
 		c.put(1, 2, 0, Blocks.OCHRE_FROGLIGHT.defaultBlockState());
 		c.put(0, 2, 0, lens(ahead));
 		c.put(2, 1, 0, iron);
 		c.row(2, 2, body);
-		c.row(2, 3, Blocks.POLISHED_DEEPSLATE_SLAB.defaultBlockState());
+		c.row(2, 3, rise);
 		c.row(3, 2, body);
-		c.row(3, 3, rise);
+		c.row(3, 3, body);
+		c.row(3, 4, Blocks.BLACK_STAINED_GLASS.defaultBlockState());
 		c.row(4, 2, body);
-		c.row(4, 3, body);
-		c.row(4, 4, Blocks.TINTED_GLASS.defaultBlockState());
+		c.sides(4, 3, body);
+		c.sides(4, 4, s -> window(s));
 		c.row(4, 5, stairs(st.roofStairs(), c.inwards()));
-		c.put(3, 4, 0, Blocks.LIGHTNING_ROD.defaultBlockState());
 		// the cab, a block above the gangway: the driver behind the controls, side windows and a seat behind
 		cab(c.a(5), 3, at.flipped());
 		c.put(7, 3, 0, AllBlocks.SEATS.get(DyeColor.RED).getDefaultState());
@@ -308,25 +361,27 @@ public final class TrainDesign {
 			c.put(o, 2, 0, iron);
 			c.sides(o, 2, body);
 			c.sides(o, 3, body);
-			c.sides(o, 4, s -> glazed ? window(s) : st.upper());
-			roof(c, o, st, st.roof());
+			c.sides(o, 4, s -> glazed ? window(s) : body);
+			roof(c, o, st.roofStairs(), st.roof());
 		}
-		// the engine room, with steps up to the cab: grilles and a panel between copper casings
-		c.put(8, 2, 0, stairs(st.bench(), ahead));
+		// the engine room, with steps up to the cab: brass grilles in its walls
+		c.put(8, 2, 0, stairs(Blocks.DARK_OAK_STAIRS, ahead));
 		for (int o = 8; o <= 12; o++) {
-			boolean end = o == 8 || o == 12;
-			boolean panel = o == 10;
 			c.put(o, 1, 0, st.floor());
 			c.sides(o, 2, body);
-			c.sides(o, 3, s -> end ? AllBlocks.COPPER_CASING.getDefaultState() : panel ? panel(s) : grille(s));
-			c.sides(o, 4, st.upper());
-			roof(c, o, st, o == 9 || o == 11 ? fan() : st.roof());
+			if (o == 8 || o == 12)
+				c.sides(o, 3, body);
+			else
+				c.clad(o, 3, AllBlocks.BRASS_BARS.getDefaultState());
+			c.sides(o, 4, body);
+			roof(c, o, st.roofStairs(), o == 9 || o == 11 ? fan() : st.roof());
 		}
 		for (int o = 6; o <= 9; o++)
-			c.sides(o, 1, st.under());
+			c.sides(o, 1, body);
 		c.put(10, 4, 0, st.light());
-		doorway(c, 13, st);
-		roof(c, 13, st, st.roof());
+		doors(c, 13, st.floor());
+		c.sides(13, 4, body);
+		roof(c, 13, st.roofStairs(), st.roof());
 		bogey(c.a(3), true);
 		bogey(c.a(11), true);
 	}
@@ -336,22 +391,38 @@ public final class TrainDesign {
 		Car c = new Car(at);
 		boolean lounge = seats == null;
 		BlockState roof = lounge ? create("framed_glass").defaultBlockState() : st.roof();
-		gangway(c, 0, st);
-		gangway(c, 12, st);
-		for (int o = 1; o <= 11; o++) {
-			if (o == 6)
-				doorway(c, o, st);
-			else {
-				boolean post = o == 1 || o == 5 || o == 7 || o == 11;
-				saloon(c, o, st, o == 4 || o == 5 || o == 7 || o == 8, s -> post ? lounge ? st.upper() : st.post()
-					: window(s), s -> lounge && !post ? window(s) : st.upper());
-			}
-			roof(c, o, st, o == 6 ? st.roof() : roof);
-			c.put(o, 2, 0, Blocks.RED_CARPET.defaultBlockState());
+		for (int o : new int[] { 0, 12 }) {
+			gangway(c, o, st.floor());
+			roof(c, o, st.roofStairs(), st.roof());
 		}
+		for (int o = 1; o <= 11; o++) {
+			boolean post = o == 1 || o == 5 || o == 7 || o == 11;
+			boolean glazed = lounge && !post;
+			roof(c, o, st.roofStairs(), o == 6 ? st.roof() : roof);
+			c.put(o, 2, 0, Blocks.RED_CARPET.defaultBlockState());
+			if (o == 6) {
+				doors(c, o, st.floor());
+				c.clad(o, 4, st.body());
+				continue;
+			}
+			c.row(o, 1, st.floor());
+			c.clad(o, 2, st.body());
+			if (post)
+				c.clad(o, 3, st.body());
+			else
+				c.sides(o, 3, s -> window(s));
+			if (glazed)
+				c.sides(o, 4, s -> window(s));
+			else
+				c.clad(o, 4, st.body());
+		}
+		for (int o = 4; o <= 8; o++)
+			c.put(o, 1, 0, st.body());
 		for (int o : new int[] { 3, 9 }) {
-			if (!lounge)
+			if (!lounge) {
 				c.put(o, 2, 0, AllBlocks.SEATS.get(seats).getDefaultState());
+				c.put(o + (o < 6 ? 1 : -1), 2, 0, AllBlocks.SEATS.get(seats).getDefaultState());
+			}
 			c.put(o, 4, 0, st.light());
 		}
 		bogey(c.a(2), true);
@@ -395,42 +466,37 @@ public final class TrainDesign {
 			for (int s = -1; s <= 1; s += 2)
 				put(o, h, s, state.apply(s));
 		}
-	}
 
-	/**
-	 * A block of a passenger car: the floor, benches along both walls, and {@code lower} and {@code upper} above
-	 * them, given the side. {@code under}: no wheels turn beside the floor here.
-	 */
-	private void saloon(Car c, int o, Style st, boolean under, IntFunction<BlockState> lower,
-		IntFunction<BlockState> upper) {
-		c.put(o, 1, 0, st.floor());
-		if (under)
-			c.sides(o, 1, st.under());
-		c.sides(o, 2, s -> stairs(st.bench(), outwards(s)));
-		c.sides(o, 3, lower);
-		c.sides(o, 4, upper);
+		/** A copycat block of Create's that looks like {@code material}. */
+		void copy(int o, int h, int s, BlockState copycat, BlockState material) {
+			TrainDesign.this.put(a(o), h, s, copycat, material);
+		}
+
+		/** Thin walls of {@code material} at the outer edges of the blocks on both sides. */
+		void clad(int o, int h, BlockState material) {
+			for (int s = -1; s <= 1; s += 2)
+				copy(o, h, s, panel(outwards(s)), material);
+		}
 	}
 
 	/** Sliding train doors in both side walls, which Create opens at stations, each over a step up from the platform. */
-	private void doorway(Car c, int o, Style st) {
-		c.put(o, 1, 0, st.floor());
-		c.sides(o, 1, s -> stairs(Blocks.POLISHED_DEEPSLATE_STAIRS, outwards(s).getOpposite()));
+	private void doors(Car c, int o, BlockState floor) {
+		c.put(o, 1, 0, floor);
+		c.sides(o, 1, s -> stairs(create("polished_cut_deepslate_stairs"), outwards(s).getOpposite()));
 		c.sides(o, 2, s -> door(s, DoubleBlockHalf.LOWER));
 		c.sides(o, 3, s -> door(s, DoubleBlockHalf.UPPER));
-		c.sides(o, 4, st.upper());
 	}
 
-	/** The last block of a carriage that another follows: a gangway of black cloth under the roof. */
-	private void gangway(Car c, int o, Style st) {
-		c.put(o, 1, 0, st.floor());
+	/** The last block of a carriage that another follows: a gangway of black cloth. */
+	private void gangway(Car c, int o, BlockState floor) {
+		c.put(o, 1, 0, floor);
 		for (int h = 2; h <= 4; h++)
 			c.sides(o, h, Blocks.BLACK_WOOL.defaultBlockState());
-		roof(c, o, st, st.roof());
 	}
 
 	/** The roof over a block of a car: rounded shoulders, and {@code ridge} along the middle. */
-	private void roof(Car c, int o, Style st, BlockState ridge) {
-		c.sides(o, 5, s -> stairs(st.roofStairs(), outwards(s).getOpposite()));
+	private void roof(Car c, int o, Block roofStairs, BlockState ridge) {
+		c.sides(o, 5, s -> stairs(roofStairs, outwards(s).getOpposite()));
 		c.put(o, 5, 0, ridge);
 	}
 
@@ -456,33 +522,45 @@ public final class TrainDesign {
 		return s > 0 ? Direction.SOUTH : Direction.NORTH;
 	}
 
-	/** A door, a window or a grille stands at the outer edge of its block when it faces into the train. */
+	/** A door or a window stands at the outer edge of its block when it faces into the train. */
 	private static BlockState door(int s, DoubleBlockHalf half) {
 		return AllBlocks.TRAIN_DOOR.getDefaultState().setValue(DoorBlock.FACING, outwards(s).getOpposite())
 			.setValue(DoorBlock.HALF, half);
 	}
 
 	private static BlockState window(int s) {
-		return shutter(AllBlocks.FRAMED_GLASS_TRAPDOOR.get(), s);
-	}
-
-	/** A flush panel of the dark plate that Create's train doors are made of. */
-	private static BlockState panel(int s) {
-		return shutter(AllBlocks.TRAIN_TRAPDOOR.get(), s);
-	}
-
-	private static BlockState grille(int s) {
-		return shutter(Blocks.IRON_TRAPDOOR, s);
-	}
-
-	private static BlockState shutter(Block trapdoor, int s) {
-		return trapdoor.defaultBlockState().setValue(TrapDoorBlock.OPEN, true).setValue(TrapDoorBlock.FACING,
-			outwards(s).getOpposite());
+		return AllBlocks.FRAMED_GLASS_TRAPDOOR.getDefaultState().setValue(TrapDoorBlock.OPEN, true).setValue(
+			TrapDoorBlock.FACING, outwards(s).getOpposite());
 	}
 
 	/** Stairs that rise towards {@code high}. */
 	private static BlockState stairs(Block stairs, Direction high) {
 		return stairs.defaultBlockState().setValue(StairBlock.FACING, high);
+	}
+
+	/** A copycat panel of Create's at the {@code side} of its block. */
+	private static BlockState panel(Direction side) {
+		return AllBlocks.COPYCAT_PANEL.getDefaultState().setValue(CopycatPanelBlock.FACING, side.getOpposite());
+	}
+
+	/** A copycat step of Create's, half a block high and deep, along the {@code side} of its block. */
+	private static BlockState step(Direction side, Half half) {
+		return AllBlocks.COPYCAT_STEP.getDefaultState().setValue(CopycatStepBlock.FACING, side).setValue(
+			CopycatStepBlock.HALF, half);
+	}
+
+	/** A rod of light that hangs from the ceiling. */
+	private static BlockState light() {
+		return Blocks.END_ROD.defaultBlockState().setValue(RodBlock.FACING, Direction.DOWN);
+	}
+
+	/**
+	 * Stairs at the front corner of a car on the side that {@code s} lies on, cut back to a quarter so that the corner
+	 * is round; those in the middle stay as they are. {@code flipped}: the car's nose points to the train's rear.
+	 */
+	private static BlockState rounded(BlockState stairs, int s, boolean flipped) {
+		return s == 0 ? stairs : stairs.setValue(StairBlock.SHAPE, s < 0 == flipped ? StairsShape.OUTER_LEFT
+			: StairsShape.OUTER_RIGHT);
 	}
 
 	private static BlockState topSlab(Block slab) {
@@ -500,11 +578,6 @@ public final class TrainDesign {
 			TrapDoorBlock.FACING, ahead);
 	}
 
-	/** A rod with a head, pointing ahead. */
-	private static BlockState buffer(Direction ahead) {
-		return Blocks.LIGHTNING_ROD.defaultBlockState().setValue(LightningRodBlock.FACING, ahead);
-	}
-
 	/** A fan in the roof, blowing up. */
 	private static BlockState fan() {
 		return AllBlocks.ENCASED_FAN.getDefaultState().setValue(EncasedFanBlock.FACING, Direction.UP);
@@ -514,8 +587,15 @@ public final class TrainDesign {
 		return Blocks.CHAIN.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.X);
 	}
 
+	/** The block called {@code name}, one of Minecraft's unless the name says whose it is. */
 	private static Block block(String name) {
-		return block(ResourceLocation.withDefaultNamespace(name));
+		return block(ResourceLocation.parse(name));
+	}
+
+	/** The block that {@code block} is called with {@code suffix}: its stairs or its slab. */
+	private static Block shaped(Block block, String suffix) {
+		ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
+		return block(id.withSuffix(suffix));
 	}
 
 	private static Block create(String name) {
@@ -527,11 +607,15 @@ public final class TrainDesign {
 	}
 
 	private void put(int a, int h, int s, BlockState state) {
+		put(a, h, s, state, null);
+	}
+
+	private void put(int a, int h, int s, BlockState state, BlockState material) {
 		if (h < 1 || h > HEIGHT || Math.abs(s) > 1)
 			throw new IllegalArgumentException("outside the loading gauge: " + a + ", " + h + ", " + s);
 		long key = key(a, h, s);
 		parts.remove(key);
-		parts.put(key, new Part(a, h, s, state));
+		parts.put(key, new Part(a, h, s, state, material));
 	}
 
 	private static long key(int a, int h, int s) {
