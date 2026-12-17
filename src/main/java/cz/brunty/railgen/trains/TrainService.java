@@ -697,7 +697,7 @@ public final class TrainService {
 
 	private static void feed(ServerLevel level, Job j) {
 		int most = playersWait(level) ? ON_THE_WAY_BESIDE_PLAYERS : ON_THE_WAY;
-		List<LineTicket> given = j.tickets.next(most, t -> here(level, t.chunk));
+		List<LineTicket> given = j.tickets.next(most, t -> missing(level, t));
 		for (LineTicket ticket : given)
 			ticket(level, ticket.chunk, ticket.radius, true);
 		if (!given.isEmpty())
@@ -715,6 +715,18 @@ public final class TrainService {
 			if (spectators || !player.isSpectator())
 				player.getChunkTrackingView().forEach(pos -> missing[0] |= !here(level, pos.toLong()));
 		return missing[0];
+	}
+
+	/** How many of the chunks that a ticket loads are not there yet: its own and those within its radius. */
+	private static int missing(ServerLevel level, LineTicket ticket) {
+		int x = ChunkPos.getX(ticket.chunk);
+		int z = ChunkPos.getZ(ticket.chunk);
+		int missing = 0;
+		for (int dx = -ticket.radius; dx <= ticket.radius; dx++)
+			for (int dz = -ticket.radius; dz <= ticket.radius; dz++)
+				if (!here(level, ChunkPos.asLong(x + dx, z + dz)))
+					missing++;
+		return missing;
 	}
 
 	private static boolean here(ServerLevel level, long chunk) {
