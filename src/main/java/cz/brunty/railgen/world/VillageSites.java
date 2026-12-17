@@ -23,7 +23,8 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStruct
  * village starts in the one chunk its placement picks in every square of its grid, if the biome on the ground there
  * is one of a village's. The generator looks at the biome in the middle of the village's first piece, which is known
  * only once the piece is chosen; this looks at the corner of the chunk the piece is put at, a few blocks from it.
- * A placement that keeps away from other structures is taken as if it did not.
+ * A placement that keeps away from other structures is taken as if it did not. A world made without structures has
+ * no villages.
  */
 final class VillageSites {
 
@@ -45,6 +46,8 @@ final class VillageSites {
 		this.randomState = randomState;
 		this.level = level;
 		this.seed = seed;
+		if (!level.getServer().getWorldData().worldGenOptions().generateStructures())
+			return;
 		for (Holder<StructureSet> set : level.getChunkSource().getGeneratorState().possibleStructureSets()) {
 			List<Structure> villages = set.value().structures().stream().filter(entry -> entry.structure().is(
 				StructureTags.VILLAGE)).map(entry -> entry.structure().value()).toList();
