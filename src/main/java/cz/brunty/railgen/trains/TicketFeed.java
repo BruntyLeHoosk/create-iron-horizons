@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 /**
@@ -32,10 +33,11 @@ final class TicketFeed<T> {
 	/**
 	 * The tickets to give now, so that at most {@code most} chunks are on their way, where {@code missing} tells how
 	 * many of a ticket's chunks are not there yet. A ticket that asks for more than {@code most} by itself is given
-	 * once nothing else is on its way. A ticket whose chunks are all there holds none of the others up: a line that is
-	 * generated gets all its tickets at once.
+	 * once nothing else is on its way. A ticket with chunks to generate waits, and those behind it, until it is
+	 * {@code ready}. A ticket whose chunks are all there holds none of the others up: a line that is generated gets all
+	 * its tickets at once.
 	 */
-	List<T> next(int most, ToIntFunction<T> missing) {
+	List<T> next(int most, ToIntFunction<T> missing, Predicate<T> ready) {
 		int coming = 0;
 		for (Iterator<T> it = onTheWay.iterator(); it.hasNext();) {
 			int chunks = missing.applyAsInt(it.next());
@@ -47,7 +49,7 @@ final class TicketFeed<T> {
 		while (!waiting.isEmpty()) {
 			T ticket = waiting.peek();
 			int chunks = missing.applyAsInt(ticket);
-			if (coming > 0 && coming + chunks > most)
+			if (coming > 0 && coming + chunks > most || chunks > 0 && !ready.test(ticket))
 				break;
 			waiting.poll();
 			next.add(ticket);

@@ -3,11 +3,13 @@ package cz.brunty.railgen.runtime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -35,7 +37,7 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * there holds up every chunk being generated. So the hubs and routes that chunks around each player may need, those
  * around spawn when the world loads and those along a line that is generated for a train are planned in the
  * background, many at once. Generation then finds them ready, or waits only for the one it needs while the others are
- * planned beside it.
+ * planned beside it; a line's chunks are not even asked for before theirs are {@link #planned}.
  */
 public final class PlanAhead {
 
@@ -57,7 +59,8 @@ public final class PlanAhead {
 	 */
 	private static final int FEATURE_MARGIN = 3;
 
-	private static final Set<Want> requested = ConcurrentHashMap.newKeySet();
+	/** What was requested, done once it is planned or planning it failed. */
+	private static final Map<Want, CompletableFuture<Void>> requested = new HashMap<>();
 	private static ExecutorService pool;
 	private static NetworkPlan requestedFor;
 
@@ -118,6 +121,24 @@ public final class PlanAhead {
 	}
 
 	/**
+	 * Whether everything is planned that generating a chunk of a line can need, with the chunks a ticket loads around
+	 * it; what is not requested yet is requested now. A chunk generated before that has the generation thread wait
+	 * for the planning thread that works on its route, or plan the route itself if none has begun.
+	 */
+	public static synchronized boolean planned(ServerLevel level, long chunk) {
+		NetworkPlan plan = Plans.get(level);
+		return plan == null || planned(plan, wants(List.of(chunk)));
+	}
+
+	static synchronized boolean planned(NetworkPlan plan, Collection<Want> wanted) {
+		request(plan, wanted);
+		for (Want w : wanted)
+			if (!requested.get(w).isDone())
+				return false;
+		return true;
+	}
+
+	/**
 	 * What generating {@code chunks} can ask the plan for: the hub plan of every cell that they or the chunks around
 	 * them lie in, and the four routes that meet at it.
 	 */
@@ -146,13 +167,17 @@ public final class PlanAhead {
 			requestedFor = plan;
 		}
 		for (Want w : wanted) {
-			if (!requested.add(w))
+			if (requested.containsKey(w))
 				continue;
+			CompletableFuture<Void> done = new CompletableFuture<>();
+			requested.put(w, done);
 			pool().execute(() -> {
 				try {
 					w.plan(plan);
 				} catch (RuntimeException e) {
 					LOGGER.error("Planning ahead failed for cell {},{}", w.cx, w.cz, e);
+				} finally {
+					done.complete(null);
 				}
 			});
 		}

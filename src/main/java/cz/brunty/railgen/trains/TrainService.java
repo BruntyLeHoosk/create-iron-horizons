@@ -717,7 +717,7 @@ public final class TrainService {
 
 	private static void feed(ServerLevel level, Job j) {
 		int most = playersWait(level) ? ON_THE_WAY_BESIDE_PLAYERS : ON_THE_WAY;
-		List<LineTicket> given = j.tickets.next(most, t -> missing(level, t));
+		List<LineTicket> given = j.tickets.next(most, t -> missing(level, t), t -> PlanAhead.planned(level, t.chunk));
 		for (LineTicket ticket : given)
 			ticket(level, ticket.chunk, ticket.radius, true);
 		if (!given.isEmpty())
