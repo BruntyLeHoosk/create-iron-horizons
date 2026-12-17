@@ -1,0 +1,37 @@
+# Create: Iron Horizons changelog
+
+## [0.4.1](https://github.com/BruntyLeHoosk/create-railgen/compare/v0.4.0...v0.4.1)
+
+- Renamed the mod from Create Railgen to Create: Iron Horizons. The mod id stays `create_railgen`, so worlds, configs and commands carry on as before.
+- Rewrote the README with a new gallery shot on 0.4 and a promo video of the trains, bridges and tunnels.
+
+## [0.4.0](https://github.com/BruntyLeHoosk/create-railgen/compare/v0.3.0...v0.4.0)
+
+- Rebuilt the trains with thin walls of Create's copycat panels, which carry the colours of each livery over the whole body. The regional trains have a face in their colour between two headlights under a windscreen that leans back. The Colossus has a black nose under a line of brass. Trains already running keep their look; new and replacement trains get the new one.
+- Raised each arch of a viaduct as high as the ground or water under its span allows. Arch rings, string courses and springing courses use the dressed stone of the masonry, and piers stand on bases. Girder decks that turn or climb have plated sides, and the piers of girders and trusses carry caps and bearings.
+- Rebuilt tunnels as a vaulted tube with the same section on curves and diagonals, a ribbed lining with a lantern at each rib, walkways and refuge niches. Each mouth has a portal with an accent ring, a keystone, pilasters and stepped wing walls.
+- Kept each portal face square to its own track round sharp bends and both faces of a short skewed tunnel whole and parallel. A higher track over a tunnel's vault keeps its gauge open, and tunnels of two paths join without a portal between them.
+- Gave the cess, slopes and cutting faces the surface of the land around them, so earthworks in snow and sand match their surroundings.
+
+## [0.3.0](https://github.com/BruntyLeHoosk/create-railgen/compare/v0.2.0...v0.3.0)
+
+- Rebuilt the regional trains with 12 liveries, shaped cabs, sliding doors and furnished cars. The Colossus now takes three to seven coaches, including a glass-roofed observation car, according to the straight track available.
+- Added six bridge designs chosen for the crossing, from short masonry slabs to through trusses. Nearby spans can share a deck, and bridges meet across the ends of routes.
+- Added framed portals, vaulted tunnel linings and lanterns. Masonry, timber and ballast vary by biome. Lamp posts, mileposts, fences and signal posts mark the open line.
+- Introduced planning rules v3 for new networks. Stations and approaches avoid villages and rivers where possible. Route searches weigh the cost of the track they would build through the terrain.
+- Reduced station loot and made valuable Create parts rarer. Checked train designs against Create’s block limit before assembly.
+- Saved the planning version before generation and recorded a second copy with the track graph data. An unreadable plan file now stops loading to protect the existing railway.
+
+## [0.2.0](https://github.com/BruntyLeHoosk/create-railgen/compare/v0.1.0...v0.2.0)
+
+- Gave each world a persistent planning version. Existing railways keep their layout. New networks use v2, with straighter lines, drier station sites and gentler grades across valleys and ridges.
+- Expanded stations to 15 biome styles with coloured canopies, gardens, snow and more varied ruins. Graded embankments and cuttings and improved clearance where lines cross.
+- Made map networking optional so players with Create alone can join. Limited planning work per player and made station links distinguish places with the same name.
+- Improved recovery of missing track graphs and station names. Moved train preparation away from blocking chunk loads and added replacement of stranded trains.
+- Added screenshot tours, planning surveys and more checks for train clearance and crash recovery.
+
+## [0.1.0](https://github.com/BruntyLeHoosk/create-railgen/releases/tag/v0.1.0)
+
+- Generated Create track, bridges and tunnels in the Overworld, linking halts, central stations, terminals, freight yards and abandoned stations.
+- Added scheduled regional trains and the Colossus near spawn.
+- Added the interactive railway map with train positions and the `/railgen` commands for finding stations and planning journeys.
