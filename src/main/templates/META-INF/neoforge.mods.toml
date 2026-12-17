@@ -9,12 +9,16 @@ version = "${mod_version}"
 displayName = "${mod_name}"
 displayURL = "https://github.com/BruntyLeHoosk/create-railgen"
 authors = "BruntyLeHoosk"
+logoFile = "railgen.png"
+logoBlur = true
 description = '''
-Generates a connected Create railway network while the world generates.
+Where does that track go?
 
-Stations of five kinds, from country halts to great terminals, stand about a kilometre apart wherever the land allows, each built in a style picked from its biome. Routes join every station to its neighbours, following valleys over embankments, cuttings, bridges and tunnels. The track is ordinary Create track, so trains can run on it straight away, and the mod runs regional trains and the Colossus express on the network near the spawn.
+Follow it through the hills to a quiet country halt, or ride the Colossus and watch the mountains roll past the glass roof of the observation car.
 
-Press N for a map of the planned network with stations, lines, trains and journeys, and use /railgen to find stations and plan journeys in chat.
+Railgen lays Create track as you explore the Overworld. Build a branch to your base, put your own trains on the line or bring an abandoned siding back into service.
+
+Press N to plan a trip. Use /railgen nearest to find your first station.
 '''
 
 [[mixins]]

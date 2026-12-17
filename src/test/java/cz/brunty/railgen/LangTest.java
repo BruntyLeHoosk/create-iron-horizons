@@ -75,6 +75,8 @@ class LangTest {
 	void theCodeAndEnglishNameTheSameKeys() throws IOException {
 		Map<String, String> en = read(LANG.resolve("en_us.json"));
 		Map<String, Path> named = namedKeys();
+		// NeoForge builds the Mods screen description key from the mod ID.
+		named.put("fml.menu.mods.info.description.create_railgen", PROJECT.resolve("src/main/templates/META-INF/neoforge.mods.toml"));
 		Set<String> prefixes = new TreeSet<>();
 		named.forEach((key, file) -> {
 			if (key.endsWith("."))

@@ -1,4 +1,6 @@
 {
+  "fml.menu.mods.info.description.create_railgen": "Kam vedou ty koleje?\n\nVydej se podél trati mezi kopci až k malé venkovské zastávce. Nebo nasedni do expresu Colossus a pozoruj horské štíty prosklenou střechou vyhlídkového vozu.\n\nRailgen při průzkumu světa pokládá koleje z Create. Postav si odbočku až k základně, vyprav vlastní vlak nebo znovu zprovozni opuštěnou vlečku.\n\nKlávesou N otevřeš mapu a naplánuješ cestu. Nejbližší stanici najdeš příkazem /railgen nearest.",
+
   "key.categories.create_railgen": "Create Railgen",
   "key.create_railgen.map": "Železniční mapa",
 

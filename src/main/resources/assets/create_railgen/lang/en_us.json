@@ -1,4 +1,6 @@
 {
+  "fml.menu.mods.info.description.create_railgen": "Where does that track go?\n\nFollow it through the hills to a quiet country halt, or ride the Colossus and watch the mountains roll past the glass roof of the observation car.\n\nRailgen lays Create track as you explore the Overworld. Build a branch to your base, put your own trains on the line or bring an abandoned siding back into service.\n\nPress N to plan a trip. Use /railgen nearest to find your first station.",
+
   "key.categories.create_railgen": "Create Railgen",
   "key.create_railgen.map": "Railway map",
 
