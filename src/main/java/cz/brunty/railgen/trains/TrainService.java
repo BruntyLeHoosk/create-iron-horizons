@@ -141,6 +141,7 @@ public final class TrainService {
 		/** The entry of its schedule the train starts from: a call at the stop it is built at. */
 		int firstEntry;
 		int departing;
+		private TrainDesign smallest;
 
 		Job(int number, Wanted wanted, CompletableFuture<Lines.Line> planning) {
 			this.number = number;
@@ -150,6 +151,13 @@ public final class TrainService {
 
 		boolean colossus() {
 			return number == 0;
+		}
+
+		/** The smallest train the job can build, to hold against Create's limits. */
+		TrainDesign smallest() {
+			if (smallest == null)
+				smallest = colossus() ? TrainDesign.colossus(Consist.MIN_COACHES) : TrainDesign.regional(number);
+			return smallest;
 		}
 	}
 
@@ -166,10 +174,11 @@ public final class TrainService {
 		if (plan == null)
 			return;
 		try {
-			if (feeding)
-				feed(level, job);
+			// when due, the line is fed once the job has been looked at
 			if (due)
 				tick(level, plan);
+			else if (wanted(level, job))
+				feed(level, job);
 		} catch (RuntimeException e) {
 			LOGGER.error("Running the network's trains failed", e);
 			cancel(level);
@@ -234,8 +243,7 @@ public final class TrainService {
 			cancel(level);
 			return;
 		}
-		if (job != null && job.train == null && TrainAssembler.beyondLimits(job.colossus()
-			? TrainDesign.colossus(Consist.MIN_COACHES) : TrainDesign.regional(job.number)) != null) {
+		if (job != null && job.train == null && TrainAssembler.beyondLimits(job.smallest()) != null) {
 			// Create's config changed while the line was prepared; the next tick says why
 			cancel(level);
 			return;
@@ -412,8 +420,9 @@ public final class TrainService {
 			chunks.addAll(j.line.stationChunks());
 			PlanAhead.along(level, chunks);
 			j.tickets = new TicketFeed<>(lineTickets(j.line));
-			feed(level, j);
 		}
+		if (!j.tickets.done())
+			feed(level, j);
 		j.ticks += INTERVAL;
 
 		Lines.Stop oneWay = oneWayStop(level, j.line);
@@ -693,6 +702,17 @@ public final class TrainService {
 		for (long c : line.stationChunks())
 			tickets.add(new LineTicket(c, STATION_TICKET));
 		return tickets;
+	}
+
+	/**
+	 * Whether the train being prepared is still to be built: what {@link #tick} cancels a job for, asked on the ticks
+	 * between so that a line gets no more tickets once the config, Create's limits or the last player leaving have
+	 * ended it.
+	 */
+	private static boolean wanted(ServerLevel level, Job j) {
+		boolean configured = RailgenConfig.TRAINS.get()
+			&& (j.colossus() ? RailgenConfig.COLOSSUS.get() : j.number <= RailgenConfig.REGIONAL_TRAINS.get());
+		return configured && TrainAssembler.beyondLimits(j.smallest()) == null && RailRuntime.ticksBlockEntities(level);
 	}
 
 	private static void feed(ServerLevel level, Job j) {
