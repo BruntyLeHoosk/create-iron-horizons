@@ -1,0 +1,31 @@
+colossus-front @0 -9 4.1 -6 4 2.85 0
+colossus-front-right @0 -10 3.6 6 4 3.2 0
+colossus-coach @0 23.5 3.62 0 13 3.3 0
+colossus-lounge @0 60.5 3.62 0 55 5.5 0
+regional-front @1 -10 4.2 -7 5 2.8 0
+regional-side @1 14.5 5 -16 14.5 2.5 0
+regional-inside @1 13.5 3.62 0 2 3.2 0
+regional-two @2 -10 4.2 7 5 2.8 0
+regional-two-side @2 14.5 5 -16 14.5 2.5 0
+!parade 0 280 0
+parade-low -12.0 287.0 -9.0 -43.0 7.2
+parade-colossus -10.0 284.5 63.0 -115.0 6.9
+arches 790 120 1370 27 -12
+arches-ring 800 122 1378 20 -8
+viaduct 742 118 1440 -139 -11
+bridge 1048 74 562 121 3
+girder-ocean 1210 112 1375 -57 11
+girder-plated 528 92 545 47 16
+snow-viaduct 290 78 -480 154 11
+snow-arches 280 88 -300 -77 20
+cherry 1626 125 1395 62 8
+approach 2438 101 1663.8 87 -6
+tunnel 2418 100.6 1665.4 93 -2
+daylight 2407 100.5 1663.5 -88 -3
+central 2479 101 1664.5 -90 -3
+grassland 2593 122 -2427 99 5
+abandoned 2580 130 -2464 40 17
+desert 4763 71 1393 60 10
+terminal 4682 95 2727 142 12
+map-centre 2522 119 1698 144 23
+map 2522 119 1698 144 23

@@ -31,6 +31,25 @@ tasks.withType(AbstractArchiveTask).configureEach {
 var tourFile = project.file(project.findProperty('tourFile') ?: 'run/selftest/railgen-selftest/tour.txt')
 var tourWorld = project.file(project.findProperty('tourWorld') ?: 'run/selftest/world')
 
+var shaders = project.hasProperty('shaders')
+// -Pshaders -Pfilm=<path>: the tour client films the shots of that file into run/shaders/film instead
+var film = project.hasProperty('film') ? project.file(project.property('film')) : null
+if (film != null && !shaders)
+    throw new GradleException('-Pfilm needs -Pshaders')
+var clientDir = project.file(shaders ? 'run/shaders' : 'run')
+if (shaders) {
+    sourceSets.create('promo') {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        compileClasspath += fileTree(new File(clientDir, 'mods')) { include 'sodium-*.jar' }
+    }
+    var prepareShaders = tasks.register('prepareShaders', Exec) {
+        commandLine 'bash', 'gradle/shaders.sh'
+    }
+    tasks.matching { it.name in ['runClient', 'runTour', 'compilePromoJava'] }.configureEach {
+        dependsOn prepareShaders
+    }
+}
+
 neoForge {
     version = neo_version
 
@@ -46,6 +65,7 @@ neoForge {
         }
         client {
             client()
+            gameDirectory = clientDir
             // ./gradlew runClient -PquickPlay=<world> opens that single player world straight away
             if (project.hasProperty('quickPlay'))
                 programArguments.addAll('--quickPlaySingleplayer', project.property('quickPlay').toString())
@@ -60,8 +80,10 @@ neoForge {
         // then quits
         tour {
             client()
-            programArguments.addAll('--quickPlaySingleplayer', 'railgen-tour', '--width', '1280', '--height', '720')
-            systemProperty 'railgen.devTour', tourFile.absolutePath
+            gameDirectory = clientDir
+            programArguments.addAll('--quickPlaySingleplayer', 'railgen-tour', '--width', shaders ? '1920' : '1280',
+                '--height', shaders ? '1080' : '720')
+            systemProperty film != null ? 'railgen.film' : 'railgen.devTour', (film ?: tourFile).absolutePath
             // never out of the speakers
             environment 'ALSOFT_DRIVERS', 'null'
         }
@@ -113,6 +135,8 @@ neoForge {
     mods {
         "${mod_id}" {
             sourceSet sourceSets.main
+            if (shaders)
+                sourceSet sourceSets.promo
         }
     }
 
@@ -205,19 +229,20 @@ tasks.named('build') {
 // The tour opens a fresh copy of the self test's world, so it always shows what the last self test generated.
 var copyTourWorld = tasks.register('copyTourWorld', Sync) {
     group = 'railgen'
-    description = 'Copies the self test world into run/saves/railgen-tour and deletes the screenshots of the last tour.'
+    description = 'Copies the tour world into the client saves and deletes the screenshots of the last tour.'
     from tourWorld
-    into 'run/saves/railgen-tour'
+    into new File(clientDir, 'saves/railgen-tour')
     exclude 'session.lock'
     outputs.upToDateWhen { false }
     doFirst {
-        delete fileTree('run/screenshots') { include 'tour-*.png' }
+        if (film == null)
+            delete fileTree(new File(clientDir, 'screenshots')) { include 'tour-*.png' }
     }
 }
 tasks.named('runTour') {
     dependsOn copyTourWorld
     doFirst {
-        if (!tourFile.isFile() || !file('run/saves/railgen-tour/level.dat').isFile())
-            throw new GradleException("No self test world or no tour at ${tourFile}; ./gradlew runSelftest makes both")
+        if (!(film ?: tourFile).isFile() || !new File(clientDir, 'saves/railgen-tour/level.dat').isFile())
+            throw new GradleException("No self test world or no tour at ${film ?: tourFile}; ./gradlew runSelftest makes both")
     }
 }

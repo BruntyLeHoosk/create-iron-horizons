@@ -1,10 +1,10 @@
-# Create Railgen field guide
+# Create: Iron Horizons field guide
 
 [Back to the README](../README.md) · [Trains](#trains) · [Railway map](#railway-map) · [Commands](#commands) · [Development](#development)
 
 ## How the railway is built
 
-![A central station between two tunnels in the snow](screenshots/mountains.jpg)
+![A tall arch viaduct with rings of dressed stone among the pines](images/arches.webp)
 
 - **Stations** sit near the middle of 1024×1024 cells, one to a cell, in five kinds; the big ones are rare. A cell
   whose middle is sea, lake or rough ground has none:
@@ -29,22 +29,30 @@
 - **Routes** connect every station to the stations of the cells east, west, north and south of it. They follow
   valleys and avoid lakes where they can (A* over the generator's terrain), go around a mountain rather than through
   it where that is the shorter work, climb with gentle ramps, and turn with 45° curves. Stations and routes keep
-  clear of the villages the world will have.
+  clear of the villages the world will have where they can.
 - **Engineering** around the track: a ballast bed with a cess beside it, on embankments with sloped sides and in
-  cuttings open to the sky whose sides slope up to the ground, steeper in rock. The slopes are covered again with
-  the ground they were made in (grass, sand, snow, terracotta), soil that would stand too high gets a retaining
-  wall, and a cave under the bed is crossed on a small masonry bridge. The line is built as the map shows it: every
-  stretch of bridge and tunnel of the plan, and nothing shorter.
+  cuttings open to the sky whose sides slope up to the ground, steeper in rock. The cess, the slopes and the faces
+  of cuttings take the surface of the land around them (grass, sand, snow, clay), so a slope in the snow stays
+  white; soil that would stand too high gets a retaining wall, and a cave under the bed is crossed on a small
+  masonry bridge. The line is built as the map shows it: every stretch of bridge and tunnel of the plan, and nothing
+  shorter.
   - **Bridges** are chosen for what they cross: a masonry slab over a stream, a timber trestle over a dry dip, a
-    viaduct of low arches over a narrow river or a long shallow valley, round arches on tall piers over a deep one,
-    a deck on girder towers over wide water and gorges, and a through truss where the track crosses wide water
-    straight and level. Piers stand at equal distances between the two abutments, arches are whole where the track
-    climbs over them, and a span too low for an arch over dry ground is built as a wall. Railings end in lit
-    pillars, bridges with only a short stretch of ground between them are built as one, and a bridge that reaches
-    the end of its line is of masonry, like the bridge of the line that runs on from there.
-  - **Tunnels** are vaulted and lined, with a rib every eight blocks and lanterns at every second rib; each mouth
-    has a portal with a headwall, pilasters and wing walls. Where a tunnel crosses a cave its lining stays closed
-    and its ribs stand on the cave's floor.
+    viaduct of arches on slender piers over a narrow river or a long shallow valley, wide arches on heavy piers over
+    a deep one, a deck on girder towers over wide water and gorges, and a through truss where the track crosses wide
+    water straight and level. Piers stand at equal distances between the two abutments. An arch rises as high as the
+    ground or the water under the middle of its span leaves room, so it stays open from pier to pier, and a span too
+    low for an arch over dry ground is built as a wall. The rings of the arches, a string course under the parapet
+    and a course where the arches spring are of the masonry's dressed stone, and each pier stands on a base. A
+    girder deck that turns or climbs has plated sides that climb with the track by half blocks, and the piers under
+    girders and trusses carry a cap and bearings. Railings end in a pillar on each side and carry a lantern on each
+    side over a pier. Bridges with only a short stretch of ground between them are built as one, and a bridge that
+    reaches the end of its line is of masonry, like the bridge of the line that runs on from there.
+  - **Tunnels** are a vaulted tube with upright walls, haunches and a crown under a flat roof, the same on a curve
+    or a diagonal as on an axis. A rib of the accent stands every eight blocks with a lantern under the crown, a walk
+    of slabs runs along each wall over the ballast, and a refuge niche opens every 40 blocks in alternate walls. Each
+    mouth has a portal: a ring of the accent round the opening with a keystone, a headwall with a string course under
+    its coping between two pilasters, and wing walls that step down into the cutting. Where a tunnel crosses a cave
+    its lining stays closed and its ribs stand on the cave's floor.
   - **Materials** follow the land: sandstone and acacia in deserts, red sandstone in badlands, mossy stone and dark
     oak under dark forests and in swamps, deepslate and spruce in the snow, brick, andesite and oak elsewhere. A
     bridge or a tunnel is of one masonry and one timber from end to end. The track lies in gravel, and in dark tuff
@@ -74,7 +82,7 @@ station generated partly before an update and partly after it shows both looks w
 
 ## Trains
 
-![Looking down the carpeted aisle of the Colossus](screenshots/coach.jpg)
+![Looking down the carpeted aisle of the Colossus](images/coach.webp)
 
 The mod runs Create trains of its own on the network nearest to the world spawn, each on a line of its own so they
 never meet:
@@ -106,7 +114,7 @@ generated station has a second one of the same name two blocks west of it for th
 an older version lack it, and the mod puts no train on lines through them. Trains taken away by players are replaced.
 A train that Create's server config (`maxAssemblyLength`, `maxBogeyCount`) does not allow is not built, and
 `/railgen trains` says why.
-Settings, also under Mods → Create Railgen → Config in game, in `config/create_railgen-common.toml`:
+Settings, also under Mods → Create: Iron Horizons → Config in game, in `config/create_railgen-common.toml`:
 
 | Setting | Default | |
 |---|---|---|
@@ -138,7 +146,7 @@ Under the network lies a sketch of the land you have seen, coloured like a vanil
 hides it. It is kept per world in `create_railgen/terrain/` of the game folder. Trains move on the map in their colours;
 hover one for where it is heading, click it to follow it.
 
-The map's settings, also under Mods → Create Railgen → Config in game, in `config/create_railgen-client.toml` of each
+The map's settings, also under Mods → Create: Iron Horizons → Config in game, in `config/create_railgen-client.toml` of each
 player's game:
 
 | Setting | Default | |
@@ -242,8 +250,61 @@ routes. The tour shows them at noon in spectator mode without the HUD and withou
 the window off the desktop, run it in a headless compositor:
 
 ```
-gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -- ./gradlew runTour
+ALSOFT_DRIVERS=null gamescope --backend headless -W 1280 -H 720 -w 1280 -h 720 -- ./gradlew runTour
 ```
 
 `run/selftest/world` has to be deleted before `runSelftest` to test a fresh world. Close the game before building, or the
 jar in the test instance stays locked and cannot be replaced.
+
+### Screenshots and the promo video with shaders
+
+The gallery of the README and the promo video are shot with shaders. On Linux, with Java 21, Bash, curl, sha256sum,
+gamescope and ffmpeg installed, run from the repository root
+
+```sh
+bash gradle/promo.sh          # screenshots of docs/promo.txt into run/shaders/screenshots
+bash gradle/promo.sh film     # films docs/film.txt into run/shaders/film and cuts the video and the teaser
+bash gradle/promo.sh cut      # cuts the video and the teaser again from the shots filmed last
+```
+
+The first run makes a train test world on port 25630 with seed `-3239557746092917663`, which later runs reuse. Move
+`run/traintest` aside first to keep another world there, and to shoot again after the generator or the trains change.
+Each run waits for at least 9 GiB of available memory before it starts the server or the client.
+
+`-Pshaders` gives `runTour` and `runClient` a game directory of their own, `run/shaders`, and 1920×1080 for the tour.
+[The setup script](../gradle/shaders.sh) downloads Iris, Sodium and the shader pack into it and checks them against
+pinned SHA-256 hashes: [Iris 1.8.12](https://modrinth.com/mod/iris/version/1.8.12%2B1.21.1-neoforge) and the
+[Sodium 0.6.13](https://modrinth.com/mod/sodium/version/mc1.21.1-0.6.13-neoforge) it needs, both NeoForge builds for
+1.21.1, and [Complementary Reimagined r5.7.1](https://modrinth.com/shader/complementary-reimagined/version/836bPNGo),
+whose licence (Complementary License Agreement 1.6, section 1.1(b)) allows content made with it. With the pack on,
+Flywheel falls back to its `off` backend and Create draws the trains without instancing. The shader mods, the pack and
+the classes of `src/promo` stay out of the jars; `./gradlew build` makes the same jar with and without `-Pshaders`.
+
+[The camera stops](promo.txt) of the screenshots, one to a line:
+
+- `name x y z yaw pitch`: the eye and its angles in degrees.
+- `name @number a h s ta th ts [moving]`: at a train, `@0` the Colossus and `@1`, `@2` the regional trains. The
+  triples are the camera and the point it looks at, in blocks along the train, above the track and to the right. The
+  camera waits for the train to stand at a station, or rides beside it with `moving`.
+- `!parade x y z` builds every livery and the shortest and longest Colossus on a floor there.
+- A stop named `map-centre` opens the railway map with its legend after its shot, and the next, `map`, shoots the
+  map and closes it.
+
+The tour sets a morning light, a 58° field of view and Sodium's Flawless Frames mode, so that no frame is taken with
+holes in the scenery.
+
+[The film](film.txt) is a list of shots, each with keys the camera runs through on a smooth spline:
+
+- `time`, `dwell` and `rate`: the time of day, the seconds the trains stand at stations, and how many ticks a second
+  the game runs while a shot rolls. The game runs slowly so that every frame is drawn in full; a frame is taken each
+  thirtieth of a second of game time and piped to ffmpeg, so trains run at their real speed in the video.
+- `shot name seconds [train x y z lead]`, then keys `x y z yaw pitch` or `x y z tx ty tz` (the point the camera looks
+  at), spread evenly over the shot. With `train`, the shot waits until a running train would reach the point in
+  `lead` seconds.
+- `map name seconds`, then keys `x z pixelsPerBlock`: the railway map, panned and zoomed.
+
+Before a shot the camera visits the places along it so that the land is there and drawn. `cut` joins the shots with
+short dissolves, puts the title over the first and the release at the end, and writes
+`run/shaders/film/iron-horizons-<version>-promo.mp4` at about 19 MB and `docs/images/teaser.webp`; `VERSION=<version>`
+names another release. Look through the shots and the screenshots before you replace the gallery: trains, trees and
+light can hide a subject even when everything has loaded.
