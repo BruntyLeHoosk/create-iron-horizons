@@ -41,6 +41,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -83,6 +84,14 @@ public final class TrainService {
 	 */
 	private static final int RELEASED_PER_INTERVAL = 8;
 
+	/**
+	 * How many chunks of a line are on their way at a time, see {@link TicketFeed}: about as many as the server
+	 * generates in a second, and while a player waits for chunks of their own, as many as the game has on their way
+	 * for that player.
+	 */
+	private static final int ON_THE_WAY = 32;
+	private static final int ON_THE_WAY_BESIDE_PLAYERS = 4;
+
 	private record LineTicket(long chunk, int radius) {}
 
 	/** What a search for a line depends on besides the plan: the trains wanted and the cells no line may use. */
@@ -116,7 +125,7 @@ public final class TrainService {
 		final Wanted wanted;
 		final CompletableFuture<Lines.Line> planning;
 		Lines.Line line;
-		boolean ticketed;
+		TicketFeed<LineTicket> tickets;
 		int ticks;
 		int settled;
 		/** Once built: the train, and the chunks under it kept ticking until Create has seen its drivers. */
@@ -144,13 +153,18 @@ public final class TrainService {
 	public static void onLevelTick(LevelTickEvent.Post event) {
 		if (!(event.getLevel() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD)
 			return;
-		if (level.getGameTime() % INTERVAL != 0 || !RailgenConfig.SPEC.isLoaded())
+		boolean feeding = job != null && job.tickets != null && !job.tickets.done();
+		boolean due = level.getGameTime() % INTERVAL == 0;
+		if (!due && !feeding || !RailgenConfig.SPEC.isLoaded())
 			return;
 		NetworkPlan plan = Plans.get(level);
 		if (plan == null)
 			return;
 		try {
-			tick(level, plan);
+			if (feeding)
+				feed(level, job);
+			if (due)
+				tick(level, plan);
 		} catch (RuntimeException e) {
 			LOGGER.error("Running the network's trains failed", e);
 			cancel(level);
@@ -388,12 +402,12 @@ public final class TrainService {
 			return;
 		}
 
-		if (!j.ticketed) {
+		if (j.tickets == null) {
 			List<Long> chunks = new ArrayList<>(j.line.trackChunks());
 			chunks.addAll(j.line.stationChunks());
 			PlanAhead.along(level, chunks);
-			tickets(level, j.line);
-			j.ticketed = true;
+			j.tickets = new TicketFeed<>(lineTickets(j.line));
+			feed(level, j);
 		}
 		j.ticks += INTERVAL;
 
@@ -448,7 +462,7 @@ public final class TrainService {
 	private static boolean loaded(ServerLevel level, Lines.Line line) {
 		for (Set<Long> chunks : List.of(line.trackChunks(), line.stationChunks()))
 			for (long c : chunks)
-				if (level.getChunkSource().getChunkNow(ChunkPos.getX(c), ChunkPos.getZ(c)) == null)
+				if (!here(level, c))
 					return false;
 		return true;
 	}
@@ -652,8 +666,8 @@ public final class TrainService {
 		Job j = job;
 		job = null;
 		abandoned = true;
-		if (j != null && j.line != null && j.ticketed)
-			releasing.addAll(lineTickets(j.line));
+		if (j != null && j.tickets != null)
+			releasing.addAll(j.tickets.given());
 		if (j != null)
 			for (long chunk : j.ahead)
 				releasing.add(new LineTicket(chunk, TRACK_TICKET));
@@ -676,9 +690,22 @@ public final class TrainService {
 		return tickets;
 	}
 
-	private static void tickets(ServerLevel level, Lines.Line line) {
-		for (LineTicket ticket : lineTickets(line))
+	private static void feed(ServerLevel level, Job j) {
+		int most = playersWait(level) ? ON_THE_WAY_BESIDE_PLAYERS : ON_THE_WAY;
+		for (LineTicket ticket : j.tickets.next(most, t -> here(level, t.chunk)))
 			ticket(level, ticket.chunk, ticket.radius, true);
+	}
+
+	/** Whether a chunk that a player is to see is not there yet. */
+	private static boolean playersWait(ServerLevel level) {
+		boolean[] missing = new boolean[1];
+		for (ServerPlayer player : level.players())
+			player.getChunkTrackingView().forEach(pos -> missing[0] |= !here(level, pos.toLong()));
+		return missing[0];
+	}
+
+	private static boolean here(ServerLevel level, long chunk) {
+		return level.getChunkSource().getChunkNow(ChunkPos.getX(chunk), ChunkPos.getZ(chunk)) != null;
 	}
 
 	private static void letGo(ServerLevel level) {
