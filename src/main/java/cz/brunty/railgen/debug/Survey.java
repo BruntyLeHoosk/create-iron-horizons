@@ -569,10 +569,19 @@ public final class Survey {
 				inVillage++;
 		for (Route route : routes.values()) {
 			int blocks = 0;
-			for (Layout.Block block : route.layout().blocks())
-				if (villages.stream().anyMatch(v -> Math.abs(block.x() - v[0]) <= VILLAGE_REACH && Math.abs(block.z() - v[1])
-					<= VILLAGE_REACH))
-					blocks++;
+			Layout.Block before = null;
+			for (Layout.Block block : route.layout().blocks()) {
+				// a curve and a ramp join two blocks some way apart: the track between them is taken as straight
+				int gap = before == null ? 1 : Math.max(Math.abs(block.x() - before.x()), Math.abs(block.z() - before.z()));
+				for (int i = 1; i <= gap; i++) {
+					int x = before == null ? block.x() : before.x() + Math.round((float) (block.x() - before.x()) * i / gap);
+					int z = before == null ? block.z() : before.z() + Math.round((float) (block.z() - before.z()) * i / gap);
+					if (villages.stream().anyMatch(v -> Math.abs(x - v[0]) <= VILLAGE_REACH && Math.abs(z - v[1])
+						<= VILLAGE_REACH))
+						blocks++;
+				}
+				before = block;
+			}
 			villageBlocks += blocks;
 			throughVillage += blocks > 0 ? 1 : 0;
 		}
