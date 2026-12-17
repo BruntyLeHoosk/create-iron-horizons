@@ -60,23 +60,16 @@ final class Tunnels {
 	}
 
 	/**
-	 * How many columns a column of a tunnel lies behind the face of the mouth near it: 0 in the face, negative in
-	 * front of it, where the cutting runs on; {@link Integer#MAX_VALUE} where no mouth is near, and beyond the end of
-	 * a path that ends in the tunnel.
+	 * How many columns a column of a tunnel lies behind the faces of its mouths: 0 in a face, negative in front of
+	 * one, where the cutting runs on; {@link Integer#MAX_VALUE} where no mouth is near, and beyond the end of a path
+	 * that ends in the tunnel.
 	 */
 	int depth(int i) {
 		PathModel.Stretch stretch = b.stretch[i];
-		double arc = b.arc[i];
-		boolean start = arc - stretch.from <= stretch.to - arc;
-		double mouth = start ? stretch.from : stretch.to;
-		if (Math.abs(arc - mouth) > Portal.REACH || arc < stretch.from || arc >= stretch.to)
-			return Integer.MAX_VALUE;
-		Portal.Face[] known = faces.computeIfAbsent(stretch, s -> new Portal.Face[2]);
-		int end = start ? 0 : 1;
-		if (known[end] == null)
-			known[end] = Portal.Face.of(start ? b.path(i).sampleAt(mouth) : b.path(i).sampleBefore(mouth), start,
-				stretch.to - stretch.from);
-		return known[end].depth(b.x(i), b.z(i));
+		PathModel path = b.path(i);
+		Portal.Face[] known = faces.computeIfAbsent(stretch,
+			s -> Portal.Face.of(path.sampleAt(s.from), path.sampleBefore(s.to), s.to - s.from));
+		return Portal.depth(known, b.arc[i] - stretch.from, stretch.to - stretch.from, b.x(i), b.z(i));
 	}
 
 	/**
