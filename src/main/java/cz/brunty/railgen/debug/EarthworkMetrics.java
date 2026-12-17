@@ -27,7 +27,8 @@ import net.minecraft.world.level.material.Fluids;
 /**
  * Measures how the works of one generated path sit in the terrain, so that the self test can say in numbers what a
  * player would see: hills left hanging over the track, raw faces beside it, steps in an embankment, treetops left
- * without a trunk, girders standing dry in water, and railings that do not join.
+ * without a trunk, girders standing dry in water, railings that do not join, and bridges that do not: a hole in the
+ * bed under the track, a deck with a drop beside it and no railing, a girder beyond the end of its bridge.
  */
 final class EarthworkMetrics {
 
@@ -39,18 +40,21 @@ final class EarthworkMetrics {
 	private static final double BESIDE = 4.5;
 	/** The railing of a bridge stands in the slice of columns just beyond a wall post's width outside the gauge. */
 	private static final double RAILING = GAUGE + 1.25 * Math.sqrt(2);
+	/**
+	 * A column beside a deck that is open this far below the track is a drop: farther than the shoulder of an
+	 * embankment lies below the end of a bridge.
+	 */
+	private static final int DROP = 3;
 	private static final int CLEARANCE = 5;
 	/** A natural face this tall right beside the gauge counts as raw. */
 	private static final int FACE = 3;
-
-	enum Mode { GROUND, BRIDGE, TUNNEL }
 
 	private final ServerLevel level;
 	private final PathModel model;
 	private final BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 
-	/** Blocks of track on the ground, on bridges and in tunnels, as planned. */
-	final int[] length = new int[Mode.values().length];
+	/** Blocks of track on the ground, on bridges and in tunnels, by the runs of the plan, which the world builds. */
+	final int[] length = new int[Earthworks.Works.values().length];
 	int open;
 	int roofed;
 	int built;
@@ -62,10 +66,16 @@ final class EarthworkMetrics {
 	int dryGirders;
 	int loosePosts;
 	int lonePosts;
+	int bedHoles;
+	int openEdges;
+	int strayGirders;
 	String firstRoof;
 	String firstFace;
 	String firstLoosePost;
 	String firstDryGirder;
+	String firstBedHole;
+	String firstOpenEdge;
+	String firstStrayGirder;
 
 	private EarthworkMetrics(ServerLevel level, PathModel model) {
 		this.level = level;
@@ -79,16 +89,6 @@ final class EarthworkMetrics {
 		return metrics;
 	}
 
-	/** How the track is carried at a point of the centre line, by the rules the builder follows. */
-	static Mode mode(double[] sample) {
-		int y = trackY(sample);
-		if (Double.isNaN(sample[6]))
-			return Mode.GROUND;
-		if (Earthworks.tunnel(y, sample[6]))
-			return Mode.TUNNEL;
-		return Earthworks.bridge(y, sample[6], (int) sample[7]) ? Mode.BRIDGE : Mode.GROUND;
-	}
-
 	static int trackY(double[] sample) {
 		return (int) Math.floor(sample[1] + 1e-4);
 	}
@@ -98,10 +98,12 @@ final class EarthworkMetrics {
 		return String.format(Locale.ROOT, "track %d on the ground, %d on bridges, %d in tunnels; natural roof over %d of "
 			+ "%d open gauge columns (%.1f%%), %d gauge columns under a built roof; natural face of %d or more on %d of %d "
 			+ "columns beside the cess (%.1f%%), shoulder steps on %d; stale leaves %d, and %d more waiting for their "
-			+ "update; dry girders in water %d; railing posts %d unjoined%s, %d alone",
-			length[Mode.GROUND.ordinal()], length[Mode.BRIDGE.ordinal()], length[Mode.TUNNEL.ordinal()], roofed, open,
+			+ "update; dry girders in water %d; railing posts %d unjoined%s, %d alone; holes in the bed under the track "
+			+ "%d, bridge deck columns beside a drop without a railing %d, girders beyond a bridge's end %d",
+			length[Earthworks.Works.GROUND.ordinal()], length[Earthworks.Works.BRIDGE.ordinal()], length[Earthworks.Works.TUNNEL.ordinal()], roofed, open,
 			percent(roofed, open), built, FACE, faces, beside, percent(faces, beside), shoulders, staleLeaves,
-			wakingLeaves, dryGirders, loosePosts, loosePosts > 0 ? " (first at " + firstLoosePost + ")" : "", lonePosts);
+			wakingLeaves, dryGirders, loosePosts, loosePosts > 0 ? " (first at " + firstLoosePost + ")" : "", lonePosts,
+			bedHoles, openEdges, strayGirders);
 	}
 
 	/** What must not occur at all on a line built by the present generator. */
@@ -113,6 +115,14 @@ final class EarthworkMetrics {
 				+ firstFace);
 		if (dryGirders > 0)
 			problems.add(name + ": " + dryGirders + " girders stand dry in water, first at " + firstDryGirder);
+		if (bedHoles > 0)
+			problems.add(name + ": " + bedHoles + " holes in the bed under the track, first at " + firstBedHole);
+		if (openEdges > 0)
+			problems.add(name + ": " + openEdges + " columns of a bridge deck beside a drop without a railing, first at "
+				+ firstOpenEdge);
+		if (strayGirders > 0)
+			problems.add(name + ": " + strayGirders + " girders beyond the end of a bridge, first at "
+				+ firstStrayGirder);
 	}
 
 	private static double percent(int part, int whole) {
@@ -126,7 +136,7 @@ final class EarthworkMetrics {
 			if ((int) Math.floor(s[3]) == last)
 				continue;
 			last = (int) Math.floor(s[3]);
-			length[mode(s).ordinal()]++;
+			length[model.works(s).ordinal()]++;
 		}
 	}
 
@@ -162,17 +172,63 @@ final class EarthworkMetrics {
 			double[] s = e.getValue().sample();
 			double d = Math.sqrt(e.getValue().squared());
 			int y = trackY(s);
-			Mode mode = mode(s);
+			Earthworks.Works mode = model.works(s);
 			if (d <= GAUGE) {
-				if (mode != Mode.TUNNEL)
+				bed(x, y, z);
+				if (mode != Earthworks.Works.TUNNEL)
 					roof(x, y, z);
-				if (mode == Mode.BRIDGE)
+				if (mode == Earthworks.Works.BRIDGE)
 					girders(x, y, z);
-			} else if (mode == Mode.GROUND && d > CESS && d <= BESIDE)
+			} else if (mode == Earthworks.Works.GROUND && d > CESS && d <= BESIDE)
 				slope(x, y - 1, z);
-			else if (mode == Mode.BRIDGE && d <= RAILING)
+			else if (mode == Earthworks.Works.BRIDGE && d <= RAILING)
 				post(x, y, z);
+			if (mode == Earthworks.Works.BRIDGE && d <= RAILING)
+				edge(x, y, z);
+			else if (mode != Earthworks.Works.BRIDGE)
+				stray(x, y, z);
 			leaves(x, y, z);
+		}
+	}
+
+	/** The track lies on something everywhere: a gauge column with nothing under its track is a hole. */
+	private void bed(int x, int y, int z) {
+		if (level.getBlockState(at.set(x, y - 1, z)).blocksMotion())
+			return;
+		bedHoles++;
+		if (firstBedHole == null)
+			firstBedHole = x + " " + (y - 1) + " " + z;
+	}
+
+	/**
+	 * A column of a bridge's deck one can stand on, with a column beside it that is open for {@link #DROP} blocks
+	 * down from the track: the railing, the pillar or the ground that should close the deck there is missing.
+	 */
+	private void edge(int x, int y, int z) {
+		BlockState deck = level.getBlockState(at.set(x, y - 1, z));
+		if (!solid(deck) || natural(deck) || solid(level.getBlockState(at.set(x, y, z))))
+			return;
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			boolean drop = true;
+			for (int down = 0; drop && down <= DROP; down++)
+				drop = !solid(level.getBlockState(at.set(x, y - down, z).move(side)));
+			if (!drop)
+				continue;
+			openEdges++;
+			if (firstOpenEdge == null)
+				firstOpenEdge = x + " " + y + " " + z;
+			return;
+		}
+	}
+
+	/** Girders belong to bridges: one in a column of the ground or of a tunnel was left beyond a bridge's end. */
+	private void stray(int x, int y, int z) {
+		for (int yy = y - 16; yy <= y + 8; yy++) {
+			if (!level.getBlockState(at.set(x, yy, z)).is(AllBlocks.METAL_GIRDER.get()))
+				continue;
+			strayGirders++;
+			if (firstStrayGirder == null)
+				firstStrayGirder = x + " " + yy + " " + z;
 		}
 	}
 
@@ -221,7 +277,7 @@ final class EarthworkMetrics {
 	}
 
 	private void girders(int x, int y, int z) {
-		for (int yy = y - 3; yy > level.getMinBuildHeight(); yy--) {
+		for (int yy = y - 2; yy > level.getMinBuildHeight(); yy--) {
 			BlockState state = level.getBlockState(at.set(x, yy, z));
 			if (!state.is(AllBlocks.METAL_GIRDER.get()))
 				return;

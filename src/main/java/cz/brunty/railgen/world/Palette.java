@@ -33,22 +33,4 @@ final class Palette {
 	static BlockState state(String id, Block fallback) {
 		return block(id, fallback).defaultBlockState();
 	}
-
-	/** Masonry of one route: its tunnels and stone viaducts share it. */
-	record Masonry(BlockState block, BlockState wall) {}
-
-	static Masonry masonry(int variant) {
-		return switch (Math.floorMod(variant, 6)) {
-		case 0 -> new Masonry(Blocks.STONE_BRICKS.defaultBlockState(), Blocks.STONE_BRICK_WALL.defaultBlockState());
-		case 1 -> new Masonry(state("create:cut_andesite_bricks", Blocks.STONE_BRICKS),
-			state("create:cut_andesite_brick_wall", Blocks.STONE_BRICK_WALL));
-		case 2 -> new Masonry(state("create:cut_deepslate_bricks", Blocks.DEEPSLATE_BRICKS),
-			state("create:cut_deepslate_brick_wall", Blocks.DEEPSLATE_BRICK_WALL));
-		case 3 -> new Masonry(state("create:cut_granite_bricks", Blocks.STONE_BRICKS),
-			state("create:cut_granite_brick_wall", Blocks.GRANITE_WALL));
-		case 4 -> new Masonry(Blocks.BRICKS.defaultBlockState(), Blocks.BRICK_WALL.defaultBlockState());
-		default -> new Masonry(state("create:cut_limestone_bricks", Blocks.SMOOTH_SANDSTONE),
-			state("create:cut_limestone_brick_wall", Blocks.SANDSTONE_WALL));
-		};
-	}
 }

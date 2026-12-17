@@ -29,13 +29,26 @@ NeoForge 1.21.1 addon for Create 6.0.10+ that generates a connected railway netw
 - **Engineering** around the track: a ballast bed with a cess beside it, on embankments with sloped sides and in
   cuttings open to the sky whose sides slope up to the ground, steeper in rock. The slopes are covered again with
   the ground they were made in (grass, sand, snow, terracotta), soil that would stand too high gets a retaining
-  wall of the route's masonry, and a cave under the bed is crossed on a small masonry bridge. Five kinds of bridge
-  are picked per route: steel trestles of Create girders with andesite railings, through truss bridges with cross
-  bracing on casing piers, masonry viaducts, tall viaducts of round arches, and timber trestles. Tunnels are
-  vaulted, with portals, lined in the route's masonry and lit on some routes. Water and lava the works would let
-  out are walled off, and trees along the line are felled.
-- **Along the line**: lineman's huts, signal cabins and tool sheds in the style of the biome they stand in,
-  ruined houses and warehouses, and derelict sidings with wrecked wagons, with loot.
+  wall, and a cave under the bed is crossed on a small masonry bridge. The line is built as the map shows it: every
+  stretch of bridge and tunnel of the plan, and nothing shorter.
+  - **Bridges** are chosen for what they cross: a masonry slab over a stream, a timber trestle over a dry dip, a
+    viaduct of low arches over a narrow river or a long shallow valley, round arches on tall piers over a deep one,
+    a deck on girder towers over wide water and gorges, and a through truss where the track crosses wide water
+    straight and level. Piers stand at equal distances between the two abutments, arches are whole where the track
+    climbs over them, and a span too low for an arch over dry ground is built as a wall. Railings end in lit
+    pillars, bridges with only a short stretch of ground between them are built as one, and a bridge that reaches
+    the end of its line is of masonry, like the bridge of the line that runs on from there.
+  - **Tunnels** are vaulted and lined, with a rib every eight blocks and lanterns at every second rib; each mouth
+    has a portal with a headwall, pilasters and wing walls. Where a tunnel crosses a cave its lining stays closed
+    and its ribs stand on the cave's floor.
+  - **Materials** follow the land: sandstone and acacia in deserts, red sandstone in badlands, mossy stone and dark
+    oak under dark forests and in swamps, deepslate and spruce in the snow, brick, andesite and oak elsewhere. A
+    bridge or a tunnel is of one masonry and one timber from end to end. The track lies in gravel, and in dark tuff
+    through snow and mountains, away from the stations.
+  - Water and lava the works would let out are walled off, and trees along the line are felled.
+- **Along the line**: lamp posts every 48 blocks, mile posts, a signal post before each station, and fences where
+  the line runs level through grass; lineman's huts, signal cabins and tool sheds in the style of the biome they
+  stand in, ruined houses and warehouses, and derelict sidings with wrecked wagons, with loot.
 - The track is ordinary Create track. It joins Create's train graph as chunks load, so trains can run on it right
   away, and players can extend or rebuild it. Broken sidings are not connected; repair them to use them.
 
@@ -170,6 +183,7 @@ distances in the overworld.
 ./gradlew runServer     # dedicated server in run/server
 ./gradlew runSelftest   # dedicated server on a fresh world in run/selftest, runs the self test and exits
 ./gradlew runSelftest -PselftestMode=repair   # loads every chunk alone first, then checks the graph is joined
+./gradlew runSelftest -PselftestAt=1412,-417   # tests the station nearest to that point instead of to spawn
 ./gradlew runSelftest -PselftestMode=crash    # ends like a crash: chunks saved, Create's graph not, and every second station
                                               # of a chunk left out of its records as version 0.1.0 did; run runSelftest
                                               # again on that world

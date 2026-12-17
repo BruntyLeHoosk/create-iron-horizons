@@ -46,9 +46,20 @@ final class Tour {
 	/** Eye height of a player standing on a platform, whose top is level with the track block. */
 	private static final double PLATFORM_EYE = 2.62;
 
-	private static final int GROUND = 0;
-	private static final int BRIDGE = 1;
-	private static final int TUNNEL = 2;
+	/** The most bridges, tunnels and stretches of open line of a route that get stops of their own. */
+	private static final int MOST = 4;
+	/** Where the camera stands to see the end of a bridge: this far beside the track and this far beyond the end. */
+	private static final double END_BESIDE = 9;
+	private static final double END_BACK = 12;
+	/** How far inside a tunnel the camera stands. */
+	private static final double INSIDE = 10;
+	/** Lamp posts stand this far apart; the camera stands a little before one and looks this far along the line. */
+	private static final double FURNITURE_SPACING = 48;
+	private static final double FURNITURE_BEFORE = 8;
+	private static final double FURNITURE_VIEW = 40;
+	private static final int GROUND = Earthworks.Works.GROUND.ordinal();
+	private static final int BRIDGE = Earthworks.Works.BRIDGE.ordinal();
+	private static final int TUNNEL = Earthworks.Works.TUNNEL.ordinal();
 
 	/**
 	 * Where a kind of hub builds around its centre, as {@code Structures} lays it out: the box holding its buildings
@@ -132,10 +143,13 @@ final class Tour {
 		int n = path.sampleCount();
 		int[] works = new int[n];
 		for (int k = 0; k < n; k++)
-			works[k] = works(path.sample(k));
+			works[k] = path.works(path.sample(k)).ordinal();
 		List<Stop> stops = new ArrayList<>();
 		bridge(path, works, name, stops);
 		tunnel(path, works, name, stops);
+		bridgeEnds(path, works, name, stops);
+		tunnelInsides(path, works, name, stops);
+		furniture(path, works, name, stops);
 		embankment(path, works, name, stops);
 		cutting(path, works, name, stops);
 		straight(path, works, name, stops);
@@ -153,16 +167,6 @@ final class Tour {
 			stops.add(spur(path, name, route.spurs().getFirst()));
 		stops.sort(Comparator.comparingDouble(Stop::arc));
 		stops.forEach(stop -> lines.add(stop.line()));
-	}
-
-	/** Whether the track at a centre-line sample runs on the ground, on a bridge or in a tunnel, as it is built. */
-	private static int works(double[] sample) {
-		if (Double.isNaN(sample[6]))
-			return GROUND;
-		int y = (int) Math.floor(sample[1] + 1e-4);
-		if (Earthworks.tunnel(y, sample[6]))
-			return TUNNEL;
-		return Earthworks.bridge(y, sample[6], (int) sample[7]) ? BRIDGE : GROUND;
 	}
 
 	/**
@@ -215,6 +219,72 @@ final class Tour {
 			if (end + APPROACH <= total) {
 				stops.add(alongTrack(path, name + "tunnel", end + APPROACH, run[1]));
 				return;
+			}
+		}
+	}
+
+	/**
+	 * Each end of the longest bridges, where they meet the line beyond: from beside the track on the lower side,
+	 * looking along the bridge across its abutment, and for all but the longest a side view too.
+	 */
+	private void bridgeEnds(PathModel path, int[] works, String name, List<Stop> stops) {
+		List<int[]> bridges = new ArrayList<>(runs(works, BRIDGE));
+		bridges.sort(Comparator.comparingDouble((int[] r) -> -length(path, r)));
+		for (int n = 0; n < Math.min(MOST, bridges.size()); n++) {
+			int[] run = bridges.get(n);
+			for (int end = 0; end < 2; end++) {
+				double[] at = path.sample(run[end]);
+				double away = end == 0 ? -1 : 1;
+				double[] side = lowerSide(at, END_BESIDE);
+				stops.add(new Stop(at[3], lifted(name + "bridge-" + n + "-end-" + end,
+					at[0] + side[0] * END_BESIDE + away * at[4] * END_BACK, at[1] + 4,
+					at[2] + side[1] * END_BESIDE + away * at[5] * END_BACK, at[0] - away * at[4] * 4, at[1] - 1,
+					at[2] - away * at[5] * 4)));
+			}
+			if (n == 0)
+				continue;
+			double[] mid = path.sample((run[0] + run[1]) / 2);
+			double distance = Math.min(length(path, run), 64) / 2 / HALF_WIDTH + 8;
+			double[] side = lowerSide(mid, distance);
+			stops.add(new Stop(mid[3], lifted(name + "bridge-" + n + "-side", mid[0] + side[0] * distance, mid[1] + 2,
+				mid[2] + side[1] * distance, mid[0], mid[1] - 4, mid[2])));
+		}
+	}
+
+	/** Inside the first tunnels: along the lining from a little way in, and back out through the mouth. */
+	private void tunnelInsides(PathModel path, int[] works, String name, List<Stop> stops) {
+		List<int[]> tunnels = runs(works, TUNNEL);
+		for (int n = 0; n < Math.min(MOST, tunnels.size()); n++) {
+			int[] run = tunnels.get(n);
+			if (length(path, run) < 3 * INSIDE)
+				continue;
+			double start = path.sample(run[0])[3];
+			stops.add(alongTrack(path, name + "tunnel-" + n + "-inside", start + INSIDE, at(path, start + 3 * INSIDE)));
+			stops.add(alongTrack(path, name + "tunnel-" + n + "-out", start + INSIDE, run[0]));
+			if (n > 0 && start >= APPROACH)
+				stops.add(alongTrack(path, name + "tunnel-" + n + "-mouth", start - APPROACH, run[0]));
+		}
+	}
+
+	/**
+	 * Along the open line from over the track, a little before a lamp post on straight track, where posts and
+	 * fences stand.
+	 */
+	private void furniture(PathModel path, int[] works, String name, List<Stop> stops) {
+		int found = 0;
+		for (int[] run : runs(works, GROUND)) {
+			double from = Math.ceil((path.sample(run[0])[8] + FURNITURE_VIEW) / FURNITURE_SPACING) * FURNITURE_SPACING;
+			for (; from + FURNITURE_VIEW <= path.sample(run[1])[8]; from += FURNITURE_SPACING) {
+				double[] post = path.sampleAt(from);
+				double heading = Math.max(Math.abs(post[4]), Math.abs(post[5]));
+				if (heading < 0.98 && heading > 0.72)
+					continue;
+				double[] c = path.sampleAt(from - FURNITURE_BEFORE);
+				double[] t = path.sampleAt(from + FURNITURE_VIEW);
+				stops.add(new Stop(c[3], look(name + "furniture-" + found, c[0], c[1] + 4, c[2], t[0], t[1] + 1, t[2])));
+				if (++found == MOST)
+					return;
+				break;
 			}
 		}
 	}

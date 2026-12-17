@@ -11,6 +11,7 @@ import javax.imageio.ImageIO;
 import com.simibubi.create.content.trains.track.FakeTrackBlock;
 import com.simibubi.create.content.trains.track.ITrackBlock;
 
+import cz.brunty.railgen.plan.Earthworks;
 import cz.brunty.railgen.plan.Route;
 import cz.brunty.railgen.world.PathModel;
 import net.minecraft.core.BlockPos;
@@ -81,7 +82,7 @@ final class CrossSections {
 				continue;
 			last = (int) Math.floor(s[3]);
 			stations.add(i);
-			if (EarthworkMetrics.mode(s) != EarthworkMetrics.Mode.GROUND || Double.isNaN(s[6]))
+			if (model.works(s) != Earthworks.Works.GROUND || Double.isNaN(s[6]))
 				continue;
 			double above = s[6] - (EarthworkMetrics.trackY(s) - 1);
 			if (above > cut) {
@@ -97,20 +98,20 @@ final class CrossSections {
 		for (int k = 0; k < stations.size(); k++) {
 			int i = stations.get(k);
 			double[] s = model.sample(i);
-			EarthworkMetrics.Mode mode = EarthworkMetrics.mode(s);
+			Earthworks.Works mode = model.works(s);
 			if (i == deepestCut)
 				slices.add(new Slice(i, "C" + Math.round(cut)));
 			if (i == highestFill)
 				slices.add(new Slice(i, "F" + Math.round(fill)));
 			if (k + 1 < stations.size()) {
-				EarthworkMetrics.Mode next = EarthworkMetrics.mode(model.sample(stations.get(k + 1)));
+				Earthworks.Works next = model.works(model.sample(stations.get(k + 1)));
 				if (next != mode) {
 					String label = letter(mode) + ">" + letter(next);
 					slices.add(new Slice(stations.get(Math.max(0, k + 1 - BESIDE_CHANGE)), label));
 					slices.add(new Slice(stations.get(Math.min(stations.size() - 1, k + BESIDE_CHANGE)), label));
 				}
 			}
-			if (mode == EarthworkMetrics.Mode.BRIDGE && k - lastPier >= PIER_SPACING && pier(level, s)) {
+			if (mode == Earthworks.Works.BRIDGE && k - lastPier >= PIER_SPACING && pier(level, s)) {
 				slices.add(new Slice(i, "P"));
 				lastPier = k;
 			}
@@ -119,7 +120,7 @@ final class CrossSections {
 		return slices;
 	}
 
-	private static String letter(EarthworkMetrics.Mode mode) {
+	private static String letter(Earthworks.Works mode) {
 		return mode.name().substring(0, 1);
 	}
 
@@ -150,13 +151,14 @@ final class CrossSections {
 			int topEdge = GAP + (k / PER_ROW) * (tileHeight + GAP);
 			double[] s = model.sample(slices.get(k).sample());
 			text(img, left + 2, topEdge + 2, slices.get(k).label() + " " + (int) Math.floor(s[3]));
-			tile(level, img, left, topEdge + LABEL, s);
+			tile(level, model, img, left, topEdge + LABEL, s);
 		}
 		return img;
 	}
 
 	/** One slice: left of the track on the left when looking along the route. */
-	private static void tile(ServerLevel level, BufferedImage img, int left, int topEdge, double[] s) {
+	private static void tile(ServerLevel level, PathModel model, BufferedImage img, int left, int topEdge,
+		double[] s) {
 		int y = EarthworkMetrics.trackY(s);
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 		for (int across = -HALF_WIDTH; across <= HALF_WIDTH; across++) {
@@ -172,7 +174,7 @@ final class CrossSections {
 				fill(img, left + (across + HALF_WIDTH) * SCALE, topEdge + (ABOVE - up) * SCALE, SCALE, SCALE, color);
 			}
 		}
-		int clearance = EarthworkMetrics.mode(s) == EarthworkMetrics.Mode.TUNNEL ? 6 : 5;
+		int clearance = model.works(s) == Earthworks.Works.TUNNEL ? 6 : 5;
 		int x0 = left + (HALF_WIDTH - 2) * SCALE;
 		int x1 = left + (HALF_WIDTH + 3) * SCALE - 1;
 		int y0 = topEdge + (ABOVE - clearance) * SCALE;

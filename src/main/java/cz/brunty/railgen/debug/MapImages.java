@@ -9,6 +9,7 @@ import javax.imageio.ImageIO;
 
 import com.simibubi.create.content.trains.track.ITrackBlock;
 
+import cz.brunty.railgen.plan.Earthworks;
 import cz.brunty.railgen.plan.Hub;
 import cz.brunty.railgen.plan.Layout;
 import cz.brunty.railgen.plan.Route;
@@ -115,18 +116,12 @@ final class MapImages {
 		int tunnel = -1;
 		for (int i = 0; i < model.sampleCount(); i++) {
 			double[] s = model.sample(i);
-			int x = (int) Math.floor(s[0]);
-			int y = (int) Math.floor(s[1] + 1e-4);
-			int z = (int) Math.floor(s[2]);
-			if (level.getChunkSource().getChunkNow(x >> 4, z >> 4) == null)
+			if (level.getChunkSource().getChunkNow((int) Math.floor(s[0]) >> 4, (int) Math.floor(s[2]) >> 4) == null)
 				continue;
-			if (bridge < 0 && !level.getBlockState(new BlockPos(x, y - 1, z)).is(Blocks.GRAVEL)
-				&& level.getBlockState(new BlockPos(x, y - 3, z)).isAir()
-				&& level.getBlockState(new BlockPos(x, y - 5, z)).isAir()
-				&& level.getBlockState(new BlockPos(x, y - 7, z)).isAir())
+			Earthworks.Works works = model.works(s);
+			if (bridge < 0 && works == Earthworks.Works.BRIDGE)
 				bridge = i;
-			if (tunnel < 0 && !level.getBlockState(new BlockPos(x, y + 7, z)).isAir()
-				&& !level.getBlockState(new BlockPos(x, y + 10, z)).isAir())
+			if (tunnel < 0 && works == Earthworks.Works.TUNNEL)
 				tunnel = i;
 		}
 		if (bridge >= 0)

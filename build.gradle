@@ -77,6 +77,9 @@ neoForge {
             systemProperty 'railgen.selftest', project.findProperty('selftestMode') ?: 'normal'
             systemProperty 'railgen.selftest.exit', 'true'
             systemProperty 'railgen.debugGuard', 'true'
+            // -PselftestAt=<x,z> tests the station nearest to that point instead of the one nearest to spawn
+            if (project.hasProperty('selftestAt'))
+                systemProperty 'railgen.selftest.at', project.property('selftestAt').toString()
             // -PselftestMode=survey plans -PsurveyCells=<side of the square> cells around spawn, for the world's seed
             // or for each of -PsurveySeeds=<seed,seed,...>, by every version of the planning rules or those of
             // -PsurveyVersions=<n,n,...>, on -PsurveyThreads=<n> threads
