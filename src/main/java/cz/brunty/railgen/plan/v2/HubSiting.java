@@ -1,0 +1,154 @@
+package cz.brunty.railgen.plan.v2;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+
+import cz.brunty.railgen.plan.Hub;
+import cz.brunty.railgen.plan.TerrainCache;
+
+/**
+ * Chooses where in its cell a station stands: on ground that is dry and level under the whole footprint, with as
+ * little as can be standing high over the platforms. Where a cell has no such ground, water may lie under the
+ * outermost row of nodes on either side of the main line, beyond the lot and the platforms: the station then stands
+ * on a shore. A cell without either gets no station.
+ *
+ * <p>Nearly every height it looks at is a node of the planner's lattice, which the searches of the station's routes
+ * go on to use. Every place on the lattice is first judged by the few nodes of a coarser grid under its footprint;
+ * the most promising are then measured on every node, and the best is checked for water between the nodes.
+ */
+final class HubSiting {
+
+	/** The grid of the first look; the lattice's step must divide it. */
+	static final int COARSE = 64;
+	/** Places measured in full before the best of them is taken. */
+	static final int FINE_TRIES = 2;
+	static final double MAX_ROUGHNESS = 24;
+	/**
+	 * Ground this far off the platform's height is free; what is beyond is weighed against roughness, a cutting more
+	 * than a fill: a station in a pit is the worse sight.
+	 */
+	static final int FREE_EARTHWORK = 6;
+	static final double CUT_WEIGHT = 1.0;
+	static final double FILL_WEIGHT = 0.25;
+
+	private HubSiting() {}
+
+	/**
+	 * What the nodes looked at under a footprint are like; {@code wetEdge} of the wet ones are on its outermost rows
+	 * across the main line.
+	 */
+	private record Ground(int x, int z, int nodes, int wet, int wetEdge, double roughness, int height, int above,
+		int below) {
+
+		/** Lower is better. */
+		double score() {
+			return roughness + CUT_WEIGHT * Math.max(0, above - FREE_EARTHWORK) + FILL_WEIGHT * Math.max(0, below
+				- FREE_EARTHWORK);
+		}
+
+		/** Whether no node is wet, or on a shore none but those of the outermost rows. */
+		boolean dry(boolean shore) {
+			return wet == (shore ? wetEdge : 0);
+		}
+
+		boolean usable(int seaLevel, boolean shore) {
+			return dry(shore) && roughness <= MAX_ROUGHNESS && height > seaLevel;
+		}
+	}
+
+	/**
+	 * The centre {x, y, z} of a station of {@code kind} within {@code range} blocks east and south of (minX, minZ),
+	 * which must be a node of the coarse grid, or null if no ground there can carry one.
+	 */
+	static int[] site(int minX, int minZ, int range, Hub.Kind kind, TerrainCache cache, int step) {
+		int[] dry = site(minX, minZ, range, kind, cache, step, false);
+		return dry != null ? dry : site(minX, minZ, range, kind, cache, step, true);
+	}
+
+	private static int[] site(int minX, int minZ, int range, Hub.Kind kind, TerrainCache cache, int step,
+		boolean shore) {
+		int seaLevel = cache.terrain().seaLevel();
+		int reachX = kind.halfX() - kind.halfX() % step;
+		int reachZ = kind.halfZ() - kind.halfZ() % step;
+		List<Ground> places = new ArrayList<>();
+		for (int x = minX; x <= minX + range; x += step)
+			for (int z = minZ; z <= minZ + range; z += step) {
+				Ground rough = measure(cache, x, z, reachX, reachZ, step, COARSE);
+				// the nodes that make a place wet are among those of its full measure
+				if (rough.dry(shore))
+					places.add(rough);
+			}
+		// the places the coarse grid shows most of come first: it tells little about the others
+		places.sort(Comparator.<Ground>comparingInt(g -> -g.nodes).thenComparingDouble(Ground::score));
+
+		List<Ground> dry = new ArrayList<>();
+		for (int next = 0; next < places.size();) {
+			dry.clear();
+			for (; next < places.size() && dry.size() < FINE_TRIES; next++) {
+				Ground fine = measure(cache, places.get(next).x, places.get(next).z, reachX, reachZ, step, step);
+				if (fine.usable(seaLevel, shore))
+					dry.add(fine);
+			}
+			dry.sort(Comparator.<Ground>comparingInt(g -> g.wet).thenComparingDouble(Ground::score));
+			for (Ground site : dry)
+				if (dryBetween(cache, site, kind, step))
+					return new int[] { site.x, Math.min(cache.terrain().maxY() - 48, site.height), site.z };
+		}
+		return null;
+	}
+
+	/**
+	 * The ground on the lattice's nodes up to (reachX, reachZ) from (x, z), of them those that are nodes of the grid
+	 * of {@code spacing} too.
+	 */
+	private static Ground measure(TerrainCache cache, int x, int z, int reachX, int reachZ, int step, int spacing) {
+		int[] heights = new int[(2 * reachX / step + 1) * (2 * reachZ / step + 1)];
+		int n = 0;
+		int wet = 0;
+		int wetEdge = 0;
+		double sum = 0;
+		for (int nx = x - reachX; nx <= x + reachX; nx += step) {
+			if (Math.floorMod(nx, spacing) != 0)
+				continue;
+			for (int nz = z - reachZ; nz <= z + reachZ; nz += step) {
+				if (Math.floorMod(nz, spacing) != 0)
+					continue;
+				int[] column = cache.column(nx, nz);
+				heights[n++] = column[0];
+				sum += column[0];
+				if (column[0] > column[1]) {
+					wet++;
+					if (Math.abs(nz - z) == reachZ)
+						wetEdge++;
+				}
+			}
+		}
+		double mean = sum / n;
+		double variance = 0;
+		for (int i = 0; i < n; i++)
+			variance += (heights[i] - mean) * (heights[i] - mean);
+		Arrays.sort(heights, 0, n);
+		int median = heights[n / 2];
+		return new Ground(x, z, n, wet, wetEdge, Math.sqrt(variance / n), median, heights[n - 1] - median, median
+			- heights[0]);
+	}
+
+	/**
+	 * Whether the footprint is dry also half way between the lattice's nodes: a river is narrower than the lattice
+	 * and runs through it unseen.
+	 */
+	private static boolean dryBetween(TerrainCache cache, Ground site, Hub.Kind kind, int step) {
+		int half = step / 2;
+		for (int dx = half; dx <= kind.halfX(); dx += step)
+			for (int dz = half; dz <= kind.halfZ(); dz += step)
+				for (int sx = -1; sx <= 1; sx += 2)
+					for (int sz = -1; sz <= 1; sz += 2) {
+						int[] column = cache.column(site.x + sx * dx, site.z + sz * dz);
+						if (column[0] > column[1])
+							return false;
+					}
+		return true;
+	}
+}

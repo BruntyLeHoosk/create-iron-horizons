@@ -104,6 +104,7 @@ class ProfileBuilderTest {
 				assertTrue(result.failure().startsWith("grade limit"), "climb " + i + ": " + result.failure());
 			else {
 				assertEquals(endY, result.layout().blocks().getLast().y());
+				assertWithinGrade(result.layout());
 				arrived++;
 			}
 		}
@@ -182,7 +183,27 @@ class ProfileBuilderTest {
 		assertEquals(4, ground.water(103.5));
 		assertEquals(4, ground.water(148.5));
 		assertEquals(0, ground.water(150.5));
-		assertEquals(47, result.waterBlocks(), 2);
+		assertEquals(47, result.waterBlocks());
+	}
+
+	@Test
+	void theWidestWaterALineMayCrossIsCountedByItsBlocks() {
+		Strip strait = new Strip(x -> x >= 200 && x <= 599 ? 63 : 70, x -> x >= 200 && x <= 599 ? 56 : 70);
+		ProfileBuilder.Result result = ProfileBuilder.build(new Cursor(0, 0, Dir.E), List.of(new Move.Straight(800)),
+			70, 70, new TerrainCache(strait, 32));
+		assertEquals(NetworkPlan.MAX_WATER_BLOCKS, result.waterBlocks());
+	}
+
+	@Test
+	void aBrookBetweenTwoSamplesIsSeen() {
+		// six blocks of water between the route's first sample and its second, eight blocks on
+		Strip brook = new Strip(x -> x >= 1 && x <= 6 ? 63 : 65, x -> x >= 1 && x <= 6 ? 60 : 65);
+		ProfileBuilder.Result result = ProfileBuilder.build(new Cursor(0, 0, Dir.E), List.of(new Move.Straight(100)),
+			65, 65, new TerrainCache(brook, 32));
+		assertEquals(6, result.waterBlocks());
+		GroundLine ground = result.layout().ground();
+		assertEquals(3, ground.water(3.5));
+		assertEquals(0, ground.water(7.5));
 	}
 
 	@Test
@@ -235,6 +256,74 @@ class ProfileBuilderTest {
 			assertEquals(72, layout.height(at), LongSections.draw(layout));
 			assertEquals(70, layout.height(layout.length() - at), LongSections.draw(layout));
 		}
+	}
+
+	/** No ramp is steeper than the grade: the gentle one, or along an axis where that cannot join the ends, the steep. */
+	static void assertWithinGrade(Layout layout) {
+		List<Layout.Block> blocks = layout.blocks();
+		for (int i = 0; i + 1 < blocks.size(); i++) {
+			Layout.Block a = blocks.get(i);
+			Layout.Block b = blocks.get(i + 1);
+			if (layout.links().get(i) != Layout.Link.RAMP)
+				continue;
+			double grade = Math.abs(b.y() - a.y()) / (layout.arc(i + 1) - layout.arc(i));
+			double limit = a.dir().diagonal() ? ProfileBuilder.MAX_GRADE : ProfileBuilder.STEEP_GRADE;
+			assertTrue(grade <= limit + 1e-9, "the ramp from " + a + " to " + b + " climbs " + grade);
+		}
+	}
+
+	@Test
+	void rampsKeepToTheGradeWhereTheTrackHasFallenBehind() {
+		// the ground rises in steps: the line climbs evenly, the track by whole blocks and at times a little behind
+		for (int width = 5; width <= 12; width++) {
+			int step = 3 * width;
+			Layout layout = straightEast(dry(x -> 70 + 3 * Math.max(0, Math.min(8, (x - 60) / step))), 420, 70, 94);
+			for (int i = 0; i + 1 < layout.blocks().size(); i++) {
+				if (layout.links().get(i) != Layout.Link.RAMP)
+					continue;
+				double grade = Math.abs(layout.blocks().get(i + 1).y() - layout.blocks().get(i).y()) / (layout.arc(i + 1)
+					- layout.arc(i));
+				assertTrue(grade <= ProfileBuilder.MAX_GRADE + 1e-9, "a climb within the gentle grade has a ramp of " + grade
+					+ LongSections.draw(layout));
+			}
+		}
+	}
+
+	@Test
+	void aShortRouteClimbsWhereItHasRoom() {
+		// only the first straight can hold ramps: of the last, the level end leaves five blocks
+		List<Move> moves = List.of(new Move.Straight(38), new Move.Turn(1, Move.Radius.SMALL), new Move.Turn(-1,
+			Move.Radius.SMALL), new Move.Straight(9));
+		Layout layout = planned(dry(x -> 70), moves, 70, 74);
+		assertEquals(74, layout.blocks().getLast().y(), LongSections.draw(layout));
+		assertWithinGrade(layout);
+		for (int at = 0; at <= ProfileBuilder.LEVEL_END; at++) {
+			assertEquals(70, layout.height(at), LongSections.draw(layout));
+			assertEquals(74, layout.height(layout.length() - at), LongSections.draw(layout));
+		}
+	}
+
+	@Test
+	void theSteepGradeIsUsedInFull() {
+		// 35 ramps of four blocks in 25 fit between the level ends
+		Layout layout = straightEast(dry(x -> 70), 894, 70, 210);
+		assertEquals(210, layout.blocks().getLast().y());
+		assertWithinGrade(layout);
+	}
+
+	@Test
+	void rampsChainedWithinTheGradeClimbWhatTheyCan() {
+		assertEquals(0, ProfileBuilder.steepestRise(8, Dir.E, ProfileBuilder.MAX_GRADE));
+		assertEquals(1, ProfileBuilder.steepestRise(9, Dir.E, ProfileBuilder.MAX_GRADE));
+		assertEquals(3, ProfileBuilder.steepestRise(25, Dir.E, ProfileBuilder.MAX_GRADE));
+		assertEquals(4, ProfileBuilder.steepestRise(25, Dir.E, ProfileBuilder.STEEP_GRADE));
+		assertEquals(1, ProfileBuilder.steepestRise(6, Dir.SE, ProfileBuilder.MAX_GRADE));
+		assertEquals(0, ProfileBuilder.steepestRise(31, Dir.E, ProfileBuilder.STEEP_GRADE));
+		int[] gentle = ProfileBuilder.capacity(100, Dir.E, ProfileBuilder.MAX_GRADE);
+		assertEquals(0, gentle[8]);
+		assertEquals(4, gentle[34]);
+		assertEquals(12, gentle[100]);
+		assertEquals(16, ProfileBuilder.capacity(100, Dir.E, ProfileBuilder.STEEP_GRADE)[100]);
 	}
 
 	@Test

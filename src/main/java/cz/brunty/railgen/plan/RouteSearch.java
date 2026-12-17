@@ -7,10 +7,17 @@ import java.util.List;
 import java.util.PriorityQueue;
 
 /**
- * Finds a sequence of {@link Move}s from one cursor to another. A weighted A* over long moves follows the terrain
- * (cheap where flat and dry). From every state it reaches it also tries to land: to gain the goal's axis by one
- * sideways jog worked out in closed form and run straight in to the goal, so a route ends in a plain line and not in
- * a hunt for the exact block. A Dijkstra over single blocks is kept for goals that no landing reaches.
+ * Finds a sequence of {@link Move}s from one cursor to another. A weighted A* over long moves is after the way that
+ * is cheapest to build. With every move it carries an estimate of the height of the track: over open ground the
+ * track follows the ground as fast as its grade allows, curves stay level, and it never leaves the heights from which
+ * it can still reach the goal's. A move costs its length and what the track at that height takes, as
+ * {@link GradeLine} costs it: its climb, its fill and cutting, and bridge and tunnel where the ground lies far below
+ * or above it. So a hill too steep to climb counts as the tunnel it would get, and a way round it is weighed against
+ * that. Water is charged where the lattice shows it, and low ground a little, for the rivers the lattice misses.
+ *
+ * <p>From every state it reaches the search also tries to land: to gain the goal's axis by one sideways jog worked
+ * out in closed form and run straight in to the goal, so a route ends in a plain line and not in a hunt for the exact
+ * block. A Dijkstra over single blocks is kept for goals that no landing reaches.
  *
  * <p>A way is first looked for in haste, which gives a straight one at little cost. Only one that crosses more than
  * a river is looked for again with care, which finds the way around a lake.
@@ -25,10 +32,15 @@ public final class RouteSearch {
 	static final int MAX_FINISH_STATES = 150_000;
 	/** The run in to the goal along its axis is costed in pieces of this many blocks, each of them once. */
 	private static final int RUN_IN_PIECE = 8;
+	/**
+	 * Dry ground no higher than this over the sea counts as low: a river is narrower than the lattice and runs through
+	 * such ground unseen more often than not.
+	 */
+	static final int LOW_GROUND = 3;
 	/** A way found in haste that bridges water wider than this is looked for again with care. */
 	static final double EASY_WATER = 48;
 	/** Blocks between the points at which a move's terrain is looked at. */
-	private static final double SAMPLE_SPACING = 2.0;
+	static final double SAMPLE_SPACING = 4.0;
 	private static final double DIAGONAL_EXTRA = Math.sqrt(2) - 1;
 
 	private static final Move[] FINISH_MOVES = {
@@ -86,13 +98,21 @@ public final class RouteSearch {
 		return (dir.ordinal() * 2 + (turn.side() + 1) / 2) * RADII + turn.radius().ordinal();
 	}
 
-	private record Node(Cursor cursor, double g, double f, Node parent, Move move, List<Move> landing) {}
+	/**
+	 * A state of the search: the track's last block and heading, and the estimate of its height {@code y} there and
+	 * of how it is carried, as {@link GradeLine#kind} tells.
+	 */
+	private record Node(Cursor cursor, double g, double f, double y, int kind, Node parent, Move move,
+		List<Move> landing) {}
 
 	/**
-	 * Costs on top of a block's length: per block of climbing, of bridging water and of deep water on top, per curve
-	 * and on top of that per medium and per small curve.
+	 * Costs on top of a block's length: what the track's climb and works cost by {@link GradeLine}'s measure, times
+	 * {@code works}; per block of bridging water and of deep water on top; per block of ground so low that water is
+	 * likely near; per curve and on top of that per medium and per small curve; per block of height by which the track
+	 * gets further from the heights that still reach the goal's; and per block within reach of a village.
 	 */
-	record Weights(double slope, double water, double deepWater, double turn, double medium, double small) {
+	record Weights(double works, double water, double deepWater, double lowGround, double turn, double medium,
+		double small, double unreached, double village) {
 
 		double curve(Move.Radius radius) {
 			return turn + (radius == Move.Radius.SMALL ? small : radius == Move.Radius.MEDIUM ? medium : 0);
@@ -100,9 +120,11 @@ public final class RouteSearch {
 	}
 
 	/** Prefers going around hills and lakes, and a straight line to a winding one. */
-	static final Weights AROUND = new Weights(2.0, 2.0, 3.0, 20.0, 4.0, 60.0);
+	static final Weights AROUND = new Weights(1.0, 3.0, 3.0, 1.5, 20.0, 4.0, 60.0, 30.0, 20.0);
 	/** Used when no way around is found, typically where a lake has to be crossed. */
-	static final Weights ACROSS = new Weights(1.0, 0.5, 0.5, 4.0, 2.0, 5.0);
+	static final Weights ACROSS = new Weights(0.5, 0.5, 0.5, 0.0, 4.0, 2.0, 5.0, 5.0, 4.0);
+	/** Shuns water above all: for a way that would otherwise cross more of it than a line may. */
+	static final Weights DRY = new Weights(0.5, 8.0, 8.0, 4.0, 20.0, 4.0, 60.0, 30.0, 20.0);
 	/**
 	 * How much more a search trusts its estimate of the way still to go than the way it has come: the more, the
 	 * sooner it finds a way and the less it looks for a better one.
@@ -129,59 +151,108 @@ public final class RouteSearch {
 		}
 	}
 
+	private final Cursor start;
+	private final double startHeight;
 	private final Cursor goal;
+	private final double goalHeight;
 	private final Region region;
+	private final Villages villages;
 	private final TerrainCache terrain;
+	private final int seaLevel;
 	private final Weights w;
 	private final double greed;
 	/** Only ways that cost less than this are looked for. */
 	private final double bound;
+	/** The track being costed where {@link #sample} last looked at it: its height and how it is carried. */
+	private double y;
+	private int kind;
+	/** The end the track being costed has to reach, and its height there. */
+	private double toX;
+	private double toZ;
+	private double toHeight;
 	/** What {@link #sample} has added up along the move being costed. */
 	private double climbed;
+	private double works;
+	private double unreached;
+	private double shortfall;
 	private int wet;
 	private int deep;
-	private double lastHeight;
-	/** Cost of the last pieces of the goal's axis: of none, of one, of two and so on, as far as they were asked for. */
+	private int low;
+	private int inVillage;
+	/**
+	 * The last pieces of the goal's axis, costed back from the goal: the cost of none, of one, of two and so on, as far
+	 * as they were asked for, and the track's height and carriage at the far end of each.
+	 */
 	private double[] runIn = new double[32];
+	private double[] runInY = new double[32];
+	private int[] runInKind = new int[32];
 	private int runInKnown = 1;
 	/** The piece of the axis that leaves the region, counted back from the goal. */
 	private int runInBlocked = Integer.MAX_VALUE;
 
-	RouteSearch(Cursor goal, Region region, TerrainCache terrain, Weights w, double greed, double bound) {
+	RouteSearch(Cursor start, double startHeight, Cursor goal, double goalHeight, Region region, Villages villages,
+		TerrainCache terrain, Weights w, double greed, double bound) {
+		this.start = start;
+		this.startHeight = startHeight;
 		this.goal = goal;
+		this.goalHeight = goalHeight;
 		this.region = region;
+		this.villages = villages;
 		this.terrain = terrain;
+		this.seaLevel = terrain.terrain().seaLevel();
 		this.w = w;
 		this.greed = greed;
 		this.bound = bound;
+		runInY[0] = goalHeight;
+		runInKind[0] = kindAt(goal, goalHeight);
 	}
 
-	/** The goal's heading must be orthogonal, as that of every hub's port is. */
-	public static Result find(Cursor start, Cursor goal, Region region, TerrainCache terrain) {
-		Result hasty = find(start, goal, region, terrain, AROUND, HASTE, Double.MAX_VALUE);
+	/**
+	 * A way from {@code start}, where the track is at {@code startHeight}, to {@code goal}, where it is at
+	 * {@code goalHeight}, that keeps clear of {@code villages} where it can. The goal's heading must be orthogonal, as
+	 * that of every hub's port is.
+	 */
+	static Result find(Cursor start, double startHeight, Cursor goal, double goalHeight, Region region,
+		Villages villages, TerrainCache terrain) {
+		Result hasty = search(start, startHeight, goal, goalHeight, region, villages, terrain, AROUND, HASTE,
+			Double.MAX_VALUE);
 		if (hasty.moves() != null && hasty.widestWater() <= EASY_WATER)
 			return hasty;
 		// with care only a better way than the hasty one is worth finding
-		Result careful = find(start, goal, region, terrain, AROUND, CARE, hasty.moves() != null ? hasty.cost()
-			: Double.MAX_VALUE);
-		if (careful.moves() != null)
+		Result careful = search(start, startHeight, goal, goalHeight, region, villages, terrain, AROUND, CARE, hasty
+			.moves() != null ? hasty.cost() : Double.MAX_VALUE);
+		// a landing is costed back from the goal, a way found forward from the start: only the latter compares two ways
+		if (careful.moves() != null && (hasty.moves() == null || careful.cost() < hasty.cost()))
 			return careful.after(hasty);
 		if (hasty.moves() != null)
 			return hasty.after(careful);
-		return find(start, goal, region, terrain, ACROSS, ACROSS_HASTE, Double.MAX_VALUE).after(careful).after(hasty);
+		return search(start, startHeight, goal, goalHeight, region, villages, terrain, ACROSS, ACROSS_HASTE,
+			Double.MAX_VALUE).after(careful.after(hasty));
 	}
 
-	static Result find(Cursor start, Cursor goal, Region region, TerrainCache terrain, Weights w, double greed,
-		double bound) {
+	/** As {@link #find}, but a way that shuns water above all: for where the other crosses more than a line may. */
+	static Result findDry(Cursor start, double startHeight, Cursor goal, double goalHeight, Region region,
+		Villages villages, TerrainCache terrain) {
+		return search(start, startHeight, goal, goalHeight, region, villages, terrain, DRY, CARE, Double.MAX_VALUE);
+	}
+
+	private static Result search(Cursor start, double startHeight, Cursor goal, double goalHeight, Region region,
+		Villages villages, TerrainCache terrain, Weights w, double greed, double bound) {
 		if (goal.dir().diagonal())
 			throw new IllegalArgumentException("a route ends on an orthogonal heading: " + goal);
-		return new RouteSearch(goal, region, terrain, w, greed, bound).from(start);
+		return new RouteSearch(start, startHeight, goal, goalHeight, region, villages, terrain, w, greed, bound)
+			.search();
 	}
 
-	private Result from(Cursor start) {
+	private int kindAt(Cursor c, double height) {
+		int depth = terrain.approxWaterDepth(c.x() + 0.5, c.z() + 0.5);
+		return GradeLine.kind(height, depth == 0 ? terrain.approxSurface(c.x() + 0.5, c.z() + 0.5) : seaLevel, depth);
+	}
+
+	private Result search() {
 		PriorityQueue<Node> open = new PriorityQueue<>((a, b) -> Double.compare(a.f, b.f));
 		CostMap best = new CostMap();
-		open.add(new Node(start, 0, greed * heuristic(start), null, null, null));
+		open.add(new Node(start, 0, greed * heuristic(start), startHeight, kindAt(start, startHeight), null, null, null));
 		best.put(coarseKey(start), 0);
 		List<Node> near = new ArrayList<>();
 		List<List<Move>> landings = new ArrayList<>();
@@ -193,7 +264,7 @@ public final class RouteSearch {
 			if (node.landing != null) {
 				List<Move> moves = reconstruct(node.parent);
 				moves.addAll(node.landing);
-				return found(start, moves, expansions, 0);
+				return found(moves, expansions, 0);
 			}
 			if (best.get(coarseKey(node.cursor)) < node.g)
 				continue;
@@ -201,7 +272,7 @@ public final class RouteSearch {
 
 			Cursor c = node.cursor;
 			if (c.equals(goal))
-				return found(start, reconstruct(node), expansions, 0);
+				return found(reconstruct(node), expansions, 0);
 			double distance = c.distanceTo(goal.x(), goal.z());
 			closest = Math.min(closest, distance);
 			if (near.size() < MAX_FINISH_ATTEMPTS && distance <= GOAL_RADIUS && Math.abs(c.dir().stepsTo(goal.dir()))
@@ -211,9 +282,9 @@ public final class RouteSearch {
 			landings.clear();
 			landings(c, goal, landings);
 			for (List<Move> landing : landings) {
-				double cost = landingCost(c, landing);
+				double cost = landingCost(node, landing);
 				if (cost >= 0 && node.g + cost < bound)
-					open.add(new Node(goal, node.g + cost, node.g + cost, node, null, landing));
+					open.add(new Node(goal, node.g + cost, node.g + cost, goalHeight, runInKind[0], node, null, landing));
 			}
 
 			int off = Math.abs(goal.dir().stepsTo(c.dir()));
@@ -223,7 +294,7 @@ public final class RouteSearch {
 				// a route never runs backwards: that way lie hooks and loops
 				if (nextOff > 2 && nextOff >= off)
 					continue;
-				double cost = evaluate(c, move);
+				double cost = evaluate(c, move, node.y, node.kind);
 				if (cost < 0)
 					continue;
 				double g = node.g + cost;
@@ -232,7 +303,7 @@ public final class RouteSearch {
 				if (best.get(key) <= g || g + left >= bound)
 					continue;
 				best.put(key, g);
-				open.add(new Node(next, g, g + greed * left, node, move, null));
+				open.add(new Node(next, g, g + greed * left, y, kind, node, move, null));
 			}
 		}
 		// a search within a bound is after a better way than one already found, which finishing by hand is not
@@ -241,22 +312,26 @@ public final class RouteSearch {
 			if (tail != null) {
 				List<Move> moves = reconstruct(near.get(i));
 				moves.addAll(tail);
-				return found(start, moves, expansions, i + 1);
+				return found(moves, expansions, i + 1);
 			}
 		}
 		return new Result(null, 0, 0, expansions, bound == Double.MAX_VALUE ? near.size() : 0, closest);
 	}
 
-	private Result found(Cursor start, List<Move> moves, int expansions, int finishAttempts) {
+	private Result found(List<Move> moves, int expansions, int finishAttempts) {
 		List<Move> merged = mergeStraights(moves);
 		double cost = 0;
 		// blocks of the water being crossed, and of the widest crossed so far
 		double[] water = new double[2];
 		Cursor at = start;
+		double atY = startHeight;
+		int atKind = kindAt(start, startHeight);
 		for (Move move : merged) {
-			double part = evaluate(at, move);
+			double part = evaluate(at, move, atY, atKind);
 			// the finishing moves are checked against the region at other points than a move is costed at
 			cost += part < 0 ? Geometry.length(at, move) : part;
+			atY = y;
+			atKind = kind;
 			Geometry.samples(at, move, SAMPLE_SPACING, (x, z, arc) -> {
 				water[0] = terrain.approxWaterDepth(x, z) > 0 ? water[0] + SAMPLE_SPACING : 0;
 				water[1] = Math.max(water[1], water[0]);
@@ -351,58 +426,96 @@ public final class RouteSearch {
 		return left >= 0;
 	}
 
-	/** Cost of a landing from {@code c}, or -1 when it leaves the allowed region. */
-	private double landingCost(Cursor c, List<Move> landing) {
+	/** Cost of a landing from a state, or -1 when it leaves the allowed region. */
+	private double landingCost(Node from, List<Move> landing) {
 		double cost = 0;
-		Cursor at = c;
+		Cursor at = from.cursor;
+		double atY = from.y;
+		int atKind = from.kind;
 		int last = landing.size() - 1;
 		for (int i = 0; i <= last; i++) {
 			Move move = landing.get(i);
 			// a landing's last straight is its run in along the goal's axis
-			double part = i == last && move instanceof Move.Straight run ? runIn(run.steps()) : evaluate(at, move);
+			double part = i == last && move instanceof Move.Straight run ? runIn(run.steps(), atY, atKind)
+				: evaluate(at, move, atY, atKind);
 			if (part < 0)
 				return -1;
 			cost += part;
+			atY = y;
+			atKind = kind;
 			at = at.advance(move);
 		}
 		if (!at.equals(goal))
-			throw new IllegalStateException("landing from " + c + " by " + landing + " ends on " + at + ", not " + goal);
+			throw new IllegalStateException("landing from " + from.cursor + " by " + landing + " ends on " + at + ", not "
+				+ goal);
 		return cost;
 	}
 
-	/** Cost of the last {@code left} blocks of the goal's axis, or -1 where they leave the allowed region. */
-	private double runIn(int left) {
+	/**
+	 * Cost of the last {@code left} blocks of the goal's axis for track that comes to them at a height, or -1 where
+	 * they leave the allowed region. The whole pieces among them are costed once, back from the goal; where the track
+	 * coming in meets them at another height, the climb between the two is still to pay.
+	 */
+	private double runIn(int left, double fromY, int fromKind) {
 		int pieces = left / RUN_IN_PIECE;
 		while (runInKnown <= pieces && runInKnown < runInBlocked) {
-			double piece = evaluate(beforeGoal(runInKnown * RUN_IN_PIECE), new Move.Straight(RUN_IN_PIECE));
+			double piece = pieceBack(runInKnown);
 			if (piece < 0) {
 				runInBlocked = runInKnown;
 				break;
 			}
-			if (runInKnown == runIn.length)
+			if (runInKnown == runIn.length) {
 				runIn = Arrays.copyOf(runIn, 2 * runIn.length);
+				runInY = Arrays.copyOf(runInY, runIn.length);
+				runInKind = Arrays.copyOf(runInKind, runIn.length);
+			}
 			runIn[runInKnown] = runIn[runInKnown - 1] + piece;
+			runInY[runInKnown] = y;
+			runInKind[runInKnown] = kind;
 			runInKnown++;
 		}
 		if (pieces >= runInBlocked)
 			return -1;
 		int rest = left - pieces * RUN_IN_PIECE;
-		if (rest == 0)
-			return runIn[pieces];
-		double first = evaluate(beforeGoal(left), new Move.Straight(rest));
-		return first < 0 ? -1 : first + runIn[pieces];
+		double first = 0;
+		double meets = fromY;
+		if (rest > 0) {
+			first = evaluate(beforeGoal(left), new Move.Straight(rest), fromY, fromKind);
+			if (first < 0)
+				return -1;
+			meets = y;
+		}
+		return first + runIn[pieces] + w.works() * GradeLine.CLIMB * Math.abs(meets - runInY[pieces]);
+	}
+
+	/**
+	 * Cost of the {@code number}th piece of the goal's axis before the goal, by track that comes back from the goal
+	 * over the pieces after it and has the start to reach; -1 where the piece leaves the allowed region.
+	 */
+	private double pieceBack(int number) {
+		Cursor near = beforeGoal((number - 1) * RUN_IN_PIECE);
+		begin(near, runInY[number - 1], runInKind[number - 1], start, startHeight);
+		int samples = (int) Math.ceil(RUN_IN_PIECE / SAMPLE_SPACING);
+		for (int i = 1; i <= samples; i++) {
+			double back = (double) RUN_IN_PIECE * i / samples;
+			if (!sample(near.x() + 0.5 - goal.dir().dx * back, near.z() + 0.5 - goal.dir().dz * back, (double) RUN_IN_PIECE
+				/ samples, true))
+				return -1;
+		}
+		return cost(RUN_IN_PIECE, samples);
 	}
 
 	private Cursor beforeGoal(int blocks) {
 		return new Cursor(goal.x() - goal.dir().dx * blocks, goal.z() - goal.dir().dz * blocks, goal.dir());
 	}
 
-	/** Cost of a move, or -1 when it leaves the allowed region. */
-	double evaluate(Cursor c, Move move) {
-		climbed = 0;
-		wet = 0;
-		deep = 0;
-		lastHeight = terrain.approxSurface(c.x() + 0.5, c.z() + 0.5);
+	/**
+	 * Cost of a move by track that leaves {@code c} at height {@code fromY}, carried as {@code fromKind} says, or -1
+	 * when it leaves the allowed region. The track's height and carriage at the end of the move are left in
+	 * {@link #y} and {@link #kind}.
+	 */
+	double evaluate(Cursor c, Move move, double fromY, int fromKind) {
+		begin(c, fromY, fromKind, goal, goalHeight);
 		double length;
 		int samples;
 		double curve = 0;
@@ -412,7 +525,7 @@ public final class RouteSearch {
 			samples = Math.max(1, (int) Math.ceil(length / SAMPLE_SPACING));
 			for (int i = 1; i <= samples; i++) {
 				double steps = (double) straight.steps() * i / samples;
-				if (!sample(c.x() + 0.5 + dir.dx * steps, c.z() + 0.5 + dir.dz * steps))
+				if (!sample(c.x() + 0.5 + dir.dx * steps, c.z() + 0.5 + dir.dz * steps, length / samples, true))
 					return -1;
 			}
 		} else {
@@ -421,24 +534,90 @@ public final class RouteSearch {
 			length = shape.length;
 			samples = shape.xs.length;
 			for (int i = 0; i < samples; i++)
-				if (!sample(c.x() + shape.xs[i], c.z() + shape.zs[i]))
+				if (!sample(c.x() + shape.xs[i], c.z() + shape.zs[i], length / samples, false))
 					return -1;
 			curve = w.curve(turn.radius());
 		}
-		return length + w.slope() * climbed + (w.water() * wet + w.deepWater() * deep) * length / samples + curve;
+		return cost(length, samples) + curve;
 	}
 
-	private boolean sample(double x, double z) {
+	/** Takes up the track at {@code from}, on its way to {@code to} where it has to be at {@code height}. */
+	private void begin(Cursor from, double fromY, int fromKind, Cursor to, double height) {
+		y = fromY;
+		kind = fromKind;
+		toX = to.x() + 0.5;
+		toZ = to.z() + 0.5;
+		toHeight = height;
+		climbed = 0;
+		works = 0;
+		unreached = 0;
+		wet = 0;
+		deep = 0;
+		low = 0;
+		inVillage = 0;
+		shortfall = shortfall(from.x() + 0.5, from.z() + 0.5);
+	}
+
+	/** What the stretch of {@code length} blocks costs that {@link #sample} has looked at in so many samples. */
+	private double cost(double length, int samples) {
+		return length + w.works() * (GradeLine.CLIMB * climbed + works) + (w.water() * wet + w.deepWater() * deep + w
+			.lowGround() * low + w.village() * inVillage) * length / samples + w.unreached() * unreached;
+	}
+
+	/** By how much the track at (x, z) is off the heights from which the grade still reaches its end's. */
+	private double shortfall(double x, double z) {
+		return Math.max(0, Math.abs(y - toHeight) - reach(x, z));
+	}
+
+	/** How far the track's height can still change between (x, z) and its end. */
+	private double reach(double x, double z) {
+		double dx = Math.abs(toX - x);
+		double dz = Math.abs(toZ - z);
+		return ProfileBuilder.MAX_GRADE * (Math.max(dx, dz) + DIAGONAL_EXTRA * Math.min(dx, dz));
+	}
+
+	/**
+	 * Takes the track on by {@code step} blocks to (x, z); false where that leaves the allowed region. Track that
+	 * {@code climbs}, as it does on a straight, follows the ground while it runs on it and rises to the deck over
+	 * water; in a tunnel and on a bridge over land it only makes for the height of its end.
+	 */
+	private boolean sample(double x, double z, double step, boolean climbs) {
 		if (!region.allows(x, z))
 			return false;
-		double height = terrain.approxSurface(x, z);
-		climbed += Math.abs(height - lastHeight);
-		lastHeight = height;
+		if (villages.reach(x, z))
+			inVillage++;
 		int depth = terrain.approxWaterDepth(x, z);
-		if (depth > 0)
+		// water lies at sea level: between a wet node and a dry one the lattice's surface is neither's
+		double surface = depth == 0 ? terrain.approxSurface(x, z) : seaLevel;
+		if (climbs) {
+			double target = depth == 0 ? surface : surface + (depth > DEEP_WATER ? LongSection.HIGH_BRIDGE_CLEARANCE
+				: LongSection.WATER_CLEARANCE);
+			if (kind != GradeLine.GROUND && (depth == 0 || target < y))
+				target = target > y ? Math.max(y, Math.min(target, toHeight)) : Math.min(y, Math.max(target, toHeight));
+			double reach = reach(x, z);
+			target = Math.max(toHeight - reach, Math.min(toHeight + reach, target));
+			double most = ProfileBuilder.MAX_GRADE * step;
+			double rise = Math.max(-most, Math.min(most, target - y));
+			y += rise;
+			climbed += Math.abs(rise);
+		}
+		double left = shortfall(x, z);
+		unreached += Math.max(0, left - shortfall);
+		shortfall = left;
+		int now = GradeLine.kind(y, surface, depth);
+		if (depth > 0) {
 			wet++;
-		if (depth > DEEP_WATER)
-			deep++;
+			if (depth > DEEP_WATER)
+				deep++;
+		} else {
+			if (surface <= seaLevel + LOW_GROUND)
+				low++;
+			works += GradeLine.block(now, y - surface) * step;
+		}
+		if (now != kind) {
+			works += GradeLine.end(kind) + GradeLine.end(now);
+			kind = now;
+		}
 		return true;
 	}
 

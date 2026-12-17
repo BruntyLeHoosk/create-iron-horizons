@@ -64,4 +64,15 @@ class GoldenMasterTest {
 			"hubs cd362b450a930c13, track 01cb7955c501833e, trackside 5d9c7a1fef673bdb",
 			"hubs 6d563a3ef2df331c, track f50b8b5d9c937298, trackside e68c9e759f5a8565");
 	}
+
+	/** In development: not released yet. */
+	@Test
+	void versionThreePlansWhatItPlannedLast() {
+		assertPlans(PlanRules.V3,
+			"hubs 763963ab8779688d, track 097a0919da4d4ac1, trackside 5162212ae8e9cd9b",
+			"hubs 5c7e772eae2781ec, track 0bd3a617e039b72b, trackside 4fda926d91317980",
+			"hubs 134b58b7c910420a, track 0807dc7b53c7dcbd, trackside 031e959aa28f04e6",
+			"hubs a23063db187b05b6, track feb3ac9ba6f00885, trackside 147bec135734d8fa",
+			"hubs d256ce220f5691d2, track 7baf92004a4cc208, trackside db52a6a3e46d3399");
+	}
 }
