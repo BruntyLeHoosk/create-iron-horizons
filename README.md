@@ -50,6 +50,10 @@ For a first ride, run `/railgen trains` and pick a station on an active line. Gi
 
 For multiplayer, install Iron Horizons on the server. **Players with Create alone can join**, ride trains and use chat commands. Players who want the interactive map also need Iron Horizons on their client.
 
+## Compatibility
+
+Iron Horizons runs beside **[C2ME for NeoForge](https://modrinth.com/mod/c2me-neoforge)**, which generates chunks on every processor core. It is tested with C2ME `0.4.0-alpha.0.124+1.21.1` on its default settings. On the three seeds tested the network was planned the same with it as without, so C2ME can be added to a world that already has a railway; keep a backup, as C2ME is an alpha. See [what was tested](docs/guide.md#c2me).
+
 ## Configuration
 
 Open **Mods → Create: Iron Horizons → Config** or edit `config/create_railgen-common.toml` on the host. Changes apply while the game runs.

@@ -1,5 +1,12 @@
 # Create: Iron Horizons changelog
 
+## [0.4.2](https://github.com/BruntyLeHoosk/create-iron-horizons/compare/v0.4.1...v0.4.2)
+
+- Joining a new world is faster: the chunks in view arrive after about 21 seconds instead of 61. A train line's chunks are now asked for a few at a time, and the routes a line crosses are planned ahead on the planner threads instead of on Minecraft's world generation thread. Flying off right after joining no longer stalls the server for up to half a minute.
+- Spectators who generate no chunks no longer slow the trains' lines down, and a line that is no longer wanted gets no more chunks.
+- Tested the mod beside C2ME for NeoForge `0.4.0-alpha.0.124+1.21.1`, which generates chunks on every processor core. The network was planned the same with it as without on the three seeds tested, and the track was built block for block the same, so C2ME can be added to a world that already has a railway.
+- Added `-Pc2me` to the development runs and a fingerprint of the terrain to the planning survey, to check the mod beside C2ME or another world generation mod.
+
 ## [0.4.1](https://github.com/BruntyLeHoosk/create-railgen/compare/v0.4.0...v0.4.1)
 
 - Renamed the mod from Create Railgen to Create: Iron Horizons. The mod id stays `create_railgen`, so worlds, configs and commands carry on as before.

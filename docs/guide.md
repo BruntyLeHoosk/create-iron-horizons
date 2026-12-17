@@ -80,6 +80,25 @@ cannot be opened with a version of the mod older than its rules; the mod stops t
 lines. The stations and earthworks a newer version builds do reach the newly generated chunks of an older world, so a
 station generated partly before an update and partly after it shows both looks where they meet.
 
+### C2ME
+
+The mod runs beside [C2ME for NeoForge](https://modrinth.com/mod/c2me-neoforge), tested with
+`0.4.0-alpha.0.124+1.21.1` on its default settings. C2ME generates chunks on every processor core, and several
+chunks of a line at once. The mod plans the same network with it. On the test world's seed the terrain it reads from the generator and
+the plans of all three versions of the rules have the same fingerprints with C2ME as without. On two other seeds the
+terrain samples differ slightly, but the plans of all three versions are still the same. So it can be added to a
+world that already has a railway, and taken out again; should a route ever come out differently, the only trace is
+a seam where newly generated chunks meet old ones. The self test, its repair mode and the train test pass with
+it, and the track of the test world is block for block the track built without it.
+
+In one test at render distance 12, on a processor with 16 threads, the chunks in view of a player joining a new world
+were there after 5 seconds instead of 16, and the first train of the three ran after 20 seconds instead of 53. Flying
+at 120 blocks a second the game generated 195 chunks a second instead of 46 and kept its 20 ticks a second, where
+without C2ME it fell to 17.
+
+C2ME is an alpha, so keep backups of a world it runs on. Its native maths module is built for Java 25 and turns
+itself off on Java 21; nothing depends on it.
+
 ## Trains
 
 ![Looking down the carpeted aisle of the Colossus](images/coach.webp)
@@ -207,6 +226,10 @@ distances in the overworld.
                                               # without generating them, and writes tables of what the stations and
                                               # routes are like and what planning costs, with an overview image, into
                                               # run/selftest/railgen-selftest/survey-*
+                                              # the fingerprints at the end of a table are the same in
+                                              # two runs that were given the same terrain and planned the
+                                              # same network: run it with and without another mod to see
+                                              # whether that mod changes either
 ./gradlew runSelftest -PselftestMode=survey -PsurveySeeds=1,2,3 -PsurveyCells=7 -PsurveyVersions=2
                                               # for other seeds, a smaller square, one version of the rules only
 ./gradlew runSelftest -PselftestMode=styles   # builds a station of every kind in every style near spawn, without the
@@ -219,6 +242,8 @@ distances in the overworld.
                         # of its design and has gone round its line and a crashed one is replaced, writes a tour of
                         # the trains for runTour, and exits
 ./gradlew runSelftest -Pport=25601                  # the dedicated servers on another port than 25565
+./gradlew runSelftest -Pc2me                        # any run with C2ME beside the mod, in the version that
+                                                    # gradle.properties names; C2ME is never part of the jar
 ./gradlew runTour       # a copy of the self test world in run/saves/railgen-tour: flies through the camera stops the
                         # self test wrote, saving run/screenshots/tour-*.png, then quits
 ./gradlew runTour -PtourFile=<path>                 # another tour: lines of "name x y z yaw pitch"
