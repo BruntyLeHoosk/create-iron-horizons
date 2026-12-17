@@ -14,6 +14,11 @@ final class GradeLine {
 
 	/** Stations stand this far apart along a straight. */
 	static final double STATION_SPACING = 17;
+	/**
+	 * Stations of a line that has to climb as steeply as the track can stand this far apart: over 25 blocks either
+	 * grade rises by whole height steps, where a shorter piece would have to leave a part of a step unused.
+	 */
+	static final double STEEP_SPACING = 25;
 	/** Heights are planned in steps of this. */
 	static final double HEIGHT_STEP = 0.5;
 	/** The smallest change of grade: one step of height more or less from one station to the next. */
@@ -44,9 +49,10 @@ final class GradeLine {
 	/** The same for each block it runs lower than a low bridge would: there the water would be in the way. */
 	static final double IN_WATER = 30;
 
-	private static final int GROUND = 0;
-	private static final int OVER = 1;
-	private static final int UNDER = 2;
+	/** How a block of track is carried: on the ground, over a bridge or under the ground. */
+	static final int GROUND = 0;
+	static final int OVER = 1;
+	static final int UNDER = 2;
 
 	private final LongSection section;
 	/** The point of the section at each station. */
@@ -61,12 +67,13 @@ final class GradeLine {
 	 * The planned height at every node of a route from {@code startY} to {@code endY}, or null if the grade limit
 	 * cannot join the two.
 	 *
-	 * @param planar how each node joins the next: neighbouring blocks or a curve
-	 * @param arc    arc length of each node
-	 * @param grade  the steepest the track can climb from each node to the next
+	 * @param planar  how each node joins the next: neighbouring blocks or a curve
+	 * @param arc     arc length of each node
+	 * @param grade   the steepest the track can climb from each node to the next
+	 * @param spacing how far apart stations stand along a straight
 	 */
-	static double[] plan(LongSection section, List<Layout.Link> planar, double[] arc, double[] grade, int startY,
-		int endY, Terrain terrain) {
+	static double[] plan(LongSection section, List<Layout.Link> planar, double[] arc, double[] grade, double spacing,
+		int startY, int endY, Terrain terrain) {
 		int n = arc.length;
 		int[] station = new int[n];
 		// the ends of a straight and of a curve lie at whole heights, as the blocks of the track there will
@@ -76,10 +83,11 @@ final class GradeLine {
 		for (int i = 0; i < n - 1;) {
 			int b = i + 1;
 			if (planar.get(i) == Layout.Link.ADJ) {
-				while (b < n - 1 && planar.get(b) == Layout.Link.ADJ)
+				// a straight is cut where it begins and ends to climb
+				while (b < n - 1 && planar.get(b) == Layout.Link.ADJ && grade[b] == grade[i])
 					b++;
-				// a straight that can climb is cut into pieces; one too short for a ramp joins the piece before it
-				int piece = (int) Math.round(STATION_SPACING / (arc[i + 1] - arc[i]));
+				// what can climb is cut into pieces; one too short for a ramp joins the piece before it
+				int piece = (int) Math.round(spacing / (arc[i + 1] - arc[i]));
 				for (int s = i + piece; grade[i] > 0 && b - s >= Layout.rampLength(1); s += piece)
 					station[stations++] = s;
 			}
@@ -205,21 +213,12 @@ final class GradeLine {
 		int last = point[k + 1];
 		double start = section.arc[first];
 		double length = section.arc[last] - start;
-		int was = kind(from, first);
+		int was = kind(from, section.surface[first], section.depth[first]);
 		double cost = CLIMB * Math.abs(to - from);
 		for (int p = first + 1; p <= last; p++) {
 			double y = from + (to - from) * (section.arc[p] - start) / length;
-			double above = y - section.surface[p];
-			double block;
-			int now = kind(y, p);
-			if (now == UNDER)
-				block = TUNNEL;
-			else if (now == OVER)
-				block = BRIDGE + BRIDGE_HEIGHT * Math.max(0, above);
-			else if (above >= 0)
-				block = (FILL + FILL_SQUARE * above) * above;
-			else
-				block = (CUT - CUT_SQUARE * above) * -above;
+			int now = kind(y, section.surface[p], section.depth[p]);
+			double block = block(now, y - section.surface[p]);
 			if (y < section.deck[p]) {
 				double low = section.surface[p] + LongSection.WATER_CLEARANCE;
 				block += UNDER_DECK * (section.deck[p] - y) + IN_WATER * Math.max(0, low - y);
@@ -233,14 +232,22 @@ final class GradeLine {
 		return cost;
 	}
 
+	/** What a block of track costs that is carried as {@code kind} says and runs {@code above} the surface. */
+	static double block(int kind, double above) {
+		if (kind == UNDER)
+			return TUNNEL;
+		if (kind == OVER)
+			return BRIDGE + BRIDGE_HEIGHT * Math.max(0, above);
+		return above >= 0 ? (FILL + FILL_SQUARE * above) * above : (CUT - CUT_SQUARE * above) * -above;
+	}
+
 	/** What it costs to end a bridge or a tunnel. */
-	private static double end(int kind) {
+	static double end(int kind) {
 		return kind == OVER ? ABUTMENT : kind == UNDER ? PORTAL : 0;
 	}
 
-	/** How track at {@code y} is carried over a point of the section, by the rules the runs start from. */
-	private int kind(double y, int p) {
-		return Earthworks.tunnel(y, section.surface[p]) ? UNDER : Earthworks.bridge(y, section.surface[p],
-			section.depth[p]) ? OVER : GROUND;
+	/** How track at {@code y} is carried over a surface with water of a depth, by the rules the runs start from. */
+	static int kind(double y, double surface, int depth) {
+		return Earthworks.tunnel(y, surface) ? UNDER : Earthworks.bridge(y, surface, depth) ? OVER : GROUND;
 	}
 }

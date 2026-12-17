@@ -16,12 +16,17 @@ public final class TerrainCache {
 
 	private final Lattice lattice;
 	private final int step;
+	/** Whether approximate heights come from every other node only. */
+	private final boolean chequered;
 	private final Map<Long, int[]> columns = new HashMap<>();
 	/** The tiles used last, by the parity of their coordinates: a route stays within a few neighbouring tiles. */
 	private final AtomicIntegerArray[] tiles = new AtomicIntegerArray[4];
 	private final int[] tileX = new int[4];
 	private final int[] tileZ = new int[4];
-	/** The lattice cell asked for last and its four corners: neighbouring samples of a search share it. */
+	/**
+	 * The lattice cell asked for last and its four corners: neighbouring samples of a search share it. The cells of
+	 * the chequered nodes lie diagonally: theirs are counted along x + z and along x - z.
+	 */
 	private int cellX = Integer.MAX_VALUE;
 	private int cellZ;
 	private final int[] corners = new int[4];
@@ -32,8 +37,21 @@ public final class TerrainCache {
 	}
 
 	TerrainCache(Lattice lattice) {
+		this(lattice, false);
+	}
+
+	private TerrainCache(Lattice lattice, boolean chequered) {
 		this.lattice = lattice;
 		this.step = lattice.step();
+		this.chequered = chequered;
+	}
+
+	/**
+	 * A cache of the same lattice whose approximate heights come from every other node only, as the black squares of
+	 * a chessboard lie: nearly the same picture of the ground for half the columns.
+	 */
+	TerrainCache chequered() {
+		return new TerrainCache(lattice, true);
 	}
 
 	public Terrain terrain() {
@@ -61,6 +79,11 @@ public final class TerrainCache {
 		return lattice.node(tiles[slot], nx, nz);
 	}
 
+	/** The node at a corner of the cells that approximate heights are taken from. */
+	private int cellNode(int cx, int cz) {
+		return chequered ? node(cx + cz, cx - cz) : node(cx, cz);
+	}
+
 	public int surface(int x, int z) {
 		return column(x, z)[0];
 	}
@@ -76,17 +99,17 @@ public final class TerrainCache {
 	}
 
 	public double approxSurface(double x, double z) {
-		double gx = x / step;
-		double gz = z / step;
+		double gx = chequered ? (x + z) / (2 * step) : x / step;
+		double gz = chequered ? (x - z) / (2 * step) : z / step;
 		int x0 = (int) Math.floor(gx);
 		int z0 = (int) Math.floor(gz);
 		double fx = gx - x0;
 		double fz = gz - z0;
 		if (x0 != cellX || z0 != cellZ) {
-			corners[0] = node(x0, z0);
-			corners[1] = node(x0 + 1, z0);
-			corners[2] = node(x0, z0 + 1);
-			corners[3] = node(x0 + 1, z0 + 1);
+			corners[0] = cellNode(x0, z0);
+			corners[1] = cellNode(x0 + 1, z0);
+			corners[2] = cellNode(x0, z0 + 1);
+			corners[3] = cellNode(x0 + 1, z0 + 1);
 			cellX = x0;
 			cellZ = z0;
 		}
@@ -98,10 +121,10 @@ public final class TerrainCache {
 	}
 
 	public int approxWaterDepth(double x, double z) {
-		int nx = (int) Math.round(x / step);
-		int nz = (int) Math.round(z / step);
+		int nx = (int) Math.round(chequered ? (x + z) / (2 * step) : x / step);
+		int nz = (int) Math.round(chequered ? (x - z) / (2 * step) : z / step);
 		boolean corner = (nx == cellX || nx == cellX + 1) && (nz == cellZ || nz == cellZ + 1);
-		int packed = corner ? corners[nx - cellX + 2 * (nz - cellZ)] : node(nx, nz);
+		int packed = corner ? corners[nx - cellX + 2 * (nz - cellZ)] : cellNode(nx, nz);
 		return Lattice.surface(packed) - Lattice.floor(packed);
 	}
 }

@@ -6,7 +6,7 @@ import java.util.Arrays;
  * The lowest cost found so far for each state of a search, by the state's key. A search asks and stores once per move
  * it tries, so keys and costs are kept unboxed in open-addressed arrays.
  */
-final class CostMap {
+public final class CostMap {
 
 	/** Marks a free slot; no state has this key. */
 	private static final long FREE = Long.MIN_VALUE;
@@ -15,17 +15,17 @@ final class CostMap {
 	private double[] costs = new double[keys.length];
 	private int size;
 
-	CostMap() {
+	public CostMap() {
 		Arrays.fill(keys, FREE);
 	}
 
 	/** The cost stored for {@code key}, or positive infinity. */
-	double get(long key) {
+	public double get(long key) {
 		int slot = slot(keys, key);
 		return keys[slot] == key ? costs[slot] : Double.POSITIVE_INFINITY;
 	}
 
-	void put(long key, double cost) {
+	public void put(long key, double cost) {
 		if (key == FREE)
 			throw new IllegalArgumentException("not a state's key: " + key);
 		int slot = slot(keys, key);
@@ -38,7 +38,7 @@ final class CostMap {
 			grow();
 	}
 
-	int size() {
+	public int size() {
 		return size;
 	}
 
