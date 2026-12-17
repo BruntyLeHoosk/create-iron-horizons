@@ -18,7 +18,9 @@ import javax.imageio.ImageIO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.simibubi.create.AllBlocks;
 import com.simibubi.create.Create;
+import com.simibubi.create.content.decoration.copycat.CopycatBlock;
 import com.simibubi.create.content.trains.entity.Train;
 
 import cz.brunty.railgen.RailgenConfig;
@@ -34,8 +36,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -55,7 +57,6 @@ public final class TrainTest {
 	/** This long the test first leaves the server as it starts: with nobody online, no train may be prepared. */
 	private static final int ASLEEP_TICKS = 20 * 40;
 	private static final int REPORT_TICKS = 20 * 30;
-	private static final int FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
 	private static TrainTest active;
 
@@ -134,7 +135,7 @@ public final class TrainTest {
 		try {
 			for (TrainDesign.Part p : design.parts()) {
 				BlockPos pos = TrainAssembler.at(base, Direction.EAST, p.a(), p.h(), p.s());
-				level.setBlock(pos, p.state(), FLAGS);
+				TrainAssembler.place(level, pos, p, Rotation.NONE);
 				placed.add(pos);
 			}
 			Consist consist = design.consist();
@@ -146,7 +147,7 @@ public final class TrainTest {
 				consist.bogeys(), file);
 		} finally {
 			for (BlockPos pos : placed)
-				level.setBlock(pos, Blocks.AIR.defaultBlockState(), FLAGS);
+				TrainAssembler.remove(level, pos);
 		}
 	}
 
@@ -253,16 +254,28 @@ public final class TrainTest {
 			LOGGER.info("Train test: {} was built before this test began; its blocks are not counted", name);
 			return;
 		}
-		int carried = train.carriages.stream().mapToInt(c -> c.anyAvailableEntity().getContraption().getBlocks()
-			.size()).sum();
-		int designed = (e.colossus() ? TrainDesign.colossus(train.carriages.size() - 2) : TrainDesign.regional(e
-			.number())).parts().size();
-		LOGGER.info("Train test: {} carries {} of the {} blocks of its design in {} carriages", name, carried,
-			designed, train.carriages.size());
+		List<StructureBlockInfo> blocks = train.carriages.stream().flatMap(c -> c.anyAvailableEntity().getContraption()
+			.getBlocks().values().stream()).toList();
+		int carried = blocks.size();
+		long copied = blocks.stream().filter(TrainTest::copies).count();
+		TrainDesign design = e.colossus() ? TrainDesign.colossus(train.carriages.size() - 2) : TrainDesign.regional(e
+			.number());
+		int designed = design.parts().size();
+		long copycats = design.parts().stream().filter(p -> p.material() != null).count();
+		LOGGER.info("Train test: {} carries {} of the {} blocks of its design in {} carriages, {} of its {} copycats "
+			+ "with their material", name, carried, designed, train.carriages.size(), copied, copycats);
 		if (carried != designed)
 			problems.add(name + " carries " + carried + " of the " + designed + " blocks of its design");
+		if (copied != copycats)
+			problems.add(name + " carries " + copied + " of its " + copycats + " copycats with their material");
 		if (!e.colossus() && train.carriages.size() != Consist.regional().cars().size())
 			problems.add(name + " has " + train.carriages.size() + " carriages");
+	}
+
+	/** Whether the block is a copycat that a contraption carries with the material it looks like. */
+	private static boolean copies(StructureBlockInfo info) {
+		return info.state().getBlock() instanceof CopycatBlock && info.nbt() != null && !info.nbt().getCompound(
+			"Material").getString("Name").equals(AllBlocks.COPYCAT_BASE.getId().toString());
 	}
 
 	private void writeTour() {

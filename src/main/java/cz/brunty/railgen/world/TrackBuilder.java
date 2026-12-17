@@ -27,6 +27,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BushBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -73,9 +74,9 @@ final class TrackBuilder {
 	static final double SLAB_LIFT = 0.65;
 
 	private static final int MARGIN = Grading.MARGIN;
-	private static final int GRID = 16 + 2 * MARGIN;
+	static final int GRID = 16 + 2 * MARGIN;
 	/** Steps from a column to the four beside it. */
-	private static final int[] BESIDE = { -1, 1, -GRID, GRID };
+	static final int[] BESIDE = { -1, 1, -GRID, GRID };
 	static final int NONE = Integer.MIN_VALUE;
 	static final double FAR = Double.MAX_VALUE;
 	private static final double CORRIDOR_SQUARED = Grading.CORRIDOR * Grading.CORRIDOR;
@@ -104,7 +105,7 @@ final class TrackBuilder {
 	private final double[][] pathDist;
 	private final double[][][] pathPoint;
 	final int[] trackY = new int[GRID * GRID];
-	private final double[] lift = new double[GRID * GRID];
+	final double[] lift = new double[GRID * GRID];
 	/** The arc length in the plan of the point of the centre line abreast of each column. */
 	final double[] arc = new double[GRID * GRID];
 	final double[] slice = new double[GRID * GRID];
@@ -235,8 +236,8 @@ final class TrackBuilder {
 				continue;
 			}
 			// taken from the plan's runs along the centre line, so every column of a cross-section agrees and each
-			// chunk decides the same as its neighbours
-			tunnel[i] = stretch[i].works == Earthworks.Works.TUNNEL;
+			// chunk decides the same as its neighbours; in front of the face of a portal the cutting runs on
+			tunnel[i] = stretch[i].works == Earthworks.Works.TUNNEL && tunnels.depth(i) >= 0;
 			bridge[i] = stretch[i].works == Earthworks.Works.BRIDGE;
 		}
 		if (unplanned)
@@ -483,13 +484,18 @@ final class TrackBuilder {
 			gauge.add(RailChunkData.gaugeColumn(x - baseX, z - baseZ, y, CLEARANCE));
 			return;
 		}
-		carry(i, x, level, z, LineMaterials.cess(Cover.cess(x, z, snow[i]), ballast(i)));
+		Cover.Kind kind = top[i] == NONE ? Cover.Kind.ROCK : LineMaterials.kind(cover[i]);
+		carry(i, x, level, z, LineMaterials.cess(Cover.cess(kind, x, z, snow[i]), ballast(i), cover[i], snow[i]));
 		snow(i, x, level, z);
 	}
 
 	/** The masonry of the stretch of line a column belongs to. */
 	Stone stone(int i) {
 		return LineMaterials.stone(tones[i]);
+	}
+
+	LineMaterials.Dressing dressing(int i) {
+		return LineMaterials.dressing(tones[i]);
 	}
 
 	LineMaterials.Timber timber(int i) {
@@ -585,7 +591,9 @@ final class TrackBuilder {
 			} else if (Grading.cuts(d, rock) && !capped) {
 				open(i, x, z, level + 1, false);
 				surface(i, x, level, z, true);
-			}
+				snowFace(i, x, level - 1, z);
+			} else if (!Grading.cuts(d, rock))
+				snowFace(i, x, natural - 1, z);
 			return;
 		}
 		int low = formation + Grading.fillLevel(d);
@@ -596,7 +604,7 @@ final class TrackBuilder {
 			return;
 		}
 		Cover.Kind kind = LineMaterials.kind(cover[i]);
-		BlockState core = wing[i] ? stone(i).block() : LineMaterials.core(Cover.core(kind), cover[i]);
+		BlockState core = wing[i] ? stone(i).block() : LineMaterials.core(Cover.core(kind), cover[i], snow[i]);
 		for (int yy = natural + 1; yy < low; yy++)
 			out.set(x, yy, z, core);
 		clearDrift(i, x, low, z);
@@ -607,6 +615,21 @@ final class TrackBuilder {
 		} else
 			surface(i, x, low, z, false);
 		fellBeside(i, x, z);
+	}
+
+	/**
+	 * Under snow, the earth that the face of a cutting lays bare beside a column, from its top at {@code top} down to
+	 * the column nearer the line, is packed snow, so the face shows white as the snow on it does.
+	 */
+	private void snowFace(int i, int x, int top, int z) {
+		if (!snow[i])
+			return;
+		int below = trackY[i] - 1 + Grading.cutLevel(Math.max(0, dist[i] - 1 / slice[i]), false);
+		for (int yy = top; yy > below; yy--) {
+			BlockState state = out.get(x, yy, z);
+			if (state.is(Blocks.DIRT) || state.is(Blocks.COARSE_DIRT))
+				out.set(x, yy, z, LineMaterials.SNOW_BLOCK);
+		}
 	}
 
 	/** Whether a block has ground over it and under it: water or lava there is a single block, as a spring is. */
@@ -655,7 +678,7 @@ final class TrackBuilder {
 		if (choice == Cover.Surface.OWN)
 			out.set(x, level, z, LineMaterials.surface(cover[i], snowy));
 		else if (choice == Cover.Surface.EARTH)
-			out.set(x, level, z, drowned ? LineMaterials.DIRT : LineMaterials.EARTH);
+			out.set(x, level, z, drowned ? LineMaterials.DIRT : snowy ? LineMaterials.SNOW_BLOCK : LineMaterials.EARTH);
 		if (snowy)
 			snow(i, x, level, z);
 	}

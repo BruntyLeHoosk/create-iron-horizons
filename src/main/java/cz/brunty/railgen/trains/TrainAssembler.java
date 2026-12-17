@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import com.simibubi.create.Create;
 import com.simibubi.create.content.contraptions.AssemblyException;
 import com.simibubi.create.content.contraptions.glue.SuperGlueEntity;
+import com.simibubi.create.content.decoration.copycat.CopycatBlockEntity;
 import com.simibubi.create.content.trains.entity.Train;
 import com.simibubi.create.content.trains.station.GlobalStation;
 import com.simibubi.create.content.trains.station.StationBlockEntity;
@@ -23,6 +24,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -140,7 +142,7 @@ public final class TrainAssembler {
 		try {
 			for (TrainDesign.Part part : design.parts()) {
 				BlockPos pos = at(track, dir, part.a(), part.h(), part.s());
-				level.setBlock(pos, part.state().rotate(rotation), FLAGS);
+				place(level, pos, part, rotation);
 				placed.add(pos);
 			}
 			for (TrainDesign.Carriage c : design.carriages()) {
@@ -178,8 +180,28 @@ public final class TrainAssembler {
 					entity.discard();
 			for (BlockPos pos : placed)
 				if (!level.getBlockState(pos).isAir())
-					level.setBlock(pos, Blocks.AIR.defaultBlockState(), FLAGS);
+					remove(level, pos);
 		}
+	}
+
+	/**
+	 * Sets the part's block at {@code pos}, turned as the train stands, and has a copycat take the look of its
+	 * material. A copycat keeps its material only together with the item it was made with.
+	 */
+	public static void place(ServerLevel level, BlockPos pos, TrainDesign.Part part, Rotation rotation) {
+		level.setBlock(pos, part.state().rotate(rotation), FLAGS);
+		if (part.material() == null)
+			return;
+		if (!(level.getBlockEntity(pos) instanceof CopycatBlockEntity copycat))
+			throw new IllegalStateException("no copycat at " + pos.toShortString() + " for " + part);
+		copycat.setMaterial(part.material().rotate(rotation));
+		copycat.setConsumedItem(new ItemStack(part.material().getBlock()));
+	}
+
+	/** Takes a block of a train away again; a copycat leaves nothing of what it was made with behind. */
+	public static void remove(ServerLevel level, BlockPos pos) {
+		level.removeBlockEntity(pos);
+		level.setBlock(pos, Blocks.AIR.defaultBlockState(), FLAGS);
 	}
 
 	/** The chunks the design stands in once it is built in front of the station. */

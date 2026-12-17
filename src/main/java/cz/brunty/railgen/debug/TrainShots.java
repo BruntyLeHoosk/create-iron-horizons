@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -240,6 +241,6 @@ public final class TrainShots {
 
 	private static void build(ServerLevel level, BlockPos track, TrainDesign design) {
 		for (TrainDesign.Part p : design.parts())
-			level.setBlock(TrainAssembler.at(track, Direction.EAST, p.a(), p.h(), p.s()), p.state(), FLAGS);
+			TrainAssembler.place(level, TrainAssembler.at(track, Direction.EAST, p.a(), p.h(), p.s()), p, Rotation.NONE);
 	}
 }
