@@ -198,19 +198,6 @@ final class Bridges {
 		return Grading.railing(d, slice) && Grading.clears(d, slice, 0.5);
 	}
 
-	/**
-	 * How far from the track the column lies that stands beside column j across the track, towards the track or away
-	 * from it. Beyond what the builder measured, the distance goes on as it changes between the columns it did.
-	 */
-	private double across(int j, boolean inwards) {
-		int step = Math.abs(b.point[j][4]) >= Math.abs(b.point[j][5]) ? TrackBuilder.GRID : 1;
-		int one = beside(j, -step);
-		int other = beside(j, step);
-		double first = one < 0 ? 2 * b.dist[j] - b.dist[other] : b.dist[one];
-		double second = other < 0 ? 2 * b.dist[j] - b.dist[one] : b.dist[other];
-		return inwards ? Math.min(first, second) : Math.max(first, second);
-	}
-
 	/** The column a step of the builder's grid from column j, or -1 beyond what the builder measured. */
 	private static int beside(int j, int step) {
 		int k = j + step;
@@ -220,15 +207,45 @@ final class Bridges {
 		return over < -1 || over > 1 ? -1 : k;
 	}
 
-	/** Whether the railing of column j is one row of whole blocks or of plates: that of a viaduct off the axes. */
+	/**
+	 * Whether the railing of column j is one row of whole blocks or of plates: that of a viaduct off the axes and
+	 * that of a girder bridge with plates for sides.
+	 */
 	private boolean rowed(int j, Crossing crossing) {
 		return Grading.railing(b.dist[j], b.slice[j])
 			&& (plated(crossing) || masonry(crossing.kind) && b.axisAlong(j) == null);
 	}
 
-	/** Whether a whole block can stand in column j and none in the column between it and the track. */
+	/**
+	 * How far from the track the column a step of the builder's grid from column j lies. Beyond what the builder
+	 * measured, the distance goes on as it changes from the column on the other side of j.
+	 */
+	private double reach(int j, int step) {
+		int k = beside(j, step);
+		return k >= 0 ? b.dist[k] : 2 * b.dist[j] - b.dist[j - step];
+	}
+
+	/** The slice of the track that the column a step from column j takes, as far as the builder measured it. */
+	private double sliceBeside(int j, int step) {
+		int k = beside(j, step);
+		return b.slice[k >= 0 ? k : j];
+	}
+
+	/**
+	 * Whether a whole block can stand in column j and closes the deck there: a column beside it is of the deck and
+	 * too near the track for a whole block of its own. Every column is judged by its own slice of the track, so two
+	 * columns never leave the row to one another.
+	 */
 	private boolean foremost(int j) {
-		return block(b.dist[j], b.slice[j]) && !block(across(j, true), b.slice[j]);
+		if (!block(b.dist[j], b.slice[j]))
+			return false;
+		for (int step : TrackBuilder.BESIDE) {
+			double d = reach(j, step);
+			double slice = sliceBeside(j, step);
+			if (d <= Grading.deckEdge(slice) && !block(d, slice))
+				return true;
+		}
+		return false;
 	}
 
 	/** Whether column i lies outside such a row: nothing of the bridge is built there. */
@@ -236,9 +253,17 @@ final class Bridges {
 		return rowed(i, crossing) && block(b.dist[i], b.slice[i]) && !foremost(i);
 	}
 
-	/** Whether column i lies inside such a row: the deck is built there and no railing. */
+	/**
+	 * Whether column i lies inside such a row: the deck is built there and no railing, as every column beside it is
+	 * of the deck, and those a whole block can stand in carry one.
+	 */
 	private boolean within(int i, Crossing crossing) {
-		return rowed(i, crossing) && !block(b.dist[i], b.slice[i]) && block(across(i, false), b.slice[i]);
+		if (!rowed(i, crossing) || block(b.dist[i], b.slice[i]))
+			return false;
+		for (int step : TrackBuilder.BESIDE)
+			if (reach(i, step) > Grading.deckEdge(sliceBeside(i, step)))
+				return false;
+		return true;
 	}
 
 	/** Whether column j carries the row of the railing next to the track. */
@@ -247,7 +272,8 @@ final class Bridges {
 			return false;
 		if (rowed(j, crossing))
 			return !beyond(j, crossing) && !within(j, crossing);
-		return !Grading.railing(across(j, true), b.slice[j]);
+		int across = Math.abs(b.point[j][4]) >= Math.abs(b.point[j][5]) ? TrackBuilder.GRID : 1;
+		return !Grading.railing(Math.min(reach(j, -across), reach(j, across)), b.slice[j]);
 	}
 
 	/**
@@ -261,7 +287,7 @@ final class Bridges {
 		for (int step : AROUND) {
 			int j = beside(i, step);
 			if (j >= 0 && b.stretch[j] == b.stretch[i] && b.arc[j] < b.arc[i] && marked.test(b.arc[j])
-				&& Grading.railing(b.dist[j], b.slice[j]) && (pillar ? foremost(j) : front(j, crossing)))
+				&& (pillar ? foremost(j) : front(j, crossing)))
 				return false;
 		}
 		return true;
