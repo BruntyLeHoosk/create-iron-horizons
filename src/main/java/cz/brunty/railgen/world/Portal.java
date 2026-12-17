@@ -48,11 +48,12 @@ final class Portal {
 		/**
 		 * The faces of the mouths of a tunnel {@code length} long whose centre line begins at {@code first} and ends
 		 * at {@code last}. Each face runs square to the larger part of the track's direction at its mouth; the faces
-		 * of a tunnel short enough for a column to lie within reach of both run square to the larger part of the way
-		 * from one mouth to the other, so the two are parallel and never cross.
+		 * of a tunnel short enough for a column to lie within reach of both, which turns by less than an eighth of a
+		 * circle, run square to the larger part of the way from one mouth to the other, so the two are parallel and
+		 * never cross.
 		 */
 		static Face[] of(double[] first, double[] last, double length) {
-			if (length > 2 * REACH)
+			if (length > 2 * REACH || first[4] * last[4] + first[5] * last[5] < Math.sqrt(0.5))
 				return new Face[] { of(first, true, length), of(last, false, length) };
 			boolean alongX = Math.abs(last[0] - first[0]) >= Math.abs(last[2] - first[2]);
 			return new Face[] { of(first, true, length, alongX), of(last, false, length, alongX) };

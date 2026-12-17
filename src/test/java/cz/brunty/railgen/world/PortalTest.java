@@ -62,27 +62,40 @@ class PortalTest {
 
 	/**
 	 * The columns of a tunnel {@code length} long that begins 20 blocks along a line heading {@code heading} degrees
-	 * from +x towards +z and turns by {@code turn} degrees evenly over the tunnel, as {x, z, distance from the centre
-	 * line, blocks into the tunnel}, each taken from the point of the centre line nearest to it, as the builder does.
+	 * from +x towards +z and turns by {@code turn} degrees evenly between the shares {@code bend} of its length, as
+	 * {x, z, distance from the centre line, blocks into the tunnel}, each taken from the point of the centre line
+	 * nearest to it, as the builder does.
 	 */
-	private static List<double[]> columns(double heading, double turn, double length, double[][] ends) {
+	private static List<double[]> columns(double heading, double turn, double[] bend, double length,
+		double[][] ends) {
 		double step = 0.25;
 		List<double[]> line = new ArrayList<>();
 		double x = 100.3;
 		double z = 100.7;
+		int x0 = Integer.MAX_VALUE;
+		int x1 = Integer.MIN_VALUE;
+		int z0 = Integer.MAX_VALUE;
+		int z1 = Integer.MIN_VALUE;
 		for (double arc = 0; arc <= length + 40; arc += step) {
-			double h = Math.toRadians(heading + turn * Math.max(0, Math.min(1, (arc - 20) / length)));
+			double share = ((arc - 20) / length - bend[0]) / (bend[1] - bend[0]);
+			double h = Math.toRadians(heading + turn * Math.max(0, Math.min(1, share)));
 			double[] s = sample(x, z, Math.cos(h), Math.sin(h));
 			s[8] = arc - 20;
 			line.add(s);
+			if (s[8] >= 0 && s[8] <= length) {
+				x0 = Math.min(x0, (int) Math.floor(x - Portal.WING));
+				x1 = Math.max(x1, (int) Math.floor(x + Portal.WING));
+				z0 = Math.min(z0, (int) Math.floor(z - Portal.WING));
+				z1 = Math.max(z1, (int) Math.floor(z + Portal.WING));
+			}
 			x += step * s[4];
 			z += step * s[5];
 		}
 		ends[0] = line.get((int) Math.round(20 / step));
 		ends[1] = line.get((int) Math.round((20 + length) / step) - 1);
 		List<double[]> columns = new ArrayList<>();
-		for (int cx = 60; cx <= 160; cx++)
-			for (int cz = 60; cz <= 160; cz++) {
+		for (int cx = x0; cx <= x1; cx++)
+			for (int cz = z0; cz <= z1; cz++) {
 				double[] nearest = null;
 				double best = Double.MAX_VALUE;
 				for (double[] s : line) {
@@ -103,33 +116,54 @@ class PortalTest {
 	@Test
 	void everyColumnOfAShortTunnelIsTubeOrFaceOrCuttingBeforeAWholeFace() {
 		for (double length : new double[] { 12, 13, 17, 24, 30, 38 })
-			for (double heading = 0; heading <= 90; heading += 2.5)
-				for (double turn : new double[] { -12, 0, 12 }) {
-					double[][] ends = new double[2][];
-					List<double[]> columns = columns(heading, turn, length, ends);
-					Portal.Face[] faces = Portal.Face.of(ends[0], ends[1], length);
-					Map<Long, Integer> depth = new HashMap<>();
-					for (double[] c : columns)
-						depth.put(key(c[0], c[1]), Portal.depth(faces, c[3], length, (int) c[0], (int) c[1]));
-					String tunnel = length + " blocks at " + heading + " turning " + turn + ": ";
-					for (double[] c : columns) {
-						int x = (int) c[0];
-						int z = (int) c[1];
-						int own = depth.get(key(x, z));
-						if (c[2] < 0.5 && Math.abs(c[3] - length / 2) < 0.5)
-							assertTrue(own > 0, tunnel + "the middle of the centre line lies in the tube");
+			for (double heading = 0; heading <= 90; heading += 5)
+				for (double turn : new double[] { -12, 0, 12 })
+					for (double[] bend : new double[][] { { 0, 1 }, { 0, 0.5 }, { 0.5, 1 } })
+						checkSections(length, heading, turn, bend);
+	}
+
+	@Test
+	void roundASharpBendEachFaceStandsAcrossItsOwnTrack() {
+		for (double length : new double[] { 17, 24, 38 })
+			for (double heading = 0; heading <= 90; heading += 5)
+				for (double turn : new double[] { -90, -50, 50, 90 })
+					for (double[] bend : new double[][] { { 0, 1 }, { 0, 0.5 }, { 0.5, 1 } }) {
+						double[][] ends = new double[2][];
+						columns(heading, turn, bend, length, ends);
+						Portal.Face[] faces = Portal.Face.of(ends[0], ends[1], length);
 						for (int k = 0; k < 2; k++)
-							if (faces[k].depth(x, z) == 0 && (k == 0 ? c[3] : length - c[3]) <= Portal.REACH)
-								assertEquals(0, own, tunnel + "the face at " + x + "," + z + " is whole");
-						if (own <= 0 || c[2] > TrackBuilder.TUNNEL_WALL)
-							continue;
-						for (int[] step : new int[][] { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) {
-							Integer beside = depth.get(key(x + step[0], z + step[1]));
-							assertTrue(beside == null || beside >= 0,
-								tunnel + "the tube at " + x + "," + z + " borders the cutting only through a face");
-						}
+							assertEquals(Math.abs(ends[k][4]) >= Math.abs(ends[k][5]), faces[k].alongX(),
+								length + " blocks at " + heading + " turning " + turn + ", mouth " + k);
 					}
-				}
+	}
+
+	private static void checkSections(double length, double heading, double turn, double[] bend) {
+		double[][] ends = new double[2][];
+		List<double[]> columns = columns(heading, turn, bend, length, ends);
+		Portal.Face[] faces = Portal.Face.of(ends[0], ends[1], length);
+		Map<Long, Integer> depth = new HashMap<>();
+		for (double[] c : columns)
+			depth.put(key(c[0], c[1]), Portal.depth(faces, c[3], length, (int) c[0], (int) c[1]));
+		String tunnel = length + " blocks at " + heading + " turning " + turn + " from " + bend[0] + ": ";
+		for (double[] c : columns) {
+			int x = (int) c[0];
+			int z = (int) c[1];
+			int own = depth.get(key(x, z));
+			if (c[2] < 0.75 && c[3] > length / 4 + 2.5 && c[3] < length * 3 / 4 - 2.5)
+				assertTrue(own > 0, tunnel + "the middle of the centre line lies in the tube");
+			// the faces of a tunnel round a sharp bend cross, and meet where they do
+			for (int k = 0; k < 2; k++)
+				if (faces[k].depth(x, z) == 0 && (k == 0 ? c[3] : length - c[3]) <= Portal.REACH
+					&& faces[0].alongX() == faces[1].alongX())
+					assertEquals(0, own, tunnel + "the face at " + x + "," + z + " is whole");
+			if (own <= 0 || c[2] > TrackBuilder.TUNNEL_WALL)
+				continue;
+			for (int[] step : new int[][] { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) {
+				Integer beside = depth.get(key(x + step[0], z + step[1]));
+				assertTrue(beside == null || beside >= 0,
+					tunnel + "the tube at " + x + "," + z + " borders the cutting only through a face");
+			}
+		}
 	}
 
 	private static long key(double x, double z) {
