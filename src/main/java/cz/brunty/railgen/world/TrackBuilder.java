@@ -551,6 +551,8 @@ final class TrackBuilder {
 		int formation = trackY[i] - 1;
 		double d = dist[i];
 		int natural = top[i];
+		// a spring shut in the rock is sealed and cut with its column; only a body of water needs a wall before it
+		boolean pool = dam[i] != NONE && !enclosed(x, dam[i], z);
 		if (dam[i] != NONE)
 			wallOff(i, x, z, dam[i]);
 		int soilCut = formation + Grading.cutLevel(d, false);
@@ -574,7 +576,7 @@ final class TrackBuilder {
 				// a wall that reaches the ground keeps the turf on top of it
 				for (int yy = soilCut; yy <= Math.min(formation + Grading.wallTop(d, natural - formation), natural - 1); yy++)
 					out.set(x, yy, z, stone);
-			else if (Grading.cuts(d, rock) && dam[i] > level) {
+			else if (Grading.cuts(d, rock) && pool && dam[i] > level) {
 				// what holds water or lava back stays, as a wall
 				open(i, x, z, dam[i] + 1, false);
 				for (int yy = level + 1; yy < dam[i]; yy++)
@@ -605,6 +607,11 @@ final class TrackBuilder {
 		} else
 			surface(i, x, low, z, false);
 		fellBeside(i, x, z);
+	}
+
+	/** Whether a block has ground over it and under it: water or lava there is a single block, as a spring is. */
+	private boolean enclosed(int x, int y, int z) {
+		return LineMaterials.ground(out.get(x, y + 1, z)) && LineMaterials.ground(out.get(x, y - 1, z));
 	}
 
 	/**
