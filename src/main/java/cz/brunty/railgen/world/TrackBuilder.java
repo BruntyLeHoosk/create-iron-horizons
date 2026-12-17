@@ -565,8 +565,10 @@ final class TrackBuilder {
 				// the wall of the gallery beside it, or of a cutting whose side stands too high to be opened; it
 				// faces the ground it finds, so nothing stands under an overhang whose foot is open
 				for (int yy = formation; yy <= formation + TUNNEL_CLEARANCE + 1; yy++)
-					if (LineMaterials.ground(out.get(x, yy, z)))
+					if (LineMaterials.ground(out.get(x, yy, z))) {
 						out.set(x, yy, z, stone);
+						clearPlants(x, yy, z);
+					}
 			} else if (Grading.retained(d, natural - formation, rock))
 				// a wall that reaches the ground keeps the turf on top of it
 				for (int yy = soilCut; yy <= Math.min(formation + Grading.wallTop(d, natural - formation), natural - 1); yy++)
