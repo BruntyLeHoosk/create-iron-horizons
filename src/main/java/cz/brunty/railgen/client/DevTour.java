@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import cz.brunty.railgen.debug.TrainShots;
+import cz.brunty.railgen.trains.TrainService;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
@@ -34,7 +35,8 @@ import net.minecraft.world.level.GameType;
  * that {@code -Drailgen.devTour} names (lines of {@code name x y z yaw pitch}, the camera's eye and angles, as the
  * self test writes them), waits until the world around has arrived and been drawn, saves
  * {@code screenshots/tour-<index>-<name>.png} and quits. Screens that would wait for a click at an unattended start
- * are confirmed. A tour of the trains has the stops and the parade of {@link TrainShots} instead.
+ * are confirmed. A tour of the trains has the stops and the parade of {@link TrainShots} instead; a line
+ * {@code !renew} has the network's trains taken away first and built again as they are designed now.
  */
 final class DevTour {
 
@@ -66,6 +68,8 @@ final class DevTour {
 	private static List<Stop> stops;
 	/** Where the tour wants the parade of the trains built, or null. */
 	private static BlockPos parade;
+	/** Whether the tour wants the network's trains built anew, as they are designed now. */
+	private static boolean renew;
 	/** The stop being waited for; -1 while settling, {@code stops.size()} when done. */
 	private static int stop = -1;
 	private static int waited;
@@ -231,6 +235,8 @@ final class DevTour {
 			level.setWeatherParameters(1_000_000, 0, false, false);
 			if (parade != null)
 				TrainShots.parade(level, parade);
+			if (renew)
+				TrainService.renew(level);
 		});
 		waited = 0;
 	}
@@ -243,6 +249,8 @@ final class DevTour {
 			String[] f = line.trim().split("\\s+");
 			if (f[0].equals("!parade"))
 				parade = new BlockPos(Integer.parseInt(f[1]), Integer.parseInt(f[2]), Integer.parseInt(f[3]));
+			else if (f[0].equals("!renew"))
+				renew = true;
 			else if (f[1].startsWith("@")) {
 				double[] view = new double[6];
 				for (int i = 0; i < view.length; i++)

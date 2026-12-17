@@ -615,6 +615,13 @@ public final class TrainService {
 		return String.join(", ", line.names());
 	}
 
+	/** Takes every train of the network away, for {@link #needed} to have them built again as they are designed now. */
+	public static void renew(ServerLevel level) {
+		TrainRecords records = TrainRecords.of(level);
+		for (TrainRecords.Entry e : records.entries())
+			takeAway(records, e);
+	}
+
 	private static void takeAway(TrainRecords records, TrainRecords.Entry e) {
 		Train train = Create.RAILWAYS.trains.get(e.train());
 		if (train != null) {
