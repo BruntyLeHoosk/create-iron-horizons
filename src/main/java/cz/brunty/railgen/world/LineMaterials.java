@@ -176,9 +176,9 @@ final class LineMaterials {
 	static Cover.Kind kind(BlockState top) {
 		if (top.is(Blocks.GRASS_BLOCK) || top.is(Blocks.PODZOL) || top.is(Blocks.MYCELIUM))
 			return Cover.Kind.TURF;
-		if (top.is(Blocks.SAND))
+		if (top.is(Blocks.SAND) || top.is(Blocks.SANDSTONE))
 			return Cover.Kind.SAND;
-		if (top.is(Blocks.RED_SAND))
+		if (top.is(Blocks.RED_SAND) || top.is(Blocks.RED_SANDSTONE))
 			return Cover.Kind.RED_SAND;
 		if (top.is(Blocks.GRAVEL))
 			return Cover.Kind.GRAVEL;
@@ -197,9 +197,10 @@ final class LineMaterials {
 		return top.hasProperty(BlockStateProperties.SNOWY) ? top.setValue(BlockStateProperties.SNOWY, underSnow) : top;
 	}
 
-	static BlockState core(Cover.Core core, BlockState top) {
+	/** What a fill is made of; earth under snow is packed snow, so the faces of a fill in the snow show white. */
+	static BlockState core(Cover.Core core, BlockState top, boolean underSnow) {
 		return switch (core) {
-		case DIRT -> DIRT;
+		case DIRT -> underSnow ? SNOW_BLOCK : DIRT;
 		case SANDSTONE -> SANDSTONE;
 		case RED_SANDSTONE -> RED_SANDSTONE;
 		case RUBBLE -> RUBBLE;
@@ -207,9 +208,13 @@ final class LineMaterials {
 		};
 	}
 
-	/** The cess beside a bed of {@code ballast}: where it is of stone it is of the same stone. */
-	static BlockState cess(Cover.Cess cess, BlockState ballast) {
+	/**
+	 * The cess beside a bed of {@code ballast} on a column whose top was {@code top}: where it is of stone it is of
+	 * the same stone, where it keeps the top it shows snow only under snow.
+	 */
+	static BlockState cess(Cover.Cess cess, BlockState ballast, BlockState top, boolean underSnow) {
 		return switch (cess) {
+		case OWN -> surface(top, underSnow);
 		case EARTH -> EARTH;
 		case GRAVEL -> ballast;
 		case PATH -> PATH;
