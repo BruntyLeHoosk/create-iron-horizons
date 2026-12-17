@@ -32,6 +32,10 @@ var tourFile = project.file(project.findProperty('tourFile') ?: 'run/selftest/ra
 var tourWorld = project.file(project.findProperty('tourWorld') ?: 'run/selftest/world')
 
 var shaders = project.hasProperty('shaders')
+// -Pshaders -Pfilm=<path>: the tour client films the shots of that file into run/shaders/film instead
+var film = project.hasProperty('film') ? project.file(project.property('film')) : null
+if (film != null && !shaders)
+    throw new GradleException('-Pfilm needs -Pshaders')
 var clientDir = project.file(shaders ? 'run/shaders' : 'run')
 if (shaders) {
     sourceSets.create('promo') {
@@ -79,7 +83,7 @@ neoForge {
             gameDirectory = clientDir
             programArguments.addAll('--quickPlaySingleplayer', 'railgen-tour', '--width', shaders ? '1920' : '1280',
                 '--height', shaders ? '1080' : '720')
-            systemProperty 'railgen.devTour', tourFile.absolutePath
+            systemProperty film != null ? 'railgen.film' : 'railgen.devTour', (film ?: tourFile).absolutePath
             // never out of the speakers
             environment 'ALSOFT_DRIVERS', 'null'
         }
@@ -231,13 +235,14 @@ var copyTourWorld = tasks.register('copyTourWorld', Sync) {
     exclude 'session.lock'
     outputs.upToDateWhen { false }
     doFirst {
-        delete fileTree(new File(clientDir, 'screenshots')) { include 'tour-*.png' }
+        if (film == null)
+            delete fileTree(new File(clientDir, 'screenshots')) { include 'tour-*.png' }
     }
 }
 tasks.named('runTour') {
     dependsOn copyTourWorld
     doFirst {
-        if (!tourFile.isFile() || !new File(clientDir, 'saves/railgen-tour/level.dat').isFile())
-            throw new GradleException("No self test world or no tour at ${tourFile}; ./gradlew runSelftest makes both")
+        if (!(film ?: tourFile).isFile() || !new File(clientDir, 'saves/railgen-tour/level.dat').isFile())
+            throw new GradleException("No self test world or no tour at ${film ?: tourFile}; ./gradlew runSelftest makes both")
     }
 }
