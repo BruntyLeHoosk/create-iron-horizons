@@ -12,8 +12,8 @@ final class Cover {
 	/** What is filled in under the surface; {@code OWN} repeats the column's top block. */
 	enum Core { DIRT, SANDSTONE, RED_SANDSTONE, RUBBLE, OWN }
 
-	/** The strip beside the ballast. */
-	enum Cess { EARTH, GRAVEL, PATH }
+	/** The strip beside the ballast: the column's own top, trodden earth, the ballast's stone or a path. */
+	enum Cess { OWN, EARTH, GRAVEL, PATH }
 
 	private static final int PATCH = 3;
 
@@ -45,15 +45,26 @@ final class Cover {
 	}
 
 	/**
-	 * The cess at a column: trodden earth with patches of gravel and of path, each a few blocks long so the strip
-	 * does not flicker; under snow no path, which cannot carry snow.
+	 * The cess at a column whose top was of kind {@code top}: its shoulder with patches of gravel and, on earth, of
+	 * path, each a few blocks long so the strip does not flicker; under snow no path, which cannot carry snow.
 	 */
-	static Cess cess(int x, int z, boolean snowy) {
+	static Cess cess(Kind top, int x, int z, boolean snowy) {
 		long h = (Math.floorDiv(x, PATCH) * 0x9E3779B97F4A7C15L) ^ (Math.floorDiv(z, PATCH) * 0xC2B2AE3D27D4EB4FL);
 		h = (h ^ (h >>> 29)) * 0xBF58476D1CE4E5B9L;
 		int roll = (int) Long.remainderUnsigned(h ^ (h >>> 32), 100);
 		if (roll < 60)
-			return Cess.EARTH;
-		return roll < 85 || snowy ? Cess.GRAVEL : Cess.PATH;
+			return shoulder(top);
+		return roll < 85 || snowy || shoulder(top) == Cess.OWN && top != Kind.TURF ? Cess.GRAVEL : Cess.PATH;
+	}
+
+	/**
+	 * The shoulder of the line takes the top of the land it runs through, grass, sand, snow or clay; on bare earth,
+	 * gravel and rock it is trodden earth.
+	 */
+	static Cess shoulder(Kind top) {
+		return switch (top) {
+		case TURF, SAND, RED_SAND, SNOW, TERRACOTTA -> Cess.OWN;
+		case EARTH, GRAVEL, ROCK -> Cess.EARTH;
+		};
 	}
 }
