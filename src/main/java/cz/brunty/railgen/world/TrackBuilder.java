@@ -235,8 +235,8 @@ final class TrackBuilder {
 				continue;
 			}
 			// taken from the plan's runs along the centre line, so every column of a cross-section agrees and each
-			// chunk decides the same as its neighbours
-			tunnel[i] = stretch[i].works == Earthworks.Works.TUNNEL;
+			// chunk decides the same as its neighbours; in front of the face of a portal the cutting runs on
+			tunnel[i] = stretch[i].works == Earthworks.Works.TUNNEL && tunnels.depth(i) >= 0;
 			bridge[i] = stretch[i].works == Earthworks.Works.BRIDGE;
 		}
 		if (unplanned)

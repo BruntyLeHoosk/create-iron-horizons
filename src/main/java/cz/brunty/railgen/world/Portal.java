@@ -1,14 +1,16 @@
 package cz.brunty.railgen.world;
 
 /**
- * The face of a tunnel mouth: a headwall over the opening between two pilasters, and wing walls that step down into
- * the sides of the cutting. It is the outermost slice of columns of the tunnel, taken from where the plan lets the
- * tunnel begin, so a mouth on a chunk border is built whole from both sides.
+ * The face of a tunnel mouth: a ring of the accent round the vaulted opening with a keystone over its crown, a
+ * headwall over it with a course of the accent under its coping, between two pilasters, and wing walls that step down into the sides of the cutting. The face is a
+ * flat wall along a block axis, square to the track on an axis and skewed on a diagonal or a curve, set just inside
+ * where the plan lets the tunnel begin; the columns of the tunnel in front of it are open cutting. It is taken from
+ * the plan alone, so a mouth on a chunk border is built whole from both sides.
  */
 final class Portal {
 
 	/** The highest row of the headwall above the bottom of the track; a coping of slabs lies on it. */
-	static final int HEAD = 9;
+	static final int HEAD = Tunnels.ROOF + 2;
 	/** The pilasters beside the opening reach this far from the centre line. */
 	static final double PILASTER = 5.5;
 	/** The wing walls end here. */
@@ -16,12 +18,38 @@ final class Portal {
 
 	private Portal() {}
 
+	/** Columns of a tunnel this far along the track from a mouth can lie in its face or in front of it. */
+	static final double REACH = 2 * WING;
+
 	/**
-	 * Whether an arc length lies in the face of a tunnel that runs from {@code from} to {@code to}. Columns beyond
-	 * the end of a path that ends in a tunnel lie outside the run, and so in no face.
+	 * The face of one mouth: the columns whose coordinate along x, or along z, is {@code at}. Into the tunnel that
+	 * coordinate grows by {@code inward}.
 	 */
-	static boolean face(double arc, double from, double to, double slice) {
-		return arc >= from && arc < from + slice || arc < to && arc >= to - slice;
+	record Face(boolean alongX, int at, int inward) {
+
+		/**
+		 * The face of a mouth at the point {@code mouth} of the centre line, as a path's sample gives it, of a tunnel
+		 * {@code length} long that lies ahead along the path's direction or behind it. The face runs square to the
+		 * larger part of the track's direction, as far into the tunnel as the pilasters need to stand wholly in it,
+		 * but on the centre line no further than a quarter of the tunnel, so the faces of a short one never cross.
+		 */
+		static Face of(double[] mouth, boolean ahead, double length) {
+			double tx = ahead ? mouth[4] : -mouth[4];
+			double tz = ahead ? mouth[5] : -mouth[5];
+			boolean alongX = Math.abs(tx) >= Math.abs(tz);
+			int inward = (alongX ? tx : tz) >= 0 ? 1 : -1;
+			// how far the face stands in from the mouth, along its axis, where it crosses the centre line
+			double lead = Math.min(PILASTER * Math.min(Math.abs(tx), Math.abs(tz)),
+				length / 4 * Math.max(Math.abs(tx), Math.abs(tz)));
+			double at = alongX ? mouth[0] : mouth[2];
+			return new Face(alongX, inward > 0 ? (int) Math.ceil(at + lead - 0.5) : (int) Math.floor(at - lead - 0.5),
+				inward);
+		}
+
+		/** How many columns into the tunnel the column at (x, z) lies behind the face: 0 in it, negative in front. */
+		int depth(int x, int z) {
+			return ((alongX ? x : z) - at) * inward;
+		}
 	}
 
 	/**

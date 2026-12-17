@@ -8,43 +8,66 @@ import org.junit.jupiter.api.Test;
 
 class PortalTest {
 
-	@Test
-	void columnsBeyondTheEndOfAPathThatEndsInATunnelAreInNoFace() {
-		assertFalse(Portal.face(92, 40, 90, 1));
-		assertFalse(Portal.face(90, 40, 90, 1));
-		assertFalse(Portal.face(-0.5, 0, 50, 1));
-		assertTrue(Portal.face(0.5, 0, 50, 1));
+	private static double[] mouth(double x, double z, double tx, double tz) {
+		double[] s = new double[9];
+		s[0] = x;
+		s[2] = z;
+		s[4] = tx;
+		s[5] = tz;
+		return s;
 	}
 
 	@Test
-	void theFaceIsTheOutermostSliceOfColumnsAtEachEnd() {
-		int face = 0;
-		for (int arc = 40; arc < 90; arc++)
-			if (Portal.face(arc, 40, 90, 1))
-				face++;
-		assertEquals(2, face);
-		assertTrue(Portal.face(40, 40, 90, 1) && Portal.face(89, 40, 90, 1));
-		double slice = Math.sqrt(2);
-		// on a diagonal the columns of a line along the track lie a slice apart: one of them is in each face
-		for (double phase : new double[] { 0, 0.5, 1.2 }) {
-			int first = 0;
-			int last = 0;
-			for (double arc = 40 + phase; arc < 90; arc += slice) {
-				if (Portal.face(arc, 40, 90, slice) && arc < 65)
-					first++;
-				if (Portal.face(arc, 40, 90, slice) && arc > 65)
-					last++;
+	void onAnAxisTheFaceIsTheFirstSliceOfTheTunnel() {
+		Portal.Face east = Portal.Face.of(mouth(100.5, 20.5, 1, 0), true, 50);
+		assertEquals(0, east.depth(100, 20));
+		assertEquals(-1, east.depth(99, 25), "in front of the face the cutting runs on");
+		assertEquals(1, east.depth(101, 16));
+		Portal.Face end = Portal.Face.of(mouth(100.5, 20.5, 1, 0), false, 50);
+		assertEquals(0, end.depth(100, 20), "the last slice before the end");
+		assertEquals(-1, end.depth(101, 20));
+		assertEquals(0, Portal.Face.of(mouth(100.3, 20.5, 1, 0), true, 50).depth(100, 20));
+		assertEquals(0, Portal.Face.of(mouth(20.5, -7.2, 0, -1), true, 50).depth(20, -8));
+	}
+
+	@Test
+	void onADiagonalTheFaceIsAFlatSkewWallWhosePilastersStandInTheTunnel() {
+		double half = Math.sqrt(0.5);
+		double[] at = mouth(100.5, 100.5, half, half);
+		Portal.Face face = Portal.Face.of(at, true, 80);
+		for (double w = -Portal.PILASTER; w <= Portal.PILASTER; w += 0.25) {
+			// the point of the face that lies w beside the centre line is no nearer the open line than the mouth
+			double x = at[0] - w * half;
+			double z = at[2] + w * half;
+			for (double along = -3; along < 12; along += 0.05) {
+				int cx = (int) Math.floor(x + along * half);
+				int cz = (int) Math.floor(z + along * half);
+				if (face.depth(cx, cz) == 0)
+					assertTrue(along > -1, "at " + w + " the face lies " + along + " in front of the mouth");
 			}
-			assertEquals(1, first, "from " + phase);
-			assertEquals(1, last, "from " + phase);
 		}
+		// a line of columns along the track meets the face in one column
+		for (int k = -5; k <= 5; k++) {
+			int count = 0;
+			for (int n = -20; n < 40; n++)
+				if (face.depth(100 + k + n, 100 + n) == 0)
+					count++;
+			assertEquals(1, count);
+		}
+	}
+
+	@Test
+	void theFacesOfAShortTunnelStandNoFurtherInThanAQuarterOfIt() {
+		double half = Math.sqrt(0.5);
+		Portal.Face face = Portal.Face.of(mouth(100.5, 100.5, half, half), true, 12);
+		assertTrue(face.depth(103, 103) >= 0, "three blocks in, on the centre line, lies behind the face");
 	}
 
 	@Test
 	void theHeadwallStandsOverTheGaugeOfTheTunnel() {
 		for (double d = 0; d <= Grading.CESS; d += 0.5)
 			assertEquals(Portal.HEAD, Portal.top(d));
-		assertTrue(Portal.HEAD > Grading.HEADROOM + 1, "there is masonry between the vault and the coping");
+		assertTrue(Portal.HEAD > Tunnels.ROOF + 1, "there is masonry between the keystone and the coping");
 	}
 
 	@Test
