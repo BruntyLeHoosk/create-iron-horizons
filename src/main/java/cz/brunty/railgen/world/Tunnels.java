@@ -193,17 +193,27 @@ final class Tunnels {
 				b.out.set(x, yy, z, face && ring(d, slice, row) || niche && row == NICHE_HEIGHT ? m.accent()
 					: lining(i, x, yy, z, rib));
 		}
+		// the gauge of a higher track within reach is opened over the vault, as where a line leaves a station down a
+		// ramp, and closed above
+		int top = y + ROOF;
+		for (int yy = top + 1; yy <= b.gaugeTop(i); yy++) {
+			b.out.set(x, yy, z, LineMaterials.AIR);
+			crown = top = yy;
+		}
+		if (top > y + ROOF) {
+			top++;
+			b.out.set(x, top, z, lining(i, x, top, z, rib));
+		}
 		if (d <= TrackBuilder.GAUGE)
 			gauge.add(RailChunkData.gaugeColumn(x - b.baseX, z - b.baseZ, y, crown - y));
 		if (crown == y + ROOF - 1 && d < 0.5 * slice && rib
 			&& b.clear(i, crown, crown, TrackBuilder.LANTERN))
 			b.out.set(x, crown, z, LineMaterials.LAMP);
-		int top = y + ROOF;
 		if (!face) {
 			b.clearPlants(x, top, z);
 			return;
 		}
-		int head = y + Portal.top(d);
+		int head = Math.max(y + Portal.top(d), top);
 		for (int yy = top + 1; yy <= head; yy++)
 			b.out.set(x, yy, z, yy == top + 1 && d < 0.5 * slice || yy == head ? m.accent() : b.masonry(i, x, yy, z));
 		if (d <= TrackBuilder.SIDE)
