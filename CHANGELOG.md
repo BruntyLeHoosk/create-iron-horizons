@@ -1,5 +1,12 @@
 # Create: Iron Horizons changelog
 
+## [0.4.3](https://github.com/BruntyLeHoosk/create-iron-horizons/compare/v0.4.2...v0.4.3)
+
+- Supported Biomes O' Plenty `21.1.0.14`. Its biomes get the stations and line materials of their climate from the biome tags it ships; the dozen it leaves untagged, such as lavender fields, wastelands, redwood forests and the tropics, are matched by name. Without Biomes O' Plenty nothing changes.
+- The bed, bridge decks and railings that a lake or a ruined portal of a neighbouring chunk carved away are put back when the chunk is first loaded, also under curves. This could happen in vanilla worlds too.
+- Big dripleaf, azalea bushes, bamboo and the dirt trees lay under their trunks are swept out of the space over the track.
+- Added `-Pbop` to the development runs and a list of every biome's climate to the planning survey.
+
 ## [0.4.2](https://github.com/BruntyLeHoosk/create-iron-horizons/compare/v0.4.1...v0.4.2)
 
 - Joining a new world is faster: the chunks in view arrive after about 21 seconds instead of 61. A train line's chunks are now asked for a few at a time, and the routes a line crosses are planned ahead on the planner threads instead of on Minecraft's world generation thread. Flying off right after joining no longer stalls the server for up to half a minute.

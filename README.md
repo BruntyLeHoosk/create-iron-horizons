@@ -54,6 +54,8 @@ For multiplayer, install Iron Horizons on the server. **Players with Create alon
 
 Iron Horizons runs beside **[C2ME for NeoForge](https://modrinth.com/mod/c2me-neoforge)**, which generates chunks on every processor core. It is tested with C2ME `0.4.0-alpha.0.124+1.21.1` on its default settings. On the three seeds tested the network was planned the same with it as without, so C2ME can be added to a world that already has a railway; keep a backup, as C2ME is an alpha. See [what was tested](docs/guide.md#c2me).
 
+**[Biomes O' Plenty](https://modrinth.com/mod/biomes-o-plenty)** is supported, tested with `21.1.0.14`: stations and line materials follow the climate of its biomes. It is optional; the mod runs the same without it. See [Biomes O' Plenty](docs/guide.md#biomes-o-plenty).
+
 ## Configuration
 
 Open **Mods → Create: Iron Horizons → Config** or edit `config/create_railgen-common.toml` on the host. Changes apply while the game runs.

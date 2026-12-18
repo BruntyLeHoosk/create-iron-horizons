@@ -99,6 +99,21 @@ without C2ME it fell to 17.
 C2ME is an alpha, so keep backups of a world it runs on. Its native maths module is built for Java 25 and turns
 itself off on Java 21; nothing depends on it.
 
+### Biomes O' Plenty
+
+The mod runs beside [Biomes O' Plenty](https://modrinth.com/mod/biomes-o-plenty), tested with `21.1.0.14` and
+the TerraBlender and GlitchCore it needs. Nothing of it is required: the mod picks a biome's climate from the common
+biome tags, which Biomes O' Plenty fills in, and matches the biomes it leaves untagged by name. Lavender fields,
+jacaranda glades, orchards and the mystic grove get flowery stations, wastelands badlands ones, volcanic plains and
+rocky shrubland mountain ones, the wintry origin valley snowy ones, redwood forests taiga ones, the tropics jungle ones
+and the Mediterranean forest savanna ones.
+
+Lakes, ruined portals and the dirt its redwoods lay under their trunks can reach into the line from a
+neighbouring chunk after the line was built. What they carve out of the bed, a bridge deck or a railing is put back
+and what they leave over the track is cleared when the chunk is first loaded. The self test passes on its worlds.
+Adding it to a world that already has a railway changes the biomes of new chunks, and so may change the routes planned
+there: start a new world for it.
+
 ## Trains
 
 ![Looking down the carpeted aisle of the Colossus](images/coach.webp)
