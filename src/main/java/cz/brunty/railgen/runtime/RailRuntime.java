@@ -23,6 +23,7 @@ import cz.brunty.railgen.CreateRailgen;
 import cz.brunty.railgen.plan.HubPlan;
 import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.world.Plans;
+import cz.brunty.railgen.world.StationStyles;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -35,6 +36,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -314,6 +316,8 @@ public final class RailRuntime {
 		BlockPos.MutableBlockPos above = new BlockPos.MutableBlockPos();
 		for (CompoundTag record : data.track()) {
 			BlockPos pos = BlockPos.of(record.getLong("pos"));
+			if (!missing.isEmpty() && restoreBed(level, chunk, pos.below()))
+				restored++;
 			for (int dy = 1; dy <= TRACK_CLEARANCE; dy++) {
 				BlockState state = chunk.getBlockState(above.setWithOffset(pos, 0, dy, 0));
 				if (!state.isAir() && state.getFluidState().isEmpty()) {
@@ -325,6 +329,20 @@ public final class RailRuntime {
 		if (restored > 0)
 			LOGGER.info("Put back the track of chunk {} where neighbouring features had built over it ({} blocks)",
 				chunk.getPos(), restored);
+		return true;
+	}
+
+	/**
+	 * Fills the bed under a track block that a neighbouring feature carved away, with the line's ballast there, or
+	 * tuff where the ballast would fall into the hollow below.
+	 */
+	private static boolean restoreBed(ServerLevel level, LevelChunk chunk, BlockPos bed) {
+		if (chunk.getBlockState(bed).blocksMotion())
+			return false;
+		BlockState ballast = StationStyles.Climate.of(level.getBiome(bed)).ballast();
+		if (ballast.getBlock() instanceof FallingBlock && !chunk.getBlockState(bed.below()).blocksMotion())
+			ballast = Blocks.TUFF.defaultBlockState();
+		level.setBlock(bed, ballast, LOCAL_UPDATE);
 		return true;
 	}
 
@@ -373,8 +391,8 @@ public final class RailRuntime {
 
 	/**
 	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots, cocoa pods
-	 * and the moss on them, huge mushrooms, forest rocks, ice spikes and icebergs, dripstone, and plants. Water they
-	 * stood in stays.
+	 * and the moss on them, huge mushrooms, forest rocks, ice spikes and icebergs, dripstone, and plants, those a
+	 * train would hit too: big dripleaf, azalea bushes and bamboo. Water they stood in stays.
 	 */
 	public static boolean overgrowth(BlockState state) {
 		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE) || state.is(Blocks.COCOA)
@@ -383,6 +401,8 @@ public final class RailRuntime {
 			|| state.is(Blocks.MUSHROOM_STEM) || state.is(Blocks.MOSSY_COBBLESTONE) || state.is(Blocks.PACKED_ICE)
 			|| state.is(Blocks.BLUE_ICE)
 			|| state.is(Blocks.DRIPSTONE_BLOCK) || state.is(Blocks.POINTED_DRIPSTONE)
+			|| state.is(Blocks.BIG_DRIPLEAF) || state.is(Blocks.BIG_DRIPLEAF_STEM) || state.is(Blocks.AZALEA)
+			|| state.is(Blocks.FLOWERING_AZALEA) || state.is(Blocks.BAMBOO)
 			|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir();
 	}
 
