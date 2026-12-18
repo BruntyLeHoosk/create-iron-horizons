@@ -361,7 +361,12 @@ public final class RailRuntime {
 				BlockState now = chunk.getBlockState(at.set(x, y, z));
 				BlockState mended = mend(built, now, below);
 				if (mended != null) {
-					level.setBlock(at.immutable(), mended, LOCAL_UPDATE);
+					BlockPos pos = at.immutable();
+					// a railing post put back joins the posts beside it, and they join it, once those are loaded
+					if (neighboursLoaded(level, pos))
+						level.setBlock(pos, Block.updateFromNeighbourShapes(mended, level, pos), Block.UPDATE_CLIENTS);
+					else
+						level.setBlock(pos, mended, LOCAL_UPDATE);
 					restored++;
 				}
 				below = mended != null ? mended : now;
@@ -370,6 +375,13 @@ public final class RailRuntime {
 		if (restored > 0)
 			LOGGER.info("Put back the works of chunk {} where a neighbouring chunk had carved them away ({} blocks)",
 				chunk.getPos(), restored);
+	}
+
+	private static boolean neighboursLoaded(ServerLevel level, BlockPos pos) {
+		for (Direction direction : Direction.Plane.HORIZONTAL)
+			if (!level.hasChunkAt(pos.relative(direction)))
+				return false;
+		return true;
 	}
 
 	/**
@@ -431,8 +443,9 @@ public final class RailRuntime {
 
 	/**
 	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots, cocoa pods
-	 * and the moss on them, huge mushrooms, forest rocks, ice spikes and icebergs, dripstone, and plants, those a
-	 * train would hit too: big dripleaf, azalea bushes and bamboo. Water they stood in stays.
+	 * and the moss on them, the dirt that trees lay under their trunks, huge mushrooms, forest rocks, ice spikes and
+	 * icebergs, dripstone, and plants, those a train would hit too: big dripleaf, azalea bushes and bamboo. Water they
+	 * stood in stays.
 	 */
 	public static boolean overgrowth(BlockState state) {
 		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE) || state.is(Blocks.COCOA)
@@ -442,7 +455,8 @@ public final class RailRuntime {
 			|| state.is(Blocks.BLUE_ICE)
 			|| state.is(Blocks.DRIPSTONE_BLOCK) || state.is(Blocks.POINTED_DRIPSTONE)
 			|| state.is(Blocks.BIG_DRIPLEAF) || state.is(Blocks.BIG_DRIPLEAF_STEM) || state.is(Blocks.AZALEA)
-			|| state.is(Blocks.FLOWERING_AZALEA) || state.is(Blocks.BAMBOO)
+			|| state.is(Blocks.FLOWERING_AZALEA) || state.is(Blocks.BAMBOO) || state.is(Blocks.DIRT)
+			|| state.is(Blocks.ROOTED_DIRT) || state.is(Blocks.COARSE_DIRT)
 			|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir();
 	}
 
