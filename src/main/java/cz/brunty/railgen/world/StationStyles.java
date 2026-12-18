@@ -98,11 +98,11 @@ public final class StationStyles {
 	}
 
 	/** What a biome asks of a station, in the order the rules are tried. */
-	enum Climate {
+	public enum Climate {
 		MUSHROOM, BADLANDS, DESERT, SNOWY, SAVANNA, JUNGLE, SWAMP, CHERRY, MEADOW, SPOOKY, BEACH, TAIGA, MOUNTAIN, FLORAL,
 		BIRCH, TEMPERATE;
 
-		static Climate of(Holder<Biome> biome) {
+		public static Climate of(Holder<Biome> biome) {
 			if (biome.is(Tags.Biomes.IS_MUSHROOM))
 				return MUSHROOM;
 			if (biome.is(Tags.Biomes.IS_BADLANDS))
@@ -134,8 +134,31 @@ public final class StationStyles {
 				return FLORAL;
 			if (biome.is(Tags.Biomes.IS_BIRCH_FOREST))
 				return BIRCH;
-			return TEMPERATE;
+			return biome.unwrapKey().map(key -> UNTAGGED.get(key.location().toString())).orElse(TEMPERATE);
 		}
+
+		/** The ballast of a line's bed in this climate. */
+		public BlockState ballast() {
+			return Tones.ballast(this) == Tones.Ballast.TUFF ? LineMaterials.TUFF : LineMaterials.BALLAST;
+		}
+
+		/**
+		 * Biomes of other mods that carry none of the tags above but plainly ask for a climate of their own, by id. A
+		 * biome that is not in the game is never asked for, so none of these mods is needed.
+		 */
+		private static final Map<String, Climate> UNTAGGED = Map.ofEntries(
+			Map.entry("biomesoplenty:lavender_field", FLORAL),
+			Map.entry("biomesoplenty:jacaranda_glade", FLORAL),
+			Map.entry("biomesoplenty:orchard", FLORAL),
+			Map.entry("biomesoplenty:mystic_grove", FLORAL),
+			Map.entry("biomesoplenty:wasteland", BADLANDS),
+			Map.entry("biomesoplenty:wasteland_steppe", BADLANDS),
+			Map.entry("biomesoplenty:volcanic_plains", MOUNTAIN),
+			Map.entry("biomesoplenty:rocky_shrubland", MOUNTAIN),
+			Map.entry("biomesoplenty:wintry_origin_valley", SNOWY),
+			Map.entry("biomesoplenty:redwood_forest", TAIGA),
+			Map.entry("biomesoplenty:tropics", JUNGLE),
+			Map.entry("biomesoplenty:mediterranean_forest", SAVANNA));
 	}
 
 	/**

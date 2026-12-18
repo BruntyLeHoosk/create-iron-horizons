@@ -5,6 +5,7 @@ import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.nio.ByteBuffer;
@@ -14,6 +15,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,7 +46,9 @@ import cz.brunty.railgen.plan.Route;
 import cz.brunty.railgen.plan.RouteSummary;
 import cz.brunty.railgen.plan.Terrain;
 import cz.brunty.railgen.world.McTerrain;
+import cz.brunty.railgen.world.StationStyles;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 
 /**
@@ -110,6 +114,7 @@ public final class Survey {
 		if (versions.isEmpty())
 			versions.addAll(PlanRules.all());
 		Path dir = level.getServer().getServerDirectory().resolve("railgen-selftest");
+		writeClimates(level, dir.resolve("climates.txt"));
 		Thread thread = new Thread(() -> {
 			AtomicInteger count = new AtomicInteger();
 			ExecutorService pool = Executors.newFixedThreadPool(threads, task -> {
@@ -391,6 +396,20 @@ public final class Survey {
 		if (sum[4] > 0)
 			throw new IllegalStateException(sum[4] + " columns have other heights when asked for both at once");
 		return nodes;
+	}
+
+	/** Which climate the stations and the line take in every biome the game knows, to check those of other mods. */
+	private static void writeClimates(ServerLevel level, Path file) {
+		List<String> lines = new ArrayList<>();
+		level.registryAccess().registryOrThrow(Registries.BIOME).holders()
+			.sorted(Comparator.comparing(holder -> holder.key().location().toString()))
+			.forEach(holder -> lines.add(holder.key().location() + " " + StationStyles.Climate.of(holder)));
+		try {
+			Files.createDirectories(file.getParent());
+			Files.write(file, lines);
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
 	}
 
 	/**
