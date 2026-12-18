@@ -149,6 +149,8 @@ neoForge {
 // -Pc2me puts C2ME into the game of every run, to try the mod beside it. It is no dependency of the mod: it is in
 // neither the jar nor the mod's metadata, and the unit tests run without it.
 var c2me = project.hasProperty('c2me')
+// -Pbop does the same with Biomes O' Plenty and the two mods it needs
+var bop = project.hasProperty('bop')
 configurations {
     localRuntime
     runtimeClasspath.extendsFrom localRuntime
@@ -169,7 +171,7 @@ repositories {
         forRepository { maven { url = 'https://maven.ithundxr.dev/snapshots' } }
         filter { includeGroup 'com.tterrag.registrate' }
     }
-    if (c2me)
+    if (c2me || bop)
         exclusiveContent {
             forRepository { maven { url = 'https://api.modrinth.com/maven' } }
             filter { includeGroup 'maven.modrinth' }
@@ -184,6 +186,11 @@ dependencies {
     runtimeOnly("dev.engine-room.flywheel:flywheel-neoforge-${minecraft_version}:${flywheel_version}")
     if (c2me)
         localRuntime("maven.modrinth:c2me-neoforge:${c2me_version}")
+    if (bop) {
+        localRuntime("maven.modrinth:biomes-o-plenty:${bop_version}")
+        localRuntime("maven.modrinth:terrablender:${terrablender_version}")
+        localRuntime("maven.modrinth:glitchcore:${glitchcore_version}")
+    }
 
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
