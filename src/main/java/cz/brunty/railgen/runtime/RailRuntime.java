@@ -23,7 +23,6 @@ import cz.brunty.railgen.CreateRailgen;
 import cz.brunty.railgen.plan.HubPlan;
 import cz.brunty.railgen.plan.NetworkPlan;
 import cz.brunty.railgen.world.Plans;
-import cz.brunty.railgen.world.StationStyles;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -36,7 +35,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -234,6 +233,12 @@ public final class RailRuntime {
 		RailChunkData data = chunk.getExistingDataOrNull(CreateRailgen.RAIL_CHUNK);
 		if (data == null)
 			return;
+		if (data.onlyWorks()) {
+			restoreWorks(level, chunk, data);
+			chunk.removeData(CreateRailgen.RAIL_CHUNK);
+			chunk.setUnsaved(true);
+			return;
+		}
 		GraphedChunks graphed = GraphedChunks.of(level);
 		if (graphMaybeLost && data.propagated() && !data.starts().isEmpty() && !graphed.contains(pos.toLong())) {
 			graphMaybeLost = false;
@@ -256,6 +261,7 @@ public final class RailRuntime {
 					waiting.add(pos.toLong());
 					return;
 				}
+				restoreWorks(level, chunk, data);
 				sweepGauge(level, chunk, data);
 			}
 			PropagationGuard.run(level, () -> {
@@ -316,8 +322,6 @@ public final class RailRuntime {
 		BlockPos.MutableBlockPos above = new BlockPos.MutableBlockPos();
 		for (CompoundTag record : data.track()) {
 			BlockPos pos = BlockPos.of(record.getLong("pos"));
-			if (!missing.isEmpty() && restoreBed(level, chunk, pos.below()))
-				restored++;
 			for (int dy = 1; dy <= TRACK_CLEARANCE; dy++) {
 				BlockState state = chunk.getBlockState(above.setWithOffset(pos, 0, dy, 0));
 				if (!state.isAir() && state.getFluidState().isEmpty()) {
@@ -333,17 +337,53 @@ public final class RailRuntime {
 	}
 
 	/**
-	 * Fills the bed under a track block that a neighbouring feature carved away, with the line's ballast there, or
-	 * tuff where the ballast would fall into the hollow below.
+	 * A neighbouring chunk can also carve away what this chunk built: with a lake, or with the hollow around a
+	 * ruined portal, which is built whole from the chunk of its middle. What the generator built in the columns of
+	 * the formation and is gone is put back, the blocks of a column from the bottom up, so that the bed lies under the
+	 * track again and a bridge has its deck and its railing. Like the track, this is done before the chunk first
+	 * joins the graph.
 	 */
-	private static boolean restoreBed(ServerLevel level, LevelChunk chunk, BlockPos bed) {
-		if (chunk.getBlockState(bed).blocksMotion())
-			return false;
-		BlockState ballast = StationStyles.Climate.of(level.getBiome(bed)).ballast();
-		if (ballast.getBlock() instanceof FallingBlock && !chunk.getBlockState(bed.below()).blocksMotion())
-			ballast = Blocks.TUFF.defaultBlockState();
-		level.setBlock(bed, ballast, LOCAL_UPDATE);
-		return true;
+	private static void restoreWorks(ServerLevel level, LevelChunk chunk, RailChunkData data) {
+		RailChunkData.Works works = data.works();
+		List<BlockState> states = works.blockStates();
+		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+		int restored = 0;
+		for (long run : works.runs()) {
+			BlockState built = states.get(RailChunkData.runState(run));
+			// a block of a mod that is gone
+			if (built.isAir())
+				continue;
+			int x = chunk.getPos().getMinBlockX() + RailChunkData.runX(run);
+			int z = chunk.getPos().getMinBlockZ() + RailChunkData.runZ(run);
+			int bottom = RailChunkData.runY(run);
+			BlockState below = chunk.getBlockState(at.set(x, bottom - 1, z));
+			for (int y = bottom; y < bottom + RailChunkData.runLength(run); y++) {
+				BlockState now = chunk.getBlockState(at.set(x, y, z));
+				BlockState mended = mend(built, now, below);
+				if (mended != null) {
+					level.setBlock(at.immutable(), mended, LOCAL_UPDATE);
+					restored++;
+				}
+				below = mended != null ? mended : now;
+			}
+		}
+		if (restored > 0)
+			LOGGER.info("Put back the works of chunk {} where a neighbouring chunk had carved them away ({} blocks)",
+				chunk.getPos(), restored);
+	}
+
+	/**
+	 * What to put in the place of a block the generator built, where {@code now} stands on {@code below}, or null to
+	 * leave it: a block that no longer blocks motion was carved away and is put back, while whatever solid stands in
+	 * its place stays, be it an ore or the netherrack around a ruined portal. Gravel and sand that would fall into a
+	 * hollow carved under them, put back or still there, give way to tuff: the generator's record holds none that it
+	 * laid over a hollow itself.
+	 */
+	public static BlockState mend(BlockState built, BlockState now, BlockState below) {
+		boolean falls = built.getBlock() instanceof Fallable && !below.blocksMotion();
+		if (now.blocksMotion() && !(falls && now == built))
+			return null;
+		return falls ? Blocks.TUFF.defaultBlockState() : built;
 	}
 
 	private static BlockState stateOf(CompoundTag record) {

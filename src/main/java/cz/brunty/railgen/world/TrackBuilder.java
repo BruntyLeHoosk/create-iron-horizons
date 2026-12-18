@@ -269,8 +269,10 @@ final class TrackBuilder {
 
 	private void column(int i, List<Integer> gauge) {
 		if (dist[i] == FAR || tunnel[i]) {
-			if (tunnel[i])
+			if (tunnel[i]) {
+				out.formation(x(i), z(i));
 				tunnels.column(i, gauge);
+			}
 			// beside an opened column, what lies over a tunnel or beyond the earthworks must not pour into it
 			if (sealLevel(i) != Integer.MAX_VALUE) {
 				int x = x(i);
@@ -280,9 +282,12 @@ final class TrackBuilder {
 			return;
 		}
 		survey(i);
-		if (dist[i] > (bridge[i] || spanned(i) ? Grading.deckEdge(slice[i]) : SIDE))
+		if (dist[i] > (bridge[i] || spanned(i) ? Grading.deckEdge(slice[i]) : SIDE)) {
 			slope(i);
-		else if (bridge[i])
+			return;
+		}
+		out.formation(x(i), z(i));
+		if (bridge[i])
 			bridgeColumn(i, gauge);
 		else
 			groundColumn(i, gauge);

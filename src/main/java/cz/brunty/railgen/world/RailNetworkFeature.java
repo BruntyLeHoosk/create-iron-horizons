@@ -75,13 +75,6 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 				for (HubPlan.StationSpot spot : station.bothWays())
 					if (out.contains(spot.x(), spot.z()))
 						stations.add(new RailChunkData.Station(Structures.pos(spot).asLong(), spot.name()));
-		// a chunk that a curve only passes over has no track block, but its gauge is swept of late leaves all the same
-		if (out.placedTrack() || !stations.isEmpty() || !graph.gauge().isEmpty()) {
-			List<Long> starts = graph.starts().stream().map(BlockPos::asLong).distinct().toList();
-			level.getChunk(chunk.x, chunk.z).setData(CreateRailgen.RAIL_CHUNK, new RailChunkData(starts, false,
-				graph.gauge(), stations, graph.track()));
-		}
-
 		// buildings are decoration; a failure there must not cost the track its connection to Create's graph
 		try {
 			Structures structures = new Structures(out, server.getSeed(), biomes, paths);
@@ -105,6 +98,15 @@ public final class RailNetworkFeature extends Feature<NoneFeatureConfiguration> 
 			}
 		} catch (RuntimeException e) {
 			LOGGER.error("Failed to build the railway buildings in chunk {}", chunk, e);
+		}
+
+		// a chunk that a curve only passes over has no track block, but its gauge is swept of late leaves all the same,
+		// and one that holds only a cess or a railing beside the gauge has it put back where it was carved away
+		RailChunkData.Works works = out.works();
+		if (out.placedTrack() || !stations.isEmpty() || !graph.gauge().isEmpty() || !works.runs().isEmpty()) {
+			List<Long> starts = graph.starts().stream().map(BlockPos::asLong).distinct().toList();
+			level.getChunk(chunk.x, chunk.z).setData(CreateRailgen.RAIL_CHUNK, new RailChunkData(starts, false,
+				graph.gauge(), stations, graph.track(), works));
 		}
 		return true;
 	}

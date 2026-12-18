@@ -1,5 +1,8 @@
 package cz.brunty.railgen.world;
 
+import cz.brunty.railgen.runtime.RailChunkData;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.tags.BlockTags;
@@ -21,6 +24,10 @@ final class ChunkWriter {
 	final int maxY;
 	private final ChunkAccess own;
 	private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+	/** What stands where this writer set a block, for {@link #works}, by {@link RailChunkData#cell}. */
+	private final Int2ObjectMap<BlockState> built = new Int2ObjectOpenHashMap<>();
+	/** The columns whose blocks {@link #works} keeps, by local x and z. */
+	private final boolean[] formation = new boolean[256];
 	private boolean placedTrack;
 
 	ChunkWriter(WorldGenLevel level, ChunkPos chunk) {
@@ -61,6 +68,43 @@ final class ChunkWriter {
 		if (!contains(x, y, z))
 			return;
 		level.setBlock(cursor.set(x, y, z), state, Block.UPDATE_CLIENTS);
+		int cell = RailChunkData.cell(x & 15, z & 15, y);
+		if (state.blocksMotion() && !state.hasBlockEntity())
+			built.put(cell, state);
+		else
+			built.remove(cell);
+	}
+
+	/**
+	 * Marks a column of this chunk as one of the formation: of the bed with its cess, of a bridge's deck with its
+	 * railing, or of a tunnel. What is built there is kept for {@link #works}.
+	 */
+	void formation(int x, int z) {
+		if (contains(x, z))
+			formation[(x & 15) | (z & 15) << 4] = true;
+	}
+
+	/**
+	 * Every block this writer built in the columns of the formation that blocks motion and has no block entity, as
+	 * {@link RailChunkData#works} keeps them. Gravel and sand it laid over a hollow are left out: they hang there by
+	 * no doing of a neighbouring chunk.
+	 */
+	RailChunkData.Works works() {
+		Int2ObjectMap<BlockState> kept = new Int2ObjectOpenHashMap<>();
+		for (Int2ObjectMap.Entry<BlockState> block : built.int2ObjectEntrySet()) {
+			int cell = block.getIntKey();
+			int localX = RailChunkData.cellX(cell);
+			int localZ = RailChunkData.cellZ(cell);
+			if (formation[localX | localZ << 4] && rests(block.getValue(), get(chunk.getMinBlockX() + localX,
+				RailChunkData.cellY(cell) - 1, chunk.getMinBlockZ() + localZ)))
+				kept.put(cell, block.getValue());
+		}
+		return RailChunkData.Works.of(kept);
+	}
+
+	/** Whether a block stays where it was built on {@code below}: all but gravel and sand over a hollow. */
+	static boolean rests(BlockState built, BlockState below) {
+		return !(built.getBlock() instanceof Fallable) || below.blocksMotion();
 	}
 
 	/** Places a block whose shape depends on its neighbours (bars, walls, fences, girders); fixed when the chunk loads. */
