@@ -38,7 +38,9 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CrossCollisionBlock;
 import net.minecraft.world.level.block.Fallable;
+import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -300,7 +302,8 @@ public final class RailRuntime {
 	 * the track is cleared. Nothing of the network's own stands within the clearance right above a track block.
 	 *
 	 * <p>Placing track makes Create look at the blocks beside it for girders, so a track block is put back only once
-	 * the chunks beside it are loaded; until then nothing is changed and false is returned.
+	 * the chunks beside it are loaded; until then nothing is changed and false is returned. False is returned too while
+	 * a block with a block entity above the track waits for the chunks it has the level look into.
 	 */
 	private static boolean restoreTrack(ServerLevel level, LevelChunk chunk, RailChunkData data) {
 		List<CompoundTag> missing = new ArrayList<>();
@@ -331,21 +334,26 @@ public final class RailRuntime {
 			}
 			restored++;
 		}
+		boolean cleared = true;
 		BlockPos.MutableBlockPos above = new BlockPos.MutableBlockPos();
 		for (CompoundTag record : data.track()) {
 			BlockPos pos = BlockPos.of(record.getLong("pos"));
 			for (int dy = 1; dy <= TRACK_CLEARANCE; dy++) {
 				BlockState state = chunk.getBlockState(above.setWithOffset(pos, 0, dy, 0));
-				if (!state.isAir() && state.getFluidState().isEmpty()) {
-					level.setBlock(above, Blocks.AIR.defaultBlockState(), LOCAL_UPDATE);
-					restored++;
+				if (state.isAir() || !state.getFluidState().isEmpty())
+					continue;
+				if (!entityRemovable(level, state, pos.getX(), pos.getZ())) {
+					cleared = false;
+					continue;
 				}
+				level.setBlock(above, Blocks.AIR.defaultBlockState(), LOCAL_UPDATE);
+				restored++;
 			}
 		}
 		if (restored > 0)
 			LOGGER.info("Put back the track of chunk {} where neighbouring features had built over it ({} blocks)",
 				chunk.getPos(), restored);
-		return true;
+		return cleared;
 	}
 
 	/**
@@ -375,10 +383,12 @@ public final class RailRuntime {
 				if (mended != null) {
 					BlockPos pos = at.immutable();
 					// a railing post put back joins the posts beside it, and they join it, once those are loaded
-					if (neighboursLoaded(level, pos))
+					if (!besideLoaded(level, pos))
+						level.setBlock(pos, mended, LOCAL_UPDATE);
+					else if (supportsLoaded(level, x, z))
 						level.setBlock(pos, Block.updateFromNeighbourShapes(mended, level, pos), Block.UPDATE_CLIENTS);
 					else
-						level.setBlock(pos, mended, LOCAL_UPDATE);
+						joinQuietly(level, pos, Block.updateFromNeighbourShapes(mended, level, pos));
 					restored++;
 				}
 				below = mended != null ? mended : now;
@@ -389,11 +399,28 @@ public final class RailRuntime {
 				chunk.getPos(), restored);
 	}
 
-	private static boolean neighboursLoaded(ServerLevel level, BlockPos pos) {
+	private static boolean besideLoaded(ServerLevel level, BlockPos pos) {
 		for (Direction direction : Direction.Plane.HORIZONTAL)
 			if (!level.hasChunkAt(pos.relative(direction)))
 				return false;
-		return supportsLoaded(level, pos.getX(), pos.getZ());
+		return true;
+	}
+
+	/**
+	 * Puts a block back where telling the blocks beside it could set TerraFirmaCraft's ground sliding: only the walls,
+	 * fences and bars beside it are told, which join it.
+	 */
+	private static void joinQuietly(ServerLevel level, BlockPos pos, BlockState state) {
+		level.setBlock(pos, state, LOCAL_UPDATE);
+		for (Direction direction : Direction.Plane.HORIZONTAL) {
+			BlockPos beside = pos.relative(direction);
+			BlockState was = level.getBlockState(beside);
+			if (!(was.getBlock() instanceof WallBlock) && !(was.getBlock() instanceof CrossCollisionBlock))
+				continue;
+			BlockState joined = was.updateShape(direction.getOpposite(), state, level, beside, pos);
+			if (joined != was)
+				level.setBlock(beside, joined, LOCAL_UPDATE);
+		}
 	}
 
 	/**
@@ -406,6 +433,21 @@ public final class RailRuntime {
 		if (!ModList.get().isLoaded("tfc"))
 			return true;
 		return loadedWithin(level, x, z, 2 + SUPPORT_RANGE);
+	}
+
+	/**
+	 * Whether a block of this column can go without the level waiting for a chunk. A block entity that goes has the
+	 * level look at the blocks beside its block and one beyond, as a comparator may read it; the chunks there that
+	 * are not loaded are asked for, so that it can go soon.
+	 */
+	private static boolean entityRemovable(ServerLevel level, BlockState state, int x, int z) {
+		if (!state.hasBlockEntity() || loadedWithin(level, x, z, 2))
+			return true;
+		for (int cx = (x - 2) >> 4; cx <= (x + 2) >> 4; cx++)
+			for (int cz = (z - 2) >> 4; cz <= (z + 2) >> 4; cz++)
+				if (level.getChunkSource().getChunkNow(cx, cz) == null)
+					PropagationGuard.ask(level, ChunkPos.asLong(cx, cz));
+		return false;
 	}
 
 	private static boolean loadedWithin(ServerLevel level, int x, int z, int reach) {
@@ -439,9 +481,9 @@ public final class RailRuntime {
 	 * decorations can reach into the cleared gauge; by the time a chunk is loaded all of them are done, so what they
 	 * put there is cleared once more. This happens before the track first joins the graph, so nobody has built there.
 	 *
-	 * <p>A block entity that goes has the level look at the blocks beside its block and one beyond, as a comparator
-	 * may read it, so a block with one is cleared only once the chunks there are loaded; until then it stays and false
-	 * is returned. None of the game's own blocks cleared here has one; TerraFirmaCraft's berry bushes have.
+	 * <p>A block with a block entity is cleared only once the chunks it has the level look into are loaded; until then
+	 * it stays and false is returned. None of the game's own blocks cleared here has one; TerraFirmaCraft's berry
+	 * bushes have.
 	 */
 	private static boolean sweepGauge(ServerLevel level, LevelChunk chunk, RailChunkData data) {
 		boolean swept = true;
@@ -455,7 +497,7 @@ public final class RailRuntime {
 				BlockState state = chunk.getBlockState(at.set(x, yy, z));
 				if (!overgrowth(state))
 					continue;
-				if (state.hasBlockEntity() && !loadedWithin(level, x, z, 2)) {
+				if (!entityRemovable(level, state, x, z)) {
 					swept = false;
 					continue;
 				}
