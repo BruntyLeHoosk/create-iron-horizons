@@ -114,6 +114,28 @@ and what they leave over the track is cleared when the chunk is first loaded. Th
 Adding it to a world that already has a railway changes the biomes of new chunks, and so may change the routes planned
 there: start a new world for it.
 
+### TerraFirmaCraft
+
+The railway is planned, built and run in a world of [TerraFirmaCraft](https://modrinth.com/mod/terrafirmacraft),
+tested with `4.2.16`, which needs NeoForge 21.1.234 or newer. Nothing of it is required. This is a first step: the
+track, bridges, tunnels, stations and trains work, but everything is built of vanilla blocks, the cess and station
+yards are vanilla dirt, gravel and grass, every station has the temperate style, and the loot in stations is not
+adapted to TerraFirmaCraft's progression. Create's own recipes in a TerraFirmaCraft world are a matter for the pack.
+
+The planner reads the height TerraFirmaCraft's generator shapes its terrain around and takes water to stand at sea
+level, where its seas, lakes and rivers are. It cannot see what the generator hollows out below that height: a cave
+mouth, a sinkhole, or the water its aquifers leave in one above sea level, so a line may now and then cross such a
+hollow on its bed.
+
+Plants, bushes, loose rocks, twigs and boulders that reach into the space over the track from a neighbouring chunk are
+cleared when the chunk is first loaded. TerraFirmaCraft lets gravel, dirt, sand and cobblestone slide; so that the
+ballast stays on the bed where the track climbs, an andesite slab holds the block beside it against a landslide in a
+world with TerraFirmaCraft, anywhere in that world. Its soil at the top of a cutting can still slide onto the slope
+beside the track when something stirs it.
+
+The self test passes in its worlds on three seeds and the train test passes. Long play in such a world, with its
+collapses, snow and ice, has not been tested.
+
 ## Trains
 
 ![Looking down the carpeted aisle of the Colossus](images/coach.webp)

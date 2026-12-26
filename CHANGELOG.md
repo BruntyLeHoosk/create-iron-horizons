@@ -1,5 +1,14 @@
 # Create: Iron Horizons changelog
 
+## [0.4.4](https://github.com/BruntyLeHoosk/create-iron-horizons/compare/v0.4.3...v0.4.4)
+
+- Works in TerraFirmaCraft `4.2.16` worlds: the planner reads TerraFirmaCraft's terrain and its seas, lakes and rivers, and the railway is built there and run by trains. Stations, bridges and earthworks still use vanilla blocks, and every station has the temperate style. Without TerraFirmaCraft nothing changes.
+- TerraFirmaCraft's plants, bushes, loose rocks, twigs and boulders are cleared from the space over the track.
+- The track bed no longer slides away under TerraFirmaCraft's landslide rules, and the server no longer freezes for seconds while the line loads in a TerraFirmaCraft world. With TerraFirmaCraft installed, an andesite slab holds the block beside it against a landslide, as the bed has one at each step of a climb.
+- Bridge girders standing in another mod's water hold water instead of leaving a dry gap.
+- A block with a block entity that a neighbouring chunk left over the track is cleared only once the chunks around it are loaded, so the server no longer waits for one of them.
+- Added `-Ptfc` to the development runs.
+
 ## [0.4.3](https://github.com/BruntyLeHoosk/create-iron-horizons/compare/v0.4.2...v0.4.3)
 
 - Supported Biomes O' Plenty `21.1.0.14`. Its biomes get the stations and line materials of their climate from the biome tags it ships; the dozen it leaves untagged, such as lavender fields, wastelands, redwood forests and the tropics, are matched by name. Without Biomes O' Plenty nothing changes.

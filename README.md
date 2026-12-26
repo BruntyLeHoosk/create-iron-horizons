@@ -56,6 +56,8 @@ Iron Horizons runs beside **[C2ME for NeoForge](https://modrinth.com/mod/c2me-ne
 
 **[Biomes O' Plenty](https://modrinth.com/mod/biomes-o-plenty)** is supported, tested with `21.1.0.14`: stations and line materials follow the climate of its biomes. It is optional; the mod runs the same without it. See [Biomes O' Plenty](docs/guide.md#biomes-o-plenty).
 
+**[TerraFirmaCraft](https://modrinth.com/mod/terrafirmacraft)** worlds get a working railway, tested with `4.2.16`: the network is planned on its terrain, built and run by trains. The buildings are still made of vanilla blocks, not of TerraFirmaCraft's rock and wood. See [TerraFirmaCraft](docs/guide.md#terrafirmacraft).
+
 ## Configuration
 
 Open **Mods → Create: Iron Horizons → Config** or edit `config/create_railgen-common.toml` on the host. Changes apply while the game runs.
