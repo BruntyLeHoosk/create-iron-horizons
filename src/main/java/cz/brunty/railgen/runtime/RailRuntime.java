@@ -27,12 +27,15 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Fallable;
@@ -72,7 +75,10 @@ public final class RailRuntime {
 	/** Chunks whose stations are looked up in the plan, as their data does not list them all; once per run. */
 	private static final Set<Long> lookedUp = new HashSet<>();
 	private static final Map<Long, CompletableFuture<List<RailChunkData.Station>>> lookups = new HashMap<>();
-	/** Chunks that must put track back beside a neighbour that is not loaded yet; they are tried again now and then. */
+	/**
+	 * Chunks that must put track back, or clear a block entity out of the gauge, beside a neighbour that is not loaded
+	 * yet; they are tried again now and then.
+	 */
 	private static final Set<Long> waiting = new HashSet<>();
 	/** Chunks whose track waits for the chunks on the graph beside it, which were asked for; tried again with those. */
 	private static final Set<Long> asked = new HashSet<>();
@@ -262,7 +268,10 @@ public final class RailRuntime {
 					return;
 				}
 				restoreWorks(level, chunk, data);
-				sweepGauge(level, chunk, data);
+				if (!sweepGauge(level, chunk, data)) {
+					waiting.add(pos.toLong());
+					return;
+				}
 			}
 			PropagationGuard.run(level, () -> {
 				for (long start : data.starts())
@@ -384,6 +393,14 @@ public final class RailRuntime {
 		return true;
 	}
 
+	private static boolean loadedWithin(ServerLevel level, int x, int z, int reach) {
+		for (int cx = (x - reach) >> 4; cx <= (x + reach) >> 4; cx++)
+			for (int cz = (z - reach) >> 4; cz <= (z + reach) >> 4; cz++)
+				if (level.getChunkSource().getChunkNow(cx, cz) == null)
+					return false;
+		return true;
+	}
+
 	/**
 	 * What to put in the place of a block the generator built, where {@code now} stands on {@code below}, or null to
 	 * leave it: a block that no longer blocks motion was carved away and is put back, while whatever solid stands in
@@ -406,22 +423,36 @@ public final class RailRuntime {
 	 * Neighbouring chunks finish their own features after this chunk built its track, and their trees and cave
 	 * decorations can reach into the cleared gauge; by the time a chunk is loaded all of them are done, so what they
 	 * put there is cleared once more. This happens before the track first joins the graph, so nobody has built there.
+	 *
+	 * <p>A block entity that goes has the level look at the blocks beside its block and one beyond, as a comparator
+	 * may read it, so a block with one is cleared only once the chunks there are loaded; until then it stays and false
+	 * is returned. None of the game's own blocks cleared here has one; TerraFirmaCraft's berry bushes have.
 	 */
-	private static void sweepGauge(ServerLevel level, LevelChunk chunk, RailChunkData data) {
+	private static boolean sweepGauge(ServerLevel level, LevelChunk chunk, RailChunkData data) {
+		boolean swept = true;
 		BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
 		for (int column : data.gauge()) {
 			int x = chunk.getPos().getMinBlockX() + RailChunkData.gaugeX(column);
 			int z = chunk.getPos().getMinBlockZ() + RailChunkData.gaugeZ(column);
 			int y = RailChunkData.gaugeY(column);
-			for (int yy = y; yy <= y + RailChunkData.gaugeHeight(column); yy++) {
+			int top = y + RailChunkData.gaugeHeight(column);
+			for (int yy = y; yy <= top; yy++) {
 				BlockState state = chunk.getBlockState(at.set(x, yy, z));
 				if (!overgrowth(state))
 					continue;
+				if (state.hasBlockEntity() && !loadedWithin(level, x, z, 2)) {
+					swept = false;
+					continue;
+				}
 				level.setBlock(at, state.getFluidState().createLegacyBlock(), LOCAL_UPDATE);
 				if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS))
 					wakeLeaves(level, at.immutable());
 			}
+			// the rest of a boulder cut off there, which would come down on the track when something stirs it
+			for (int yy = top + 1; chunk.getBlockState(at.set(x, yy, z)).is(LOOSE); yy++)
+				level.setBlock(at, Blocks.AIR.defaultBlockState(), LOCAL_UPDATE);
 		}
+		return swept;
 	}
 
 	/**
@@ -442,10 +473,20 @@ public final class RailRuntime {
 	}
 
 	/**
+	 * What the features of other mods leave in the gauge from a neighbouring chunk, which is none of the works' own
+	 * blocks: of TerraFirmaCraft its plants, bushes and stunted trees, what lies loose on its ground, the rock and
+	 * the cobble of its boulders and sea stacks, and the spikes of its caves.
+	 */
+	private static final TagKey<Block> OVERGROWTH = TagKey.create(Registries.BLOCK, CreateRailgen.id("overgrowth"));
+	/** TerraFirmaCraft's ground that slides and falls once it is told of a change beside it. */
+	private static final TagKey<Block> LOOSE = TagKey.create(Registries.BLOCK,
+		ResourceLocation.fromNamespaceAndPath("tfc", "can_landslide"));
+
+	/**
 	 * Whether a block in the gauge grew there from a neighbouring chunk: trees with their mangrove roots, cocoa pods
 	 * and the moss on them, the dirt that trees lay under their trunks, huge mushrooms, forest rocks, ice spikes and
-	 * icebergs, dripstone, and plants, those a train would hit too: big dripleaf, azalea bushes and bamboo. Water they
-	 * stood in stays.
+	 * icebergs, dripstone, and plants, those a train would hit too: big dripleaf, azalea bushes and bamboo; and what
+	 * the like of other mods is. Water they stood in stays.
 	 */
 	public static boolean overgrowth(BlockState state) {
 		return state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS) || state.is(Blocks.VINE) || state.is(Blocks.COCOA)
@@ -456,7 +497,7 @@ public final class RailRuntime {
 			|| state.is(Blocks.DRIPSTONE_BLOCK) || state.is(Blocks.POINTED_DRIPSTONE)
 			|| state.is(Blocks.BIG_DRIPLEAF) || state.is(Blocks.BIG_DRIPLEAF_STEM) || state.is(Blocks.AZALEA)
 			|| state.is(Blocks.FLOWERING_AZALEA) || state.is(Blocks.BAMBOO) || state.is(Blocks.DIRT)
-			|| state.is(Blocks.ROOTED_DIRT) || state.is(Blocks.COARSE_DIRT)
+			|| state.is(Blocks.ROOTED_DIRT) || state.is(Blocks.COARSE_DIRT) || state.is(OVERGROWTH)
 			|| state.canBeReplaced() && state.getFluidState().isEmpty() && !state.isAir();
 	}
 

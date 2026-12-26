@@ -1,0 +1,27 @@
+{
+  "values": [
+    { "id": "#tfc:natural_regrowing_plants", "required": false },
+    { "id": "#tfc:can_be_snow_piled", "required": false },
+    { "id": "#tfc:fruit_tree_branches", "required": false },
+    { "id": "#tfc:spreading_bushes", "required": false },
+    { "id": "#tfc:can_landslide", "required": false },
+    { "id": "#c:stones/raw", "required": false },
+    { "id": "#c:stones/hardened", "required": false },
+    { "id": "#c:stones/spike", "required": false },
+    { "id": "tfc:plant/bunchberry_bush", "required": false },
+    { "id": "tfc:plant/cloudberry_bush", "required": false },
+    { "id": "tfc:plant/cranberry_bush", "required": false },
+    { "id": "tfc:plant/gooseberry_bush", "required": false },
+    { "id": "tfc:plant/snowberry_bush", "required": false },
+    { "id": "tfc:plant/strawberry_bush", "required": false },
+    { "id": "tfc:plant/wintergreen_berry_bush", "required": false },
+    { "id": "tfc:plant/aspen_krummholz", "required": false },
+    { "id": "tfc:plant/douglas_fir_krummholz", "required": false },
+    { "id": "tfc:plant/pine_krummholz", "required": false },
+    { "id": "tfc:plant/spruce_krummholz", "required": false },
+    { "id": "tfc:plant/white_cedar_krummholz", "required": false },
+    { "id": "tfc:tree_roots", "required": false },
+    { "id": "tfc:calcite", "required": false },
+    { "id": "tfc:icicle", "required": false }
+  ]
+}
