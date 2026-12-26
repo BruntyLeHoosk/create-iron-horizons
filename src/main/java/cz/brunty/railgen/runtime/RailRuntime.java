@@ -44,6 +44,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.world.chunk.ForcedChunkManager;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -91,6 +92,8 @@ public final class RailRuntime {
 	private static final int LOCAL_UPDATE = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 	/** Leaves measure their distance to a trunk again this many ticks after a neighbour changed, as vanilla's do. */
 	private static final int LEAVES_DELAY = 1;
+	/** TerraFirmaCraft looks this far around a block for a beam that supports it. */
+	private static final int SUPPORT_RANGE = 4;
 
 	private record PendingName(long chunk, String name, int[] attempts) {}
 
@@ -390,7 +393,19 @@ public final class RailRuntime {
 		for (Direction direction : Direction.Plane.HORIZONTAL)
 			if (!level.hasChunkAt(pos.relative(direction)))
 				return false;
-		return true;
+		return supportsLoaded(level, pos.getX(), pos.getZ());
+	}
+
+	/**
+	 * Whether a block of this column can change and tell the blocks beside it without TerraFirmaCraft waiting for a
+	 * chunk. Ground that is told may slide, and before it does TerraFirmaCraft looks for a support beam around it,
+	 * through the level, which waits for a chunk that is not loaded; a plant that gives way beside the block tells the
+	 * ground a block farther.
+	 */
+	public static boolean supportsLoaded(ServerLevel level, int x, int z) {
+		if (!ModList.get().isLoaded("tfc"))
+			return true;
+		return loadedWithin(level, x, z, 2 + SUPPORT_RANGE);
 	}
 
 	private static boolean loadedWithin(ServerLevel level, int x, int z, int reach) {
