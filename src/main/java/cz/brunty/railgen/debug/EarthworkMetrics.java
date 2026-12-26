@@ -12,9 +12,13 @@ import cz.brunty.railgen.plan.Layout;
 import cz.brunty.railgen.world.PathModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -22,7 +26,9 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.WallSide;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.common.Tags;
 
 /**
  * Measures how the works of one generated path sit in the terrain, so that the self test can say in numbers what a
@@ -283,13 +289,15 @@ final class EarthworkMetrics {
 				return;
 			if (state.getValue(BlockStateProperties.WATERLOGGED))
 				continue;
-			for (Direction side : Direction.Plane.HORIZONTAL)
-				if (level.getFluidState(at.set(x, yy, z).move(side)).isSourceOfType(Fluids.WATER)) {
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				FluidState beside = level.getFluidState(at.set(x, yy, z).move(side));
+				if (beside.isSource() && beside.getType().isSame(Fluids.WATER)) {
 					dryGirders++;
 					if (firstDryGirder == null)
 						firstDryGirder = x + " " + yy + " " + z;
 					break;
 				}
+			}
 		}
 	}
 
@@ -368,19 +376,24 @@ final class EarthworkMetrics {
 
 	/**
 	 * A block that blocks motion and is neither part of a tree nor bamboo: a stalk of a bamboo jungle that reaches up to
-	 * the deck beside a bridge is not part of the deck.
+	 * the deck beside a bridge is not part of the deck. No tree grows stripped logs: those are the beams of a timber
+	 * bridge, which lie in its deck where the deck turns.
 	 */
 	private static boolean solid(BlockState state) {
-		return state.blocksMotion() && !state.is(BlockTags.LEAVES) && !state.is(BlockTags.LOGS)
-			&& !state.is(Blocks.BAMBOO);
+		return state.blocksMotion() && !state.is(BlockTags.LEAVES) && !state.is(Blocks.BAMBOO)
+			&& (!state.is(BlockTags.LOGS) || state.is(Tags.Blocks.STRIPPED_LOGS) || state.is(Tags.Blocks.STRIPPED_WOODS));
 	}
+
+	/** TerraFirmaCraft's clay, bare and under grass, which is in none of the tags of the game. */
+	private static final TagKey<Block> TFC_CLAYS = TagKey.create(Registries.BLOCK,
+		ResourceLocation.fromNamespaceAndPath("tfc", "clays"));
 
 	/** Terrain the generator found, as opposed to anything it or another feature built. */
 	static boolean natural(BlockState state) {
 		return state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(BlockTags.BASE_STONE_OVERWORLD)
 			|| state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.ICE) || state.is(BlockTags.SNOW)
-			|| state.is(Blocks.GRAVEL) || state.is(Blocks.CLAY) || state.is(Blocks.SANDSTONE)
-			|| state.is(Blocks.RED_SANDSTONE) || state.is(Blocks.CALCITE) || state.is(BlockTags.COAL_ORES)
-			|| state.is(BlockTags.IRON_ORES) || state.is(BlockTags.COPPER_ORES);
+			|| state.is(Tags.Blocks.GRAVELS) || state.is(Blocks.CLAY) || state.is(Blocks.SANDSTONE)
+			|| state.is(Blocks.RED_SANDSTONE) || state.is(Blocks.CALCITE) || state.is(Tags.Blocks.ORES)
+			|| state.is(TFC_CLAYS);
 	}
 }
