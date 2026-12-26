@@ -12,6 +12,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Half;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 
 /**
@@ -390,9 +391,13 @@ final class Bridges {
 		return b.lava[i] ? LineMaterials.fireproof(b.stone(i)) : b.timber(i);
 	}
 
-	/** A girder along {@code axis} under the deck, which holds the water it lies in. */
+	/**
+	 * A girder along {@code axis} under the deck, which holds the water it lies in: water too where a mod has a water
+	 * of its own there that passes for it, as TerraFirmaCraft has in its rivers and seas.
+	 */
 	private BlockState beam(int x, int y, int z, Direction.Axis axis) {
-		return LineMaterials.girder(axis, b.out.get(x, y, z).getFluidState().isSourceOfType(Fluids.WATER));
+		FluidState fluid = b.out.get(x, y, z).getFluidState();
+		return LineMaterials.girder(axis, fluid.isSource() && fluid.getType().isSame(Fluids.WATER));
 	}
 
 	/**

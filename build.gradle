@@ -51,7 +51,9 @@ if (shaders) {
 }
 
 neoForge {
-    version = neo_version
+    // TerraFirmaCraft asks for a later NeoForge than the mod is built for; -Ptfc builds and runs on that one, and the
+    // mod's metadata names its own all the same
+    version = project.hasProperty('tfc') ? tfc_neo_version : neo_version
 
     parchment {
         minecraftVersion = minecraft_version
@@ -151,6 +153,9 @@ neoForge {
 var c2me = project.hasProperty('c2me')
 // -Pbop does the same with Biomes O' Plenty and the two mods it needs
 var bop = project.hasProperty('bop')
+// -Ptfc does the same with TerraFirmaCraft and Patchouli, which it needs, and has the self test and the train test
+// make their worlds with TerraFirmaCraft's generator
+var tfc = project.hasProperty('tfc')
 configurations {
     localRuntime
     runtimeClasspath.extendsFrom localRuntime
@@ -171,7 +176,7 @@ repositories {
         forRepository { maven { url = 'https://maven.ithundxr.dev/snapshots' } }
         filter { includeGroup 'com.tterrag.registrate' }
     }
-    if (c2me || bop)
+    if (c2me || bop || tfc)
         exclusiveContent {
             forRepository { maven { url = 'https://api.modrinth.com/maven' } }
             filter { includeGroup 'maven.modrinth' }
@@ -191,11 +196,32 @@ dependencies {
         localRuntime("maven.modrinth:terrablender:${terrablender_version}")
         localRuntime("maven.modrinth:glitchcore:${glitchcore_version}")
     }
+    if (tfc) {
+        localRuntime("maven.modrinth:terrafirmacraft:${tfc_version}")
+        localRuntime("maven.modrinth:patchouli:${patchouli_version}")
+    }
 
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testRuntimeOnly 'org.slf4j:slf4j-simple:2.0.9'
+}
+
+// A dedicated server makes a new world of the level type its server.properties name: TerraFirmaCraft's for the self
+// test and the train test with -Ptfc, and the game's own again in their next run without it.
+var tfcLevelType = 'level-type=tfc\\:overworld'
+['selftest', 'traintest'].each { run ->
+    tasks.matching { it.name == "run${run.capitalize()}" }.configureEach {
+        doFirst {
+            var file = project.file("run/${run}/server.properties")
+            var lines = file.isFile() ? file.readLines() : []
+            var named = lines.find { it.startsWith('level-type=') }
+            if (tfc ? named != tfcLevelType : named == tfcLevelType) {
+                file.parentFile.mkdirs()
+                file.text = (lines - named + (tfc ? tfcLevelType : 'level-type=minecraft\\:normal')).join('\n') + '\n'
+            }
+        }
+    }
 }
 
 test {

@@ -11,6 +11,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.simibubi.create.content.trains.track.BezierConnection;
 import com.simibubi.create.content.trains.track.TrackBlockEntity;
 
+import cz.brunty.railgen.runtime.RailRuntime;
 import net.createmod.catnip.data.Pair;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -23,7 +24,8 @@ import net.minecraft.world.level.block.entity.BlockEntity;
  * whole server, until it is read from disk or generated. A curve reaches two chunks from its start, a ticking chunk
  * is only sure of the chunks next to it, and the generated network has curves everywhere. So the columns within two
  * blocks of a chunk that is not loaded are left out: a block beside the column that changes its shape, a fence or a
- * wall, tells the blocks beside it in turn. They are looked after once those chunks are loaded.
+ * wall, tells the blocks beside it in turn. With TerraFirmaCraft so are the columns from which it would look into
+ * such a chunk for what supports the ground told. They are looked after once those chunks are loaded.
  */
 @Mixin(value = TrackBlockEntity.class, remap = false)
 public abstract class TrackBlockEntityMixin {
@@ -47,6 +49,6 @@ public abstract class TrackBlockEntityMixin {
 			for (int cz = (z - 2) >> 4; cz <= (z + 2) >> 4; cz++)
 				if (level.getChunkSource().getChunkNow(cx, cz) == null)
 					return false;
-		return true;
+		return RailRuntime.supportsLoaded(level, x, z);
 	}
 }
